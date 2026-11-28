@@ -24,7 +24,7 @@ export class Lamp {
     const info = this.info = accessory.getService(Service.AccessoryInformation)
       || accessory.addService(Service.AccessoryInformation);
     info.setCharacteristic(Characteristic.Manufacturer, 'Govee')
-      .setCharacteristic(Characteristic.Model, lamp.model || 'H6076')
+      .setCharacteristic(Characteristic.Model, lamp.model || 'Govee lamp')
       .setCharacteristic(Characteristic.SerialNumber, lamp.deviceId);
     // The Govee plugin adds ConfiguredName here when it creates an accessory;
     // without it the cached IID would expire. Home writes it on renames, so an

@@ -3,13 +3,27 @@
 //
 // node homebridge/tools/rehearse-identity.mjs <IdentifierCache.json copy> <lamps.json>
 //
-// lamps.json holds the planned `lamps` array of the platform configuration.
-// The cache copy is only read; nothing is written or published.
+// lamps.json lists the Govee lamps as the core reports them:
+// [{"deviceId": "AA:...", "name": "..."}]. The cache copy is only read; nothing
+// is written or published.
 import { readFileSync } from 'node:fs';
 import * as hap from '../node_modules/@homebridge/hap-nodejs/dist/index.js';
 import { IdentifierCache } from '../node_modules/@homebridge/hap-nodejs/dist/lib/model/IdentifierCache.js';
 import { Lamp } from '../lib/lamp.js';
-import { validateLamps } from '../lib/platform.js';
+
+export function validateLamps(lamps) {
+  if (!Array.isArray(lamps) || lamps.length === 0) throw new Error('No lamps given');
+  const devices = new Set();
+  for (const lamp of lamps) {
+    if (!lamp || typeof lamp.deviceId !== 'string'
+      || !/^([0-9A-F]{2}:){7}[0-9A-F]{2}$/.test(lamp.deviceId)
+      || devices.has(lamp.deviceId) || typeof lamp.name !== 'string' || !lamp.name.trim()) {
+      throw new Error('Invalid lamp list');
+    }
+    devices.add(lamp.deviceId);
+  }
+  return lamps;
+}
 
 class Accessory {
   constructor(displayName, UUID) {

@@ -4,10 +4,10 @@ import { isIPv4 } from 'node:net';
 
 export const CREDENTIAL_FILE = 'lights-can-communicate-v2.json';
 
-/** Read the private core endpoint and owner credential from Homebridge storage. */
-/** Version of the signed /homekit API; the release manifest records it as core_api.homekit. */
-export const CORE_API = 2;
+/** Version of the signed /homekit API. */
+export const CORE_API = 3;
 
+/** Read the private core endpoint and owner credential from Homebridge storage. */
 export function readCredentials(path) {
   const info = statSync(path);
   if (!info.isFile() || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
@@ -87,8 +87,11 @@ export class CoreClient {
     const provided = response.headers.get('X-LCC-Response') ?? '';
     if (provided.length !== expected.length
       || !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
-      // An unsigned or altered answer proves nothing about the lamp.
-      throw new Error(`Core response is not authentic (${response.status})`);
+      // An unsigned or altered answer proves nothing about the lamp. The adapter
+      // answers a request signed with a revoked key with an unsigned 403.
+      const error = new Error(`Core response is not authentic (${response.status})`);
+      error.status = response.status;
+      throw error;
     }
     let value;
     try {
@@ -105,10 +108,11 @@ export class CoreClient {
       // A core upgraded or rolled back without this plugin: never write power.
       throw new Error(`Core HomeKit API ${value.version} is not supported (plugin expects ${CORE_API})`);
     }
-    if (status !== 200 || !value || !value.lights || typeof value.lights !== 'object') {
+    if (status !== 200 || !value || !value.lights || typeof value.lights !== 'object'
+      || Array.isArray(value.lights)) {
       throw new Error(`Core state unavailable (${status})`);
     }
-    return value.lights;
+    return { lights: value.lights, core: typeof value.core === 'string' ? value.core : null };
   }
 
   /** Resolve with the lamps keyed by Govee device ID when the core confirmed the intent. */

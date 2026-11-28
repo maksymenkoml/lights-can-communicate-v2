@@ -2,24 +2,12 @@
   "pluginAlias": "LightsCanCommunicateV2",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "The core endpoint and credential are read from lights-can-communicate-v2.json (mode 0600) in the Homebridge storage directory, never from this configuration.",
+  "customUi": true,
+  "headerDisplay": "Pair the plugin with the Lights Can Communicate core on this NAS: take a pairing code in Light Studio and enter it here. The lamps come from the core.",
   "schema": {
     "type": "object",
     "properties": {
-      "name": { "title": "Name", "type": "string", "default": "Lights Can Communicate v2" },
-      "lamps": {
-        "title": "Lamps",
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "deviceId": { "title": "Govee device ID", "type": "string", "required": true,
-                          "pattern": "^([0-9A-F]{2}:){7}[0-9A-F]{2}$" },
-            "name": { "title": "Name", "type": "string", "required": true },
-            "model": { "title": "Model", "type": "string", "default": "H6076" }
-          }
-        }
-      }
+      "name": { "title": "Name", "type": "string", "default": "Lights Can Communicate v2" }
     }
   }
 }
