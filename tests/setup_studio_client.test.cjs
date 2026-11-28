@@ -175,7 +175,7 @@ const json=(app,source)=>JSON.parse(app.run('JSON.stringify('+source+')'));
 const response=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>structuredClone(body)});
 async function settle(){for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));}
 
-async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,hidden=false,reducedMotion=false}={}){
+async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,homebridge=null,hidden=false,reducedMotion=false}={}){
  let now=0,timerId=0;const timers=new Map();
  const clock={setTimeout:(fn,delay=0)=>{timers.set(++timerId,{fn,at:now+Math.max(0,delay),delay});return timerId},clearTimeout:id=>timers.delete(id)};
  const {document}=createDom(clock);document.hidden=hidden;
@@ -184,7 +184,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
  for(const r of server.index.rooms)if(r.id!==FIRST)server.rooms[r.id]={layout:r.layout?canonical(r.layout):null,revision:'q1'};
  server.index={...server.index,rooms:server.index.rooms.map(({id,name})=>({id,name}))};
  const roomsAnswer=()=>structuredClone(server.index);
- const posts=[],requests={layout:0,discovery:[],live:[],box:[],hue:[],rooms:[],roomPosts:[],otherLayouts:[]};
+ const posts=[],requests={layout:0,discovery:[],live:[],box:[],hue:[],homebridge:[],rooms:[],roomPosts:[],otherLayouts:[]};
  const context={structuredClone,AbortController,console,
   // Enough of CSS.escape for the plain ids the page builds selectors from.
   CSS:{escape:value=>String(value).replace(/[^\w-]/g,c=>'\\'+c)},
@@ -202,6 +202,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/calibration')){assert.ok(calibrate,'unexpected calibration');const result=await calibrate(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url.startsWith('/api/sync-box')){const body=options.body?JSON.parse(options.body):null;requests.box.push({url,body,at:now});const result=await syncBox(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/hue-bridge')){const body=options.body?JSON.parse(options.body):null;requests.hue.push({url,body,at:now});if(!hueBridge)return response(404,{});const result=await hueBridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
+   if(url.startsWith('/api/homebridge')){const body=options.body?JSON.parse(options.body):null;requests.homebridge.push({url,body,at:now});if(!homebridge)return response(404,{});const result=await homebridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/power'){assert.ok(power,'unexpected power change');const result=await power(JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/identify'){assert.ok(identify,'unexpected Blink');const result=await identify(JSON.parse(options.body));return response(result.status,result.body)}
@@ -2608,4 +2609,99 @@ test('an undragged Sync Box follows the monitor strip when the monitor moves',as
  const before=app.run('boxX()');
  app.run("strip().x-=20");
  assert.equal(app.run('boxX()'),before-20,'it stays beside the stand');
+});
+
+// ------------------------------------------------------------- homebridge --
+const hbStatus=(extra={})=>({paired:false,pairedAt:null,codeExpiresAt:null,lastSeen:null,authority:'homekit',address:'172.30.250.3',...extra});
+
+test('the Objects panel gives a Homebridge pairing code and follows the plugin as it pairs',async()=>{
+ let status=hbStatus();const calls=[];
+ const app=await harness({homebridge:(url,body)=>{
+  calls.push(url);
+  if(url==='/api/homebridge/code'){assert.deepEqual(body,{});const expiresAt=Date.now()/1000+600;status=hbStatus({codeExpiresAt:expiresAt});return {code:'7KQ4-M2XD',expiresAt}}
+  return status}});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ assert.match(panel.textContent,/HomebridgeNot paired/);
+ assert.match(panel.textContent,/Pair it to switch Govee lamps from Apple Home/);
+ await app.click(panel.querySelector('[data-hb="code"]'));
+ assert.equal(panel.querySelector('.hb-code-value').textContent,'7KQ4-M2XD');
+ assert.match(panel.textContent,/enter the core address 172\.30\.250\.3 and this code · valid 10 min/);
+ // The plugin pairs: the code is used up and the panel shows the pairing.
+ status=hbStatus({paired:true,pairedAt:Date.now()/1000,lastSeen:Date.now()/1000});
+ await app.advance(5000);
+ assert.equal(panel.querySelector('.hb-code-value'),null);
+ assert.match(panel.textContent,/HomebridgePaired/);
+ assert.match(panel.textContent,/seen just now/);
+ assert.ok(calls.every(url=>url.startsWith('/api/homebridge')));
+});
+
+test('revoking the Homebridge pairing asks first and says what Apple Home loses',async()=>{
+ let status=hbStatus({paired:true,pairedAt:Date.now()/1000,lastSeen:Date.now()/1000-600});const posts=[];
+ const app=await harness({homebridge:(url,body)=>{
+  if(body)posts.push(url);
+  if(url==='/api/homebridge/revoke'){status=hbStatus();return status}
+  return status}});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ assert.match(panel.textContent,/seen 10 min ago/);
+ await app.click(panel.querySelector('[data-hb="revoke"]'));
+ assert.match(panel.querySelector('.confirm').textContent,/Revoke the Homebridge pairing\?Apple Home loses the Govee lamps until the plugin pairs again/);
+ await app.click(panel.querySelector('[data-hb="revoke-cancel"]'));
+ assert.equal(posts.length,0);
+ await app.click(panel.querySelector('[data-hb="revoke"]'));
+ await app.click(panel.querySelector('[data-hb="revoke-ok"]'));
+ assert.deepEqual(posts,['/api/homebridge/revoke']);
+ assert.match(panel.textContent,/HomebridgeNot paired/);
+ assert.match(app.$('#toast').textContent,/Homebridge pairing revoked/);
+});
+
+test('without the HomeKit authority or the core the panel says why there is no code',async()=>{
+ let status=hbStatus({authority:'owner'});
+ const app=await harness({homebridge:url=>url==='/api/homebridge/code'?{status:503,body:{accepted:false,reason:'unavailable'}}:status});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ assert.match(panel.textContent,/HomebridgeOff/);
+ assert.match(panel.textContent,/HomeKit power is off in core\.json/);
+ assert.equal(panel.querySelector('[data-hb="code"]'),null);
+ status=hbStatus();await app.click(app.$('#list-toggle'));await app.click(app.$('#list-toggle'));
+ await app.click(panel.querySelector('[data-hb="code"]'));
+ assert.match(panel.querySelector('[role="alert"]').textContent,/The core is not answering/);
+});
+
+test('outside the core container the panel offers no pairing code',async()=>{
+ let status=hbStatus({address:null});
+ const app=await harness({homebridge:()=>status});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ assert.match(panel.textContent,/HomebridgeOff/);
+ assert.match(panel.textContent,/Pairing needs the core container on the NAS/);
+ assert.equal(panel.querySelector('[data-hb="code"]'),null);
+ // A plugin set up by hand keeps Revoke, without a Code button that could only fail.
+ status=hbStatus({address:null,paired:true,pairedAt:1,lastSeen:1});
+ await app.click(app.$('#list-toggle'));await app.click(app.$('#list-toggle'));
+ assert.match(panel.textContent,/HomebridgePaired/);
+ assert.match(panel.textContent,/Pairing needs the core container on the NAS/);
+ assert.equal(panel.querySelector('[data-hb="code"]'),null);
+ assert.ok(panel.querySelector('[data-hb="revoke"]'));
+});
+
+test('with a paired plugin, disconnecting a Govee lamp warns that it leaves Apple Home',async()=>{
+ const id=discovered().id,remote=saved();
+ remote.devices.push({id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});
+ const app=await harness({layout:remote,live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>assert.fail('nothing is removed'),
+  homebridge:()=>status});
+ // The plugin pairs after the last status Light Studio fetched: the warning asks again.
+ let status=hbStatus();
+ await app.advance(1500);
+ status=hbStatus({paired:true,pairedAt:1,lastSeen:1});
+ app.run('select("'+id+'")');await app.settle();
+ await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
+ const menu=app.$('#object-menu');
+ await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
+ assert.match(menu.querySelector('.confirm').textContent,/Disconnect Third <lamp>\?It also leaves Apple Home with its rooms and scenes/);
+ status=hbStatus();
+ await app.click(menu.querySelector('[data-menu="disconnect-cancel"]'));
+ await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
+ assert.doesNotMatch(menu.querySelector('.confirm').textContent,/Apple Home/);
 });

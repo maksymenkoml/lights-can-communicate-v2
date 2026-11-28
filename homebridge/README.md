@@ -6,8 +6,51 @@ It replaces the version-specific overlay of `@homebridge-plugins/homebridge-gove
 (see `../homebridge-power`). Design:
 `../docs/design/2026-11-17-homebridge-lights-can-communicate-v2.md`.
 
+## Pairing
+
+The plugin runs on the same NAS as the core and reaches it at the core's
+internal address (`container.core_address`, `172.30.250.3` by default).
+
+1. In Light Studio, open the Objects panel and choose **Get code** under
+   Homebridge. The code is valid for 10 minutes and works once.
+2. In the Homebridge UI, open the plugin settings, keep or enter the core
+   address as Light Studio shows it (with `:port` when Light Studio does not
+   use 19881), enter the code and choose **Pair**.
+
+The settings page posts the code to Light Studio
+(`POST http://<address>/api/homebridge/pair`, no redirects followed) and writes the answer
+(`{version, endpoint, token}`) to `lights-can-communicate-v2.json` in the
+Homebridge storage folder, mode 0600; the key never reaches the browser. The
+exchange is plain HTTP inside the NAS (Homebridge to the core's internal
+address), so the plugin sends the code only to the core's Docker network on
+the same NAS (172.30.250.2 to .6, `deploy/synology/compose.yaml`). Until a
+signed list confirms a lamp, its restored accessory answers "No Response" and
+refuses writes; an answer that arrives after a new pairing is dropped. The
+platform reads that file again every five seconds, so a pairing takes effect
+without a restart (a first install adds the platform entry to `config.json`
+and asks for one Homebridge restart). Revoking in Light Studio writes a new
+key; after three refused requests in a row the plugin shows "Pairing revoked"
+and keeps polling slowly until it pairs again. The page shows the platform
+status from `lights-can-communicate-v2-status.json`: paired with the lamp
+count and core version, core not reachable, pairing revoked, or not paired.
+
+Design: `../docs/design/2026-11-28-homebridge-pairing.md`.
+
+Every Govee lamp connected in Light Studio becomes an accessory of this
+plugin. If `@homebridge-plugins/homebridge-govee` publishes the same lamp, set
+`"ignoreDevice": true` for it in that plugin's `lightDevices` and restart
+Homebridge (a child bridge gets its configuration from the main process);
+otherwise Apple Home shows the lamp twice. The Govee plugin leaves the ignored
+lamp in its accessory cache: remove it there (Homebridge UI, Settings, Remove
+Single Cached Accessory). The new accessory needs its room and scenes once.
+
 ## How it works
 
+- The lamps come from the core: every Govee lamp that `GET /homekit` lists
+  becomes an accessory, named by the core's `label` when it is created. An
+  accessory is removed only when a signed, successful list no longer names its
+  lamp (the owner disconnected it in Light Studio); a failed, unsigned or
+  refused poll changes nothing.
 - Each lamp is published with the UUID the Govee plugin used
   (`hap.uuid.generate(deviceId)`), an AccessoryInformation service and one
   Lightbulb without subtype: On, Brightness, Hue, Saturation,
@@ -36,40 +79,22 @@ accessory's current one, the plugin sets the accessory display name and the
 `Name` of AccessoryInformation, and updates the Lightbulb `Name` and
 `ConfiguredName` only if the accessory already has those characteristics, so
 no characteristic and no IID is added. UUID and AID never change, so rooms,
-scenes and automations survive. Without a core name the configured `name` is
-kept. Apple Home may keep a name the owner set in the Home app (it stores
+scenes and automations survive. Without a core name the accessory keeps its
+name. Apple Home may keep a name the owner set in the Home app (it stores
 its own name per accessory); in that case rename the accessory in Home too.
 
 ## Configuration
 
-`config.json` platform entry (no secrets):
+`config.json` platform entry (no secrets, no lamps):
 
 ```json
-{
-  "platform": "LightsCanCommunicateV2",
-  "lamps": [
-    {"deviceId": "<Govee device ID>", "name": "Mykola office L"},
-    {"deviceId": "<Govee device ID>", "name": "Mykola office R"}
-  ],
-  "_bridge": {"username": "<the Govee child bridge username>", "pin": "...", "port": 0}
-}
+{"platform": "LightsCanCommunicateV2", "name": "Lights Can Communicate v2"}
 ```
 
-Each lamp is addressed by `deviceId`; the core must have the light in its
-registry. A `role` field from an older configuration is ignored, so existing
-configurations keep working without an edit. Plugin 0.2.0 speaks `/homekit`
-API version 2 and refuses a core with another version (and the reverse), so
-update the plugin together with the core.
-
-`lights-can-communicate-v2.json` in the Homebridge storage directory, mode 0600:
-
-```json
-{"version": 1, "endpoint": "http://<core address>:19880", "token": "<power-owner credential>"}
-```
-
-The core runs with `adapter.power_authority: "homekit"` (or
-`--power-authority homekit`). In that mode the legacy `/power-owner` route is
-closed, so the overlay can no longer obtain color permission.
+The plugin speaks `/homekit` API version 3 and refuses a core with another
+version (and the reverse), so update the plugin together with the core. The
+core runs with `adapter.power_authority: "homekit"`, the default of a new
+container install; in that mode the legacy `/power-owner` route is closed.
 
 ## Migration (requires owner authorization)
 

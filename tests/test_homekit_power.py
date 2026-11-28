@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 import time
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from homekit_power import (  # noqa: E402
     HomeKitPower,
     HomeKitRequests,
+    PowerKey,
     response_signature,
     signature,
 )
@@ -322,6 +324,62 @@ class HomeKitPowerTests(unittest.TestCase):
                             for e in self.power.snapshot()["events"]))
 
 
+class HomeKitWireTests(unittest.TestCase):
+    def test_wire_state_names_every_lamp_and_reports_model(self):
+        temp = TemporaryDirectory(prefix="tmp_homekit_wire_")
+        self.addCleanup(temp.cleanup)
+        lamps = FakeLamps()
+        items = targets()
+        items[0]["model"] = "H6076"
+
+        def wire(names):
+            power = HomeKitPower(items, Path(temp.name) / "intent.json", lamps.send,
+                                 lamps.observe, clock=lamps.clock, sleep=lamps.sleep,
+                                 names=lambda: names, core_version="1.2.3")
+            return power.wire_state()
+
+        body = wire({"govee-right": "Desk R"})
+        self.assertEqual((body["version"], body["core"]), (3, "1.2.3"))
+        # Without an owner name, the label is the discovery naming: model and the last
+        # four digits; name stays absent so the plugin renames nothing.
+        left, right = body["lights"][LEFT], body["lights"][RIGHT]
+        self.assertEqual((left["label"], left["model"], "name" in left),
+                         ("H6076 AAAA", "H6076", False))
+        self.assertEqual((right["label"], right["name"], right["model"]),
+                         ("Desk R", "Desk R", None))
+        self.assertEqual(wire({})["lights"][RIGHT]["label"], "Govee BBBB")
+
+
+class PowerKeyTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_power_key_")
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / "power-owner-token"
+        self.file.write_text(OWNER + "\n")
+
+    def replace(self, value):
+        # A new key with a new modification time, as Light Studio writes it.
+        partial = self.file.with_name(".partial")
+        partial.write_bytes(value if isinstance(value, bytes) else (value + "\n").encode())
+        stat = self.file.stat()
+        partial.replace(self.file)
+        os.utime(self.file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+
+    def test_a_new_key_file_takes_effect_and_an_invalid_one_keeps_the_last_key(self):
+        key = PowerKey(self.file, forbidden=TOKEN)
+        self.assertEqual(key.value(), OWNER)
+        self.replace("c" * 64)
+        self.assertEqual(key.value(), "c" * 64)
+        for bad in ("not-hex", "d" * 16, TOKEN, b"\xff\xfe" + b"e" * 64):
+            self.replace(bad)
+            self.assertEqual(key.value(), "c" * 64)
+
+    def test_an_invalid_key_file_refuses_to_start(self):
+        self.file.write_text(TOKEN)
+        with self.assertRaises(ValueError):
+            PowerKey(self.file, forbidden=TOKEN)
+
+
 class HomeKitRouteTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="tmp_homekit_route_")
@@ -334,7 +392,10 @@ class HomeKitRouteTests(unittest.TestCase):
         self.power.tick()
         controller = GoveeController(targets(), sender=self.power.wrap(self.lamps.send),
                                      power_owner=self.power)
-        handler = handler_for(controller, TOKEN, power_owner=self.power, power_token=OWNER,
+        self.key_file = Path(temp.name) / "power-owner-token"
+        self.key_file.write_text(OWNER + "\n")
+        handler = handler_for(controller, TOKEN, power_owner=self.power,
+                              power_token=PowerKey(self.key_file, forbidden=TOKEN),
                               power_requests=HomeKitRequests(self.power), homekit=self.power)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(self.server.server_close)
@@ -364,13 +425,32 @@ class HomeKitRouteTests(unittest.TestCase):
             with error:
                 return error.code, json.load(error)
 
+    def test_a_revoked_key_stops_working_without_a_restart(self):
+        _, before = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertIsNone(before["power_owner"]["last_seen"])
+        self.assertEqual(self.call("/homekit")[0], 200)
+        _, after = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertAlmostEqual(after["power_owner"]["last_seen"], time.time(), delta=5)
+        new = "c" * 64
+        stat = self.key_file.stat()
+        self.key_file.write_text(new + "\n")
+        os.utime(self.key_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+        self.assertEqual(self.call("/homekit")[0], 403)
+        headers = self.signed("GET", "/homekit", None, key=new)
+        request = urllib.request.Request(self.url + "/homekit", headers=headers)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=5) as response:
+            data = response.read()
+            self.assertEqual(response.headers["X-LCC-Response"], response_signature(
+                new, headers["X-LCC-Nonce"], 200, data))
+
     # /homekit names every lamp by its Govee device ID.
     def test_routes_require_the_owner_credential_and_fence_the_legacy_owner(self):
         self.assertEqual(self.call("/homekit", token=TOKEN)[0], 403)
         self.assertEqual(self.call("/homekit", token=TOKEN, header="X-Adapter-Token")[0], 403)
         status, body = self.call("/homekit")
         self.assertEqual(status, 200)
-        self.assertEqual(body["version"], 2)
+        self.assertEqual(body["version"], 3)
         self.assertEqual(body["lights"][LEFT]["on"], True)
         self.assertEqual(self.call("/power-owner", {"session": "x"})[0], 404)
         status, body = self.call("/homekit", {"device": RIGHT, "on": False})

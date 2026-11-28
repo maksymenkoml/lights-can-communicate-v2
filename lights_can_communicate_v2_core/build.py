@@ -19,6 +19,7 @@ RUNTIME_MODULES = (
     "govee_calibration",
     "calibration_session",
     "sync_box",
+    "homebridge_pairing",
     "sync_guard",
     "hue_area",
     "hue_bridge_pairing",

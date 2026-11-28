@@ -170,7 +170,7 @@ version                    the version that last started
 First start (no `core.json`): the entrypoint creates the two tokens, a random
 locally administered bridge MAC (the bridge identity, kept forever), an empty
 light registry and a version-2 `core.json` with live output and gradients on,
-`power_authority` `owner`, and the gateway flags `hue_strip`, `hue_play` and
+`power_authority` `homekit` (the paired Homebridge plugin), and the gateway flags `hue_strip`, `hue_play` and
 `entertainment` off. The gateway builds the virtual lights 3-6 and Desk
 Entertainment from the four migrated Hue lights, so a new install without them
 starts with no lights and no Hue bridge.
@@ -211,10 +211,12 @@ and the optional `"setup": {"port": 19881}` (`setup.bind` may only be
 `http://<core address>:<adapter port>`). `entertainment` requires `hue_strip`
 and `hue_play`: Desk Entertainment uses all six virtual lights.
 
-`adapter.power_authority` selects who owns Govee power: `owner` (default, the
-remote heartbeat of the Homebridge overlay) or `homekit` (this adapter executes
-power for the `homebridge-lights-can-communicate-v2` plugin through `/homekit`;
-`/power-owner` is then closed). See `homebridge/README.md`.
+`adapter.power_authority` selects who owns Govee power: `owner` (the remote
+heartbeat of the legacy Homebridge overlay; the default when the field is
+absent) or `homekit` (this adapter executes power for the
+`homebridge-lights-can-communicate-v2` plugin through `/homekit`;
+`/power-owner` is then closed). A new container install writes `homekit`; an
+existing `core.json` keeps its value. See `homebridge/README.md`.
 
 Update: change the image version and rebuild the project; rollback: the previous
 version. The data folder survives both. If a release ever changes a state format
@@ -497,9 +499,30 @@ detection. The migrated lamps behave as before.
 `/power-owner` (the obsolete Homebridge overlay) keeps its side names: it names
 the two migrated lamps `left` and `right`, and the adapter translates at that
 HTTP boundary (`bridge/legacy_wire.py`) and shows no other light there.
-`GET`/`POST /homekit` (the Homebridge plugin, API version 2) names every Govee
-lamp by its Govee device ID: `GET` answers `{"version": 2, "lights": {deviceId:
-{...}}}` and `POST` takes `{"device": deviceId, ...}`. The adapter resolves the
+`GET`/`POST /homekit` (the Homebridge plugin, API version 3) names every Govee
+lamp by its Govee device ID: `GET` answers `{"version": 3, "core": "<core
+version>", "lights": {deviceId: {...}}}` and `POST` takes `{"device": deviceId,
+...}`. Each lamp carries `model` (or null) and `label`, the name for a new
+accessory: the owner name, else the model and the last four digits of the
+device ID (`H6076 1A2B`), else `Govee 1A2B`.
+
+Pairing the Homebridge plugin (`bridge/homebridge_pairing.py`): Light Studio's
+`POST /api/homebridge/code` gives a one-time code (8 characters, 10 minutes,
+single use, burnt after five wrong attempts, kept only in memory; refused with
+409 `authority` unless the adapter runs `homekit`, 409 `network` when the
+adapter is not on the core's Docker network 172.30.250.0/29, which the plugin
+requires). The plugin's settings page
+exchanges it at `POST /api/homebridge/pair` `{code}` for `{version: 1,
+endpoint, token}`: the adapter origin and the power owner key. `GET
+/api/homebridge` shows `paired`, `pairedAt`, `codeExpiresAt`, `lastSeen` (the
+adapter's last verified `/homekit` request, `power_owner.last_seen` on its
+`/status`), `authority` and the core `address`, never the key; the record is
+`state/homebridge-pairing.json`. `POST /api/homebridge/revoke` writes a new
+key to `state/power-owner-token` (0600, atomically). The adapter reads the key
+file again when it changes, so a revocation needs no restart and leaves Sync
+alone; an invalid file keeps the last valid key. Light Studio has no password,
+so anyone who can open it can take a code; the key is of no use from the LAN
+because the adapter listens only on the NAS-internal network. The adapter resolves the
 device ID through the registry and refuses an unknown one with 400. Everything
 inside, including `/power-request` (`states` by light ID, unknown IDs refused
 with 400), the `/status` power snapshot (`power_owner.lights`) and

@@ -190,7 +190,7 @@ def first_start(data, env):
             "power_owner_token_file": f"{STATE}/power-owner-token",
             "port": FIRST_ADAPTER_PORT,
             "gradient": True,
-            "power_authority": "owner",
+            "power_authority": "homekit",
         },
         "setup": {"port": FIRST_SETUP_PORT},
         "gateway": {

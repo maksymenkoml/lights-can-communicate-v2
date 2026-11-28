@@ -26,7 +26,9 @@ from govee_transport import GoveeTransport  # noqa: E402
 from homekit_power import (  # noqa: E402
     HomeKitPower,
     HomeKitRequests,
+    PowerKey,
     SignatureVerifier,
+    current_key,
     response_signature,
 )
 from hue_area import HueArea  # noqa: E402
@@ -751,8 +753,8 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 power_requests=None, homekit=None, identify=None, sync_off=None,
                 calibration=None, lights=None, lan_address=None):
     if power_owner is not None and (
-        not isinstance(power_token, str) or not power_token
-        or hmac.compare_digest(power_token.encode(), token.encode())
+        not isinstance(current_key(power_token), str) or not current_key(power_token)
+        or hmac.compare_digest(current_key(power_token).encode(), token.encode())
     ):
         raise ValueError("A distinct power owner credential is required")
     broker = power_requests or (PowerRequests(power_owner) if power_owner is not None else None)
@@ -772,8 +774,9 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
             self.send_header("Content-Length", str(len(data)))
             nonce = getattr(self, "signed_nonce", None)
             if nonce is not None:
+                # Signed with the key that signed the request, also across a revocation.
                 self.send_header("X-LCC-Response",
-                                 response_signature(power_token, nonce, status, data))
+                                 response_signature(self.signed_key, nonce, status, data))
             keep_alive = getattr(self, "stream_keep_alive", False)
             self.send_header("Connection", "keep-alive" if keep_alive else "close")
             self.close_connection = not keep_alive
@@ -788,13 +791,15 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
 
         def owner_authorized(self):
             return power_token is not None and hmac.compare_digest(
-                self.headers.get("X-Power-Owner-Token", "").encode(), power_token.encode())
+                self.headers.get("X-Power-Owner-Token", "").encode(),
+                current_key(power_token).encode())
 
         def do_GET(self):
             self.stream_keep_alive = False
             self.signed_nonce = None
             if self.path == "/homekit" and homekit is not None:
-                if not signatures.verify("GET", self.path, self.headers, b""):
+                self.signed_key = signatures.verify("GET", self.path, self.headers, b"")
+                if self.signed_key is None:
                     return self.respond(403, {"error": "unauthorized"})
                 self.signed_nonce = self.headers["X-LCC-Nonce"]
             elif not self.authorized():
@@ -829,6 +834,8 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 result["video"] = video_output.snapshot()
             if power_owner is not None:
                 result["power_owner"] = power_owner.snapshot()
+                if signatures is not None:
+                    result["power_owner"]["last_seen"] = signatures.last
             if service_info is not None:
                 result["service"] = dict(service_info)
             if sync_off is not None:
@@ -874,7 +881,8 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                     raise ValueError("Invalid request size")
                 raw = self.rfile.read(size)
                 if self.path == "/homekit":
-                    if not signatures.verify("POST", self.path, self.headers, raw):
+                    self.signed_key = signatures.verify("POST", self.path, self.headers, raw)
+                    if self.signed_key is None:
                         return self.respond(403, {"error": "unauthorized"})
                     self.signed_nonce = self.headers["X-LCC-Nonce"]
                 payload = json.loads(raw)
@@ -1075,18 +1083,16 @@ def main(argv=None, service_info=None):
     sender = calibration.wrap(lan.send_to_target)
     power_sender = calibration.wrap(lan.send_power_to_target)
     if args.power_owner_token_file:
-        power_token = args.power_owner_token_file.read_text().strip()
-        if (not 32 <= len(power_token) <= 128
-                or any(c not in "0123456789abcdef" for c in power_token)
-                or hmac.compare_digest(power_token.encode(), token.encode())):
-            raise ValueError("Invalid power owner credential")
+        # Read again when Light Studio writes a new key (revoking the Homebridge pairing).
+        power_token = PowerKey(args.power_owner_token_file, forbidden=token)
         if args.power_authority == "homekit":
             idle = {}
             power_owner = homekit = HomeKitPower(
                 config["targets"], state_dir / "homekit-power.json", power_sender,
                 observe=lambda: controller.power_observations(),
                 idle=lambda light: idle["check"](light), names=layout_store.names,
-                release=lambda light: idle["release"](light))
+                release=lambda light: idle["release"](light),
+                core_version=(service_info or {}).get("version"))
             power_requests = HomeKitRequests(homekit)
         else:
             power_owner = PowerOwner(config["targets"])

@@ -1,6 +1,8 @@
 // Plugin contracts against the HAP-NodeJS release used by Homebridge 2.5.0.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,8 +13,10 @@ import {
   CORE_API, CoreClient, readCredentials, sign, signResponse,
 } from '../homebridge/lib/client.js';
 import {
-  LightsCanCommunicateV2Platform, PLATFORM_NAME, PLUGIN_NAME, UNAVAILABLE_MS,
+  CREDENTIAL_CHECK_MS, LightsCanCommunicateV2Platform, PLATFORM_NAME, PLUGIN_NAME,
+  REVOKED_AFTER, UNAVAILABLE_MS,
 } from '../homebridge/lib/platform.js';
+import { readStatus, STATUS_FILE } from '../homebridge/lib/status.js';
 
 const LEFT = 'AA:AA:AA:AA:AA:AA:AA:AA';
 const RIGHT = 'BB:BB:BB:BB:BB:BB:BB:BB';
@@ -40,7 +44,11 @@ class FakeClient {
   constructor() {
     this.sent = [];
     this.fail = false;
-    this.lights = { [LEFT]: { on: true, brightness: 40 }, [RIGHT]: { on: false } };
+    this.error = null;
+    this.lights = {
+      [LEFT]: { on: true, brightness: 40, label: 'Mykola office L', model: 'H6076' },
+      [RIGHT]: { on: false, label: 'Mykola office R', model: 'H6076' },
+    };
   }
 
   async set(intent) {
@@ -50,12 +58,21 @@ class FakeClient {
   }
 
   async state() {
+    if (this.error) throw this.error;
     if (this.fail) throw new Error('Core state unavailable (0)');
-    return this.lights;
+    return { lights: this.lights, core: '1.0.0' };
   }
 }
 
-function harness({ cached = [], client = new FakeClient(), lamps = LAMPS, clock } = {}) {
+function refused() {
+  const error = new Error('Core response is not authentic (403)');
+  error.status = 403;
+  return error;
+}
+
+function harness({ cached = [], client = new FakeClient(), clock, makeClient } = {}) {
+  const storage = mkdtempSync(path.join(tmpdir(), 'tmp_plugin_storage_'));
+  test.after(() => rmSync(storage, { recursive: true, force: true }));
   const events = {};
   const registered = [];
   const unregistered = [];
@@ -63,7 +80,7 @@ function harness({ cached = [], client = new FakeClient(), lamps = LAMPS, clock 
   const api = {
     hap,
     platformAccessory: PlatformAccessory,
-    user: { storagePath: () => tmpdir() },
+    user: { storagePath: () => storage },
     on: (name, handler) => { events[name] = handler; },
     registerPlatformAccessories: (plugin, platform, list) => registered.push(
       [plugin, platform, list]),
@@ -72,11 +89,12 @@ function harness({ cached = [], client = new FakeClient(), lamps = LAMPS, clock 
   };
   const log = { warn: m => logs.push(m), error: m => logs.push(m), info: () => {} };
   const time = { now: clock ?? 0 };
-  const platform = new LightsCanCommunicateV2Platform(log, { lamps }, api, {
-    client, setInterval: () => 0, now: () => time.now,
+  const platform = new LightsCanCommunicateV2Platform(log, {}, api, {
+    client: makeClient ? undefined : client, makeClient, setInterval: () => 0,
+    now: () => time.now,
   });
   for (const accessory of cached) platform.configureAccessory(accessory);
-  return { platform, events, registered, unregistered, logs, client, time };
+  return { platform, events, registered, unregistered, logs, client, time, storage };
 }
 
 /** An accessory shaped like the cached Govee H6076 (inventory 2026-11-17). */
@@ -157,27 +175,160 @@ test('new lamps register with the Govee-derived UUID; stale cache entries are re
   assert.equal(cachedLeft.context.deviceId, LEFT);
 });
 
-test('invalid lamp configuration does not start or register anything', async () => {
-  for (const lamps of [[], [LAMPS[0], { ...LAMPS[1], deviceId: LEFT }],
-    [{ ...LAMPS[0], deviceId: 'aa:aa' }], [{ ...LAMPS[0], name: '  ' }], [{ name: 'No ID' }]]) {
-    const { platform, registered, logs } = harness({ lamps });
-    await platform.start();
-    assert.equal(registered.length, 0);
-    assert.match(logs[0], /Not started/);
-  }
+test('a plugin started before pairing pairs without a restart', async () => {
+  const client = new FakeClient();
+  const made = [];
+  const { platform, registered, time, storage } = harness({
+    makeClient: credentials => { made.push(credentials); return client; } });
+  await platform.start();
+  assert.equal(registered.length, 0);
+  assert.equal(readStatus(storage).state, 'not-paired');
+  const file = path.join(storage, 'lights-can-communicate-v2.json');
+  writeFileSync(file, JSON.stringify({ version: 1, endpoint: 'http://172.30.250.3:19880',
+    token: 'b'.repeat(64) }), { mode: 0o600 });
+  chmodSync(file, 0o600);
+  await platform.tick();
+  assert.equal(registered.length, 0, 'the credential file is read again only on its interval');
+  time.now += CREDENTIAL_CHECK_MS;
+  await platform.tick();
+  assert.deepEqual(made, [{ endpoint: 'http://172.30.250.3:19880', token: 'b'.repeat(64) }]);
+  assert.deepEqual(registered[0][2].map(a => a.displayName), ['Mykola office L', 'Mykola office R']);
+  // A new pairing (another key) makes a new client; lamps keep their accessories.
+  writeFileSync(file, JSON.stringify({ version: 1, endpoint: 'http://172.30.250.3:19880',
+    token: 'c'.repeat(64) }), { mode: 0o600 });
+  time.now += CREDENTIAL_CHECK_MS;
+  await platform.tick();
+  assert.equal(made.length, 2);
+  assert.equal(registered.length, 1);
 });
 
-test('a role left over from an older configuration is ignored', async () => {
-  const lamps = [{ ...LAMPS[0], role: 'right' }, { ...LAMPS[1], role: 'right' },
-    { deviceId: TABLE, name: 'Table', role: 'strip' }];
-  const { platform, client, registered } = harness({ lamps });
+test('accessories follow the core list: new lamps appear, removed lamps leave', async () => {
+  const { platform, client, registered, unregistered } = harness();
   await platform.start();
-  assert.deepEqual([...platform.lamps.keys()], [LEFT, RIGHT, TABLE]);
-  assert.equal(registered.length, 1);
-  assert.equal(platform.lamps.get(TABLE).accessory.context.role, undefined);
+  client.lights[TABLE] = { on: true, label: 'Table', model: 'H6008' };
+  await platform.poll();
+  const table = registered[1][2][0];
+  assert.equal(table.UUID, hap.uuid.generate(TABLE));
+  assert.equal(table.displayName, 'Table');
+  const info = table.getService(hap.Service.AccessoryInformation);
+  assert.equal(info.getCharacteristic(hap.Characteristic.Model).value, 'H6008');
   await platform.lamps.get(TABLE).service.getCharacteristic(hap.Characteristic.On)
-    .handleSetRequest(true);
-  assert.deepEqual(client.sent, [{ device: TABLE, on: true }]);
+    .handleSetRequest(false);
+  assert.deepEqual(client.sent, [{ device: TABLE, on: false }]);
+  const right = platform.lamps.get(RIGHT).accessory;
+  delete client.lights[RIGHT];
+  await platform.poll();
+  assert.deepEqual(unregistered.at(-1)[2], [right]);
+  assert.deepEqual([...platform.lamps.keys()], [LEFT, TABLE]);
+});
+
+test('a failed, unsigned or refused list keeps every accessory', async () => {
+  const stale = new PlatformAccessory('Old', hap.uuid.generate('stale'));
+  const { platform, client, unregistered, time, storage, logs } = harness({ cached: [stale] });
+  client.fail = true;
+  await platform.start();
+  time.now += UNAVAILABLE_MS;
+  await platform.poll();
+  assert.equal(unregistered.length, 0, 'no list yet: even a stale accessory stays');
+  assert.equal(readStatus(storage).state, 'unreachable');
+  client.fail = false;
+  await platform.poll();
+  assert.equal(unregistered.length, 1);
+  client.error = refused();
+  for (let i = 1; i < REVOKED_AFTER; i += 1) await platform.poll();
+  assert.equal(readStatus(storage).state, 'paired', 'one refusal can be a clock step');
+  await platform.poll();
+  assert.equal(readStatus(storage).state, 'revoked');
+  assert.match(logs.at(-1), /Pairing revoked/);
+  assert.equal(unregistered.length, 1);
+  assert.equal(platform.lamps.size, 2);
+});
+
+test('a restored accessory refuses writes until a signed list confirms its lamp', async () => {
+  const restored = new PlatformAccessory('Mykola office L', hap.uuid.generate(LEFT));
+  const bulb = restored.addService(hap.Service.Lightbulb);
+  for (const type of [hap.Characteristic.Brightness, hap.Characteristic.Hue]) bulb.getCharacteristic(type);
+  const { platform, client, time } = harness({ cached: [restored] });
+  client.fail = true;
+  await platform.start();
+  time.now += UNAVAILABLE_MS;
+  await platform.poll();
+  const service = restored.getService(hap.Service.Lightbulb);
+  const on = service.getCharacteristic(hap.Characteristic.On);
+  assert.equal(on.statusCode, hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  for (const type of [hap.Characteristic.On, hap.Characteristic.Brightness, hap.Characteristic.Hue]) {
+    await assert.rejects(service.getCharacteristic(type).handleSetRequest(type === hap.Characteristic.On
+      ? true : 10), error => error === hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+  assert.deepEqual(client.sent, []);
+  client.fail = false;
+  await platform.poll();
+  assert.equal(on.statusCode, 0);
+  assert.equal(on.value, true);
+  await on.handleSetRequest(false);
+  assert.deepEqual(client.sent, [{ device: LEFT, on: false }]);
+});
+
+test('an answer from the previous pairing neither removes nor marks accessories', async () => {
+  const fresh = new FakeClient();
+  const { platform, unregistered, storage, time } = harness({ client: fresh });
+  await platform.start();
+  const stale = new FakeClient();
+  let release;
+  // The owner pairs again while the old core's answer is on its way.
+  const pairAgainDuring = answer => {
+    stale.state = async () => {
+      await new Promise(resolve => { release = resolve; });
+      return answer();
+    };
+    platform.client = stale;
+    const pending = platform.poll();
+    platform.client = fresh;
+    release();
+    return pending;
+  };
+  await pairAgainDuring(() => ({ lights: {}, core: '1.0.0' }));
+  assert.equal(unregistered.length, 0, 'an empty list from the old core removes nothing');
+  assert.equal(platform.lamps.size, 2);
+  time.now += UNAVAILABLE_MS;
+  for (let i = 0; i < REVOKED_AFTER; i += 1) {
+    await pairAgainDuring(() => { throw refused(); });
+  }
+  assert.equal(readStatus(storage).state, 'paired', 'old refusals do not count');
+  assert.equal(platform.refusals, 0);
+});
+
+test('a refused accessory registration is reported and tried again on the next list', async () => {
+  const { platform, registered, storage, logs } = harness();
+  const register = platform.api.registerPlatformAccessories;
+  platform.api.registerPlatformAccessories = () => { throw new Error('Bridge is full'); };
+  await platform.start();
+  assert.equal(platform.lamps.size, 0);
+  assert.equal(readStatus(storage).error, 'Bridge is full');
+  assert.match(logs.at(-1), /Accessories not updated: Bridge is full/);
+  platform.api.registerPlatformAccessories = register;
+  await platform.poll();
+  assert.equal(platform.lamps.size, 2);
+  assert.equal(registered.length, 1);
+  assert.equal(readStatus(storage).error, null);
+});
+
+test('the status file is private and names the lamps and the core', async () => {
+  const { platform, storage } = harness();
+  await platform.start();
+  const file = path.join(storage, STATUS_FILE);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const status = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([status.state, status.lamps, status.core], ['paired', 2, '1.0.0']);
+  assert.ok(!readFileSync(file, 'utf8').includes('b'.repeat(64)));
+  assert.ok(existsSync(file));
+});
+
+test('the plugin settings hold no lamps and use the custom settings page', () => {
+  const schema = JSON.parse(readFileSync(new URL('../homebridge/config.schema.json',
+    import.meta.url), 'utf8'));
+  assert.equal(schema.customUi, true);
+  assert.deepEqual(Object.keys(schema.schema.properties), ['name']);
 });
 
 test('a core with the side-keyed HomeKit API 1 is refused', async () => {
@@ -188,7 +339,7 @@ test('a core with the side-keyed HomeKit API 1 is refused', async () => {
       'X-LCC-Response': signResponse(token, init.headers['X-LCC-Nonce'], 200, body) } });
   };
   const client = new CoreClient({ endpoint: 'http://192.168.99.10:19880', token }, { fetch });
-  await assert.rejects(client.state(), /HomeKit API 1 is not supported \(plugin expects 2\)/);
+  await assert.rejects(client.state(), /HomeKit API 1 is not supported \(plugin expects 3\)/);
 });
 
 test('HomeKit writes become core intents; hue and saturation are sent as one color', async () => {
@@ -248,7 +399,7 @@ test('an owner name from the core renames the accessory without changing identif
   const accessory = lamp.accessory._associatedHAPAccessory;
   const info = accessory.getService(hap.Service.AccessoryInformation);
   const before = { ...identifiers(accessory), aid: accessory.aid, uuid: accessory.UUID };
-  // No name from the core: the configured name stays.
+  // No owner name from the core: the label of the new accessory stays.
   assert.equal(lamp.accessory.displayName, 'Mykola office L');
   client.lights[LEFT] = { on: true, name: '  Desk left  ' };
   await platform.poll();
@@ -355,9 +506,9 @@ test('a core with another HomeKit API version is refused before any write', asyn
       'X-LCC-Response': signResponse(token, init.headers['X-LCC-Nonce'], 200, body) } });
   };
   const client = new CoreClient({ endpoint: 'http://192.168.99.10:19880', token }, { fetch });
-  await assert.rejects(client.state(), /HomeKit API 3 is not supported \(plugin expects 2\)/);
+  await assert.rejects(client.state(), /HomeKit API 4 is not supported \(plugin expects 3\)/);
   version = CORE_API;
-  assert.deepEqual(await client.state(), { [RIGHT]: { on: true } });
+  assert.deepEqual(await client.state(), { lights: { [RIGHT]: { on: true } }, core: null });
 });
 
 test('the core credential must be a private, well-formed file', () => {
@@ -403,4 +554,54 @@ test('the rehearsal reports exact reuse and flags missing or new identifiers', a
   assert.deepEqual(changed[0].unused, [extra]);
   const unknown = rehearse({}, LAMPS);
   assert.equal(unknown[0].known, false);
+});
+
+test('pairing with a code writes the private credential and returns no key', async () => {
+  const { pairWithCore } = await import('../homebridge/lib/pairing.js');
+  const dir = mkdtempSync(path.join(tmpdir(), 'tmp_plugin_pairing_'));
+  try {
+    const token = 'b'.repeat(64);
+    const calls = [];
+    let answer = () => Response.json({ version: 1, endpoint: 'http://172.30.250.3:19880', token });
+    const fetch = async (url, init) => { calls.push([url, init]); return answer(); };
+    const result = await pairWithCore(dir, ' 172.30.250.3 ', '7KQ4-M2XD', { fetch });
+    assert.deepEqual(result, { paired: true });
+    assert.equal(calls[0][0], 'http://172.30.250.3:19881/api/homebridge/pair');
+    assert.deepEqual(JSON.parse(calls[0][1].body), { code: '7KQ4-M2XD' });
+    // A redirect could carry the code past the address check.
+    assert.equal(calls[0][1].redirect, 'error');
+    // Light Studio on another port: the owner enters the address as Studio shows it.
+    await pairWithCore(dir, '172.30.250.3:20881', '7KQ4-M2XD', { fetch });
+    assert.equal(calls[1][0], 'http://172.30.250.3:20881/api/homebridge/pair');
+    const file = path.join(dir, 'lights-can-communicate-v2.json');
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readCredentials(file), { endpoint: 'http://172.30.250.3:19880', token });
+
+    const refusals = [
+      [() => new Response('{}', { status: 403 }), /Wrong or expired code/],
+      [() => { throw new TypeError('fetch failed'); }, /does not answer/],
+      // Another HTTP service reads like none: the page does not map open ports.
+      [() => new Response('not found', { status: 404 }), /does not answer/],
+      [() => Response.json({ version: 1, endpoint: 'http://8.8.8.8:19880', token }), /unusable/],
+      [() => Response.json({ version: 1, endpoint: 'http://172.30.250.3:19880', token: 'x' }),
+        /unusable/],
+    ];
+    for (const [reply, message] of refusals) {
+      answer = reply;
+      await assert.rejects(pairWithCore(dir, '172.30.250.3', 'code', { fetch }),
+        error => message.test(error.message) && !error.message.includes(token));
+    }
+    await assert.rejects(pairWithCore(dir, 'core.example', 'code', { fetch }), /core address/);
+    await assert.rejects(pairWithCore(dir, '8.8.8.8', 'code', { fetch }), /core address/);
+    for (const bad of ['192.168.10.10', '127.0.0.1', '172.30.250.1', '172.30.250.7', '10.0.0.3',
+      '172.30.250.3:0', '172.30.250.3:70000', '172.30.250.3:', 'http://172.30.250.3']) {
+      await assert.rejects(pairWithCore(dir, bad, 'code', { fetch }), /core address/);
+    }
+    await assert.rejects(pairWithCore(dir, '172.30.250.3', ' ', { fetch }), /pairing code/);
+    // A refused pairing keeps the earlier credential; no temporary file is left.
+    assert.deepEqual(readCredentials(file).token, token);
+    assert.deepEqual(readdirSync(dir).filter(name => name.endsWith('.tmp')), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

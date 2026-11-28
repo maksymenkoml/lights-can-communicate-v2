@@ -4,10 +4,10 @@ import { isIPv4 } from 'node:net';
 
 export const CREDENTIAL_FILE = 'lights-can-communicate-v2.json';
 
-/** Read the private core endpoint and owner credential from Homebridge storage. */
-/** Version of the signed /homekit API; the release manifest records it as core_api.homekit. */
-export const CORE_API = 2;
+/** Version of the signed /homekit API. */
+export const CORE_API = 3;
 
+/** Read the private core endpoint and owner credential from Homebridge storage. */
 export function readCredentials(path) {
   const info = statSync(path);
   if (!info.isFile() || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
@@ -20,11 +20,21 @@ export function readCredentials(path) {
   } catch {
     throw new Error('Core credential file is not valid JSON');
   }
+  return validateCredentials(value);
+}
+
+/** The endpoint and token of a credential document (file or pairing answer). */
+export function validateCredentials(value) {
   if (!value || value.version !== 1 || typeof value.endpoint !== 'string'
     || typeof value.token !== 'string' || !/^[0-9a-f]{32,128}$/.test(value.token)) {
     throw new Error('Core credential file has an invalid structure');
   }
-  const url = new URL(value.endpoint);
+  let url;
+  try {
+    url = new URL(value.endpoint);
+  } catch {
+    throw new Error('Core endpoint must be a plain HTTP origin on a local address');
+  }
   if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash
     || !['', '/'].includes(url.pathname) || !localAddress(url.hostname)) {
     throw new Error('Core endpoint must be a plain HTTP origin on a local address');
@@ -87,8 +97,11 @@ export class CoreClient {
     const provided = response.headers.get('X-LCC-Response') ?? '';
     if (provided.length !== expected.length
       || !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
-      // An unsigned or altered answer proves nothing about the lamp.
-      throw new Error(`Core response is not authentic (${response.status})`);
+      // An unsigned or altered answer proves nothing about the lamp. The adapter
+      // answers a request signed with a revoked key with an unsigned 403.
+      const error = new Error(`Core response is not authentic (${response.status})`);
+      error.status = response.status;
+      throw error;
     }
     let value;
     try {
@@ -105,10 +118,11 @@ export class CoreClient {
       // A core upgraded or rolled back without this plugin: never write power.
       throw new Error(`Core HomeKit API ${value.version} is not supported (plugin expects ${CORE_API})`);
     }
-    if (status !== 200 || !value || !value.lights || typeof value.lights !== 'object') {
+    if (status !== 200 || !value || !value.lights || typeof value.lights !== 'object'
+      || Array.isArray(value.lights)) {
       throw new Error(`Core state unavailable (${status})`);
     }
-    return value.lights;
+    return { lights: value.lights, core: typeof value.core === 'string' ? value.core : null };
   }
 
   /** Resolve with the lamps keyed by Govee device ID when the core confirmed the intent. */

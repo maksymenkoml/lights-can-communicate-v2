@@ -16,6 +16,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 
 from power_history import PowerHistory
 from power_owner import GRANT_SECONDS, MAX_MESSAGE_AGE, switch_power
@@ -26,7 +27,7 @@ from lights_can_communicate_v2_core.light_registry import LEGACY_SIDES
 
 STATE_VERSION = 2
 # Version of the signed /homekit API: lamps keyed by their Govee device ID.
-HOMEKIT_API = 2
+HOMEKIT_API = 3
 CONFIRM_SECONDS = 3.0
 RESEND_SECONDS = 1.0
 SETTLE_SECONDS = 3.0
@@ -45,7 +46,7 @@ def _empty():
 class HomeKitPower:
     def __init__(self, targets, state_file, sender, observe, idle=lambda light: True,
                  clock=time.monotonic, sleep=time.sleep, names=dict, wall_clock=time.time,
-                 release=lambda light: None):
+                 release=lambda light: None, core_version=None):
         self.by_device = {lan.device_key(device): device["light"] for device in targets}
         self.devices = {device["light"]: device for device in targets}
         if len(self.by_device) != len(targets) or len(self.devices) != len(targets):
@@ -59,6 +60,7 @@ class HomeKitPower:
         self.clock, self.sleep = clock, sleep
         # Owner names of the lamps from Light Studio: {light id: name}, possibly empty.
         self.names = names
+        self.core_version = core_version
         self.lock = threading.RLock()
         self.transitions = {light: threading.Lock() for light in self.lights}
         self.migrated = False
@@ -207,11 +209,23 @@ class HomeKitPower:
             return {"version": 1, "lights": lights}
 
     def wire_state(self):
-        """The ``/homekit`` document: every Govee lamp keyed by its device ID."""
+        """The ``/homekit`` document: every Govee lamp keyed by its device ID.
+
+        Each lamp carries its model and a ``label`` for a new HomeKit accessory:
+        the owner's Light Studio name, else the discovery naming (model and the
+        last four digits of the device ID). ``name`` stays the owner name only,
+        since the plugin renames an existing accessory to it.
+        """
         lights = self.state()["lights"]
-        return {"version": HOMEKIT_API,
-                "lights": {lan.device_key(self.devices[light]): value
-                           for light, value in lights.items()}}
+        wire = {}
+        for light, value in lights.items():
+            key = lan.device_key(self.devices[light])
+            model = self.devices[light].get("model")
+            model = model if isinstance(model, str) and model else None
+            suffix = key.replace(":", "")[-4:]
+            wire[key] = {**value, "model": model,
+                         "label": value.get("name") or f"{model or 'Govee'} {suffix}"}
+        return {"version": HOMEKIT_API, "core": self.core_version, "lights": wire}
 
     def wire_intent(self, payload):
         """Light-keyed intent from a ``/homekit`` intent that names the Govee ``device``."""
@@ -486,6 +500,55 @@ def response_signature(token, nonce, status, body):
     return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
+_KEY = re.compile(r"[0-9a-f]{32,128}")
+
+
+class PowerKey:
+    """The power owner credential, read again when its file changes.
+
+    Light Studio revokes the Homebridge pairing by writing a new key, so the
+    adapter follows the file without a restart. A file that is not a valid
+    key (or equals the adapter token) keeps the last valid key; at start it
+    refuses to start.
+    """
+
+    def __init__(self, path, forbidden=None):
+        self.path, self.forbidden = Path(path), forbidden
+        self.lock = threading.Lock()
+        self.stamp = None
+        self.key = None
+        self.value()
+        if self.key is None:
+            raise ValueError("Invalid power owner credential")
+
+    def _valid(self, value):
+        return bool(_KEY.fullmatch(value)) and not (
+            self.forbidden is not None
+            and hmac.compare_digest(value.encode(), self.forbidden.encode()))
+
+    def value(self):
+        with self.lock:
+            try:
+                info = self.path.stat()
+                stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+                if stamp != self.stamp:
+                    try:
+                        value = self.path.read_text(encoding="ascii").strip()
+                    except UnicodeDecodeError:
+                        value = ""
+                    self.stamp = stamp
+                    if self._valid(value):
+                        self.key = value
+            except OSError:
+                pass
+            return self.key
+
+
+def current_key(key):
+    """The key string of a ``PowerKey`` or of a plain string."""
+    return key.value() if isinstance(key, PowerKey) else key
+
+
 class SignatureVerifier:
     """Accept each signed request once, within a short clock window."""
 
@@ -493,29 +556,34 @@ class SignatureVerifier:
         self.token, self.wall_clock = token, wall_clock
         self.lock = threading.Lock()
         self.seen = {}
+        # Wall time of the last accepted request: Light Studio shows the plugin as seen.
+        self.last = None
 
     def verify(self, method, path, headers, body):
+        """Return the key that signed the request, or None."""
         timestamp = headers.get("X-LCC-Timestamp", "")
         nonce = headers.get("X-LCC-Nonce", "")
         provided = headers.get("X-LCC-Signature", "")
         try:
             issued = float(timestamp)
         except ValueError:
-            return False
+            return None
         if (not re.fullmatch(r"\d{1,12}(\.\d{1,6})?", timestamp) or not _ID.fullmatch(nonce)
                 or not re.fullmatch(r"[0-9a-f]{64}", provided)):
-            return False
+            return None
         now = self.wall_clock()
-        expected = signature(self.token, method, path, timestamp, nonce, body)
+        key = current_key(self.token)
+        expected = signature(key, method, path, timestamp, nonce, body)
         if not hmac.compare_digest(provided, expected) or abs(now - issued) > SIGNATURE_WINDOW:
-            return False
+            return None
         with self.lock:
-            self.seen = {key: seen for key, seen in self.seen.items()
+            self.seen = {item: seen for item, seen in self.seen.items()
                          if now - seen <= NONCE_SECONDS}
             if nonce in self.seen or len(self.seen) >= 4096:
-                return False
+                return None
             self.seen[nonce] = now
-        return True
+            self.last = now
+        return key
 
 
 class HomeKitRequests:
