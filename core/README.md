@@ -504,7 +504,23 @@ lamp by its Govee device ID: `GET` answers `{"version": 3, "core": "<core
 version>", "lights": {deviceId: {...}}}` and `POST` takes `{"device": deviceId,
 ...}`. Each lamp carries `model` (or null) and `label`, the name for a new
 accessory: the owner name, else the model and the last four digits of the
-device ID (`H6076 1A2B`), else `Govee 1A2B`. The adapter resolves the
+device ID (`H6076 1A2B`), else `Govee 1A2B`.
+
+Pairing the Homebridge plugin (`bridge/homebridge_pairing.py`): Light Studio's
+`POST /api/homebridge/code` gives a one-time code (8 characters, 10 minutes,
+single use, burnt after five wrong attempts, kept only in memory; refused with
+409 `authority` unless the adapter runs `homekit`). The plugin's settings page
+exchanges it at `POST /api/homebridge/pair` `{code}` for `{version: 1,
+endpoint, token}`: the adapter origin and the power owner key. `GET
+/api/homebridge` shows `paired`, `pairedAt`, `codeExpiresAt`, `lastSeen` (the
+adapter's last verified `/homekit` request, `power_owner.last_seen` on its
+`/status`), `authority` and the core `address`, never the key; the record is
+`state/homebridge-pairing.json`. `POST /api/homebridge/revoke` writes a new
+key to `state/power-owner-token` (0600, atomically). The adapter reads the key
+file again when it changes, so a revocation needs no restart and leaves Sync
+alone; an invalid file keeps the last valid key. Light Studio has no password,
+so anyone who can open it can take a code; the key is of no use from the LAN
+because the adapter listens only on the NAS-internal network. The adapter resolves the
 device ID through the registry and refuses an unknown one with 400. Everything
 inside, including `/power-request` (`states` by light ID, unknown IDs refused
 with 400), the `/status` power snapshot (`power_owner.lights`) and

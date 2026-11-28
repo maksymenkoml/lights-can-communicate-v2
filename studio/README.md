@@ -222,7 +222,7 @@ is not reachable. Removing a row from the layout does not disconnect its light.
 ## Objects panel
 
 The Objects button opens one panel for everything in the room: Lamps, Furniture,
-Found lamps, the Sync Box and the Hue bridge. Pointing at a row marks its object in
+Found lamps, the Sync Box, the Hue bridge and Homebridge. Pointing at a row marks its object in
 the room (a lamp's outline; a frame round the desk, a nightstand, the display or
 the Sync Box), and clicking the row selects it. Furniture lists the desk, the
 nightstands (cabinets) and the display with their sizes. The trash on a row, or
@@ -234,6 +234,16 @@ The Sync Box is listed only in its own room, where the trash on its row (or Dele
 on the selected box) removes it from the room after a confirmation; a box in no
 room is offered to every room with a display ("Add here"). Another room never
 lists it: moving it means removing it there and adding it here.
+
+The Homebridge section pairs the Homebridge plugin. Not paired, it offers
+**Get code**; the code shows with the core address to enter in the plugin
+settings and how long it is valid, and the section follows the plugin until it
+pairs. Paired, it shows since when and when the plugin was last seen, with
+**Code** (pair the plugin again, for example after a Homebridge reinstall) and
+**Revoke**, which asks first: Apple Home loses the Govee lamps until the plugin
+pairs again. Under the remote owner authority it says that HomeKit power is off
+in `core.json`. While the plugin is paired, disconnecting a Govee lamp warns
+that it also leaves Apple Home with its rooms and scenes.
 The display of the Sync Box room cannot be removed ("The Sync Box needs a display
 in its room"). "+ Desk" and "+ Display" add a missing one: the desk at the room
 axis, the display on the desk or hanging at 110 cm. A new room is empty.
