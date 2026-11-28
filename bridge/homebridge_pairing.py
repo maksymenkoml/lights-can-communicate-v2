@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
@@ -156,4 +157,6 @@ class HomebridgePairing:
             return {"paired": record["pairedAt"] is not None,
                     "pairedAt": record["pairedAt"],
                     "codeExpiresAt": code["expires_at"] if code else None,
-                    "lastSeen": last_seen, "authority": authority}
+                    "lastSeen": last_seen, "authority": authority,
+                    # What the owner enters in the plugin settings.
+                    "address": urlsplit(self.adapter_origin).hostname}

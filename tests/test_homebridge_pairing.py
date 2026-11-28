@@ -59,7 +59,8 @@ class HomebridgePairingTests(unittest.TestCase):
         self.assertEqual(self.pairing.pair("7KQ4-M2XD"),
                          {"version": 1, "endpoint": ORIGIN, "token": KEY})
         status = self.pairing.status()
-        self.assertEqual((status["paired"], status["pairedAt"]), (True, 1000.0))
+        self.assertEqual((status["paired"], status["pairedAt"], status["address"]),
+                         (True, 1000.0, "172.30.250.3"))
         record = self.state / "homebridge-pairing.json"
         self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
         self.assertNotIn(KEY, record.read_text())
