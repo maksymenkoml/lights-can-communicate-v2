@@ -1117,6 +1117,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     if authority != "homekit":
                         # /homekit is closed under the remote owner: a code would pair nothing.
                         return self.respond(409, {"accepted": False, "reason": "authority"})
+                    if pairing.address is None:
+                        # The plugin pairs only within the core network of a container install.
+                        return self.respond(409, {"accepted": False, "reason": "network"})
                     return self.respond(200, pairing.issue())
             except PairingRefused:
                 return self.respond(403, {"error": "wrong or expired code"})

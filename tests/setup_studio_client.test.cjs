@@ -2669,6 +2669,15 @@ test('without the HomeKit authority or the core the panel says why there is no c
  assert.match(panel.querySelector('[role="alert"]').textContent,/The core is not answering/);
 });
 
+test('outside the core container the panel offers no pairing code',async()=>{
+ const app=await harness({homebridge:()=>hbStatus({address:null})});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ assert.match(panel.textContent,/HomebridgeOff/);
+ assert.match(panel.textContent,/Pairing needs the core container on the NAS/);
+ assert.equal(panel.querySelector('[data-hb="code"]'),null);
+});
+
 test('with a paired plugin, disconnecting a Govee lamp warns that it leaves Apple Home',async()=>{
  const id=discovered().id,remote=saved();
  remote.devices.push({id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});

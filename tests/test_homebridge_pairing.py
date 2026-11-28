@@ -131,6 +131,14 @@ class HomebridgePairingTests(unittest.TestCase):
         other = HomebridgePairing(self.state, self.key, ORIGIN, studio_port=20881)
         self.assertEqual(other.status()["address"], "172.30.250.3:20881")
 
+    def test_no_address_outside_the_core_network(self):
+        # The plugin would refuse these: Light Studio offers no code for them.
+        for origin in ("http://127.0.0.1:19880", "http://192.168.10.40:19880",
+                       "http://172.30.250.1:19880", "http://172.30.250.7:19880"):
+            with self.subTest(origin=origin):
+                other = HomebridgePairing(self.state, self.key, origin)
+                self.assertIsNone(other.status()["address"])
+
     def test_seen_creates_record_for_upgraded_install(self):
         self.assertFalse(self.pairing.status()["paired"])
         status = self.pairing.status(last_seen=999.0, authority="homekit")

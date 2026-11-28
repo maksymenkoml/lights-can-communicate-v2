@@ -509,7 +509,9 @@ device ID (`H6076 1A2B`), else `Govee 1A2B`.
 Pairing the Homebridge plugin (`bridge/homebridge_pairing.py`): Light Studio's
 `POST /api/homebridge/code` gives a one-time code (8 characters, 10 minutes,
 single use, burnt after five wrong attempts, kept only in memory; refused with
-409 `authority` unless the adapter runs `homekit`). The plugin's settings page
+409 `authority` unless the adapter runs `homekit`, 409 `network` when the
+adapter is not on the core's Docker network 172.30.250.0/29, which the plugin
+requires). The plugin's settings page
 exchanges it at `POST /api/homebridge/pair` `{code}` for `{version: 1,
 endpoint, token}`: the adapter origin and the power owner key. `GET
 /api/homebridge` shows `paired`, `pairedAt`, `codeExpiresAt`, `lastSeen` (the

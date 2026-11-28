@@ -373,6 +373,7 @@ class HomebridgeRouteTests(unittest.TestCase):
                                     "http://172.30.250.3:19880",
                                     forbidden_file=state / "adapter-token",
                                     choice=lambda alphabet: next(letters))
+        self.pairing = pairing
         handler = studio.handler_for(state / "adapter-token", state,
                                      live_fetch=lambda: self.adapter,
                                      hosts=("172.30.250.3",), pairing=pairing)
@@ -417,6 +418,11 @@ class HomebridgeRouteTests(unittest.TestCase):
                          (409, {"accepted": False, "reason": "authority"}))
         self.adapter = None
         self.assertEqual(self.call("/api/homebridge/code", {})[0], 503)
+
+    def test_no_code_outside_the_core_network(self):
+        self.pairing.address = None
+        self.assertEqual(self.call("/api/homebridge/code", {}),
+                         (409, {"accepted": False, "reason": "network"}))
 
     def test_revoke_writes_a_new_key_and_bad_requests_are_refused(self):
         self.call("/api/homebridge/code", {})

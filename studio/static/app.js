@@ -1743,7 +1743,7 @@ function hueClick(e){
 // pairs again.
 let homebridgeInfo=null,hbCode=null,hbAsk=false,hbBusy=false,hbError='',hbTimer=null;
 const hbGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
-const HB_ERRORS={authority:'HomeKit power is off in core.json',unavailable:'The core is not answering; try again in a moment'};
+const HB_ERRORS={authority:'HomeKit power is off in core.json',network:'Pairing needs the core container on the NAS',unavailable:'The core is not answering; try again in a moment'};
 async function refreshHomebridge(){
  const r=await hueCall('/api/homebridge');
  homebridgeInfo=r.status===200&&typeof r.body.paired==='boolean'?r.body:null;
@@ -1776,6 +1776,8 @@ function homebridgeSection(){
  const head=state=>'<div class="lp-section"><span>Homebridge</span><span>'+state+'</span></div>';
  const row=(name,sub,actions)=>'<div class="lp-row found"><span class="lp-glyph">'+hbGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span>'+(actions||'<span></span>')+'</div>';
  if(h.authority==='owner')return head('Off')+row('Homebridge plugin','HomeKit power is off in core.json');
+ // Outside the NAS container the plugin cannot reach the core address: no code to give.
+ if(h.address==null&&!h.paired)return head('Off')+row('Homebridge plugin',HB_ERRORS.network);
  if(hbAsk)return head('Paired')+confirmHtml({text:'Revoke the Homebridge pairing?',sub:'Apple Home loses the Govee lamps until the plugin pairs again',cancel:{'data-hb':'revoke-cancel'},ok:{'data-hb':'revoke-ok'},okLabel:'Revoke',cls:'lp-row lamp-row',label:'Confirm revoking'});
  if(hbCode){
   const left=Math.max(1,Math.ceil((hbCode.expiresAt*1000-Date.now())/60000));

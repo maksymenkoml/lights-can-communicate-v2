@@ -10,6 +10,7 @@ single use, short lived and burnt after a few wrong attempts. The key is of no
 use from the LAN: the adapter listens only on the NAS-internal network.
 """
 
+import ipaddress
 import json
 import os
 import re
@@ -25,6 +26,10 @@ CODE_LENGTH = 8
 CODE_SECONDS = 600
 ATTEMPTS = 5
 STUDIO_PORT = 19881
+# The core's Docker network on the NAS (deploy/synology/compose.yaml); .1 is the
+# host. The plugin pairs only with an address in it, so the exchange stays on
+# the host that runs both.
+CORE_NETWORK = ipaddress.IPv4Network("172.30.250.0/29")
 RECORD = "homebridge-pairing.json"
 _KEY = re.compile(r"[0-9a-f]{32,128}")
 
@@ -52,6 +57,16 @@ def _write_private(path, text):
         raise
 
 
+def pairable(host):
+    """Whether the plugin accepts ``host``: a core address in the core network."""
+    try:
+        address = ipaddress.IPv4Address(host or "")
+    except ValueError:
+        return False
+    offset = int(address) - int(CORE_NETWORK.network_address)
+    return address in CORE_NETWORK and 2 <= offset <= 6
+
+
 def normalise(code):
     """The code as issued, from what the owner typed (case, dash and spaces ignored)."""
     if not isinstance(code, str) or len(code) > 32:
@@ -72,7 +87,8 @@ class HomebridgePairing:
         # What the owner enters in the plugin settings: the core address, with
         # Light Studio's port when it is not the default.
         host = urlsplit(adapter_origin).hostname
-        self.address = host if studio_port == STUDIO_PORT else f"{host}:{studio_port}"
+        self.address = (host if studio_port == STUDIO_PORT else f"{host}:{studio_port}"
+                        ) if pairable(host) else None
         self.forbidden_file = Path(forbidden_file) if forbidden_file is not None else None
         self.clock, self.wall_clock = clock, wall_clock
         self.choice, self.new_key = choice, new_key
