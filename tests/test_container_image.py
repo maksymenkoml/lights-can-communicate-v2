@@ -92,7 +92,8 @@ class FirstStartTests(DataFolderCase):
         # No lights and no Hue bridge: the virtual lights 3-6 belong to migrated Hue lights.
         self.assertTrue(gateway["live_output"] and gateway["gradient"])
         self.assertFalse(any(gateway[flag] for flag in ("hue_strip", "hue_play", "entertainment")))
-        self.assertEqual(value["adapter"]["power_authority"], "owner")
+        # A new install serves the paired Homebridge plugin (#62).
+        self.assertEqual(value["adapter"]["power_authority"], "homekit")
         self.assertEqual(value["container"], {"core_address": "172.30.250.3",
                                               "studio_hosts": ["192.168.10.10", "nas.local"]})
         self.assertEqual(config.gateway.adapter_url, "http://172.30.250.3:19880")

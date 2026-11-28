@@ -170,7 +170,7 @@ version                    the version that last started
 First start (no `core.json`): the entrypoint creates the two tokens, a random
 locally administered bridge MAC (the bridge identity, kept forever), an empty
 light registry and a version-2 `core.json` with live output and gradients on,
-`power_authority` `owner`, and the gateway flags `hue_strip`, `hue_play` and
+`power_authority` `homekit` (the paired Homebridge plugin), and the gateway flags `hue_strip`, `hue_play` and
 `entertainment` off. The gateway builds the virtual lights 3-6 and Desk
 Entertainment from the four migrated Hue lights, so a new install without them
 starts with no lights and no Hue bridge.
@@ -211,10 +211,12 @@ and the optional `"setup": {"port": 19881}` (`setup.bind` may only be
 `http://<core address>:<adapter port>`). `entertainment` requires `hue_strip`
 and `hue_play`: Desk Entertainment uses all six virtual lights.
 
-`adapter.power_authority` selects who owns Govee power: `owner` (default, the
-remote heartbeat of the Homebridge overlay) or `homekit` (this adapter executes
-power for the `homebridge-lights-can-communicate-v2` plugin through `/homekit`;
-`/power-owner` is then closed). See `homebridge/README.md`.
+`adapter.power_authority` selects who owns Govee power: `owner` (the remote
+heartbeat of the legacy Homebridge overlay; the default when the field is
+absent) or `homekit` (this adapter executes power for the
+`homebridge-lights-can-communicate-v2` plugin through `/homekit`;
+`/power-owner` is then closed). A new container install writes `homekit`; an
+existing `core.json` keeps its value. See `homebridge/README.md`.
 
 Update: change the image version and rebuild the project; rollback: the previous
 version. The data folder survives both. If a release ever changes a state format
