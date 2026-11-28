@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
+from homebridge_pairing import HomebridgePairing, PairingRefused  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
     BridgeError,
     Configured,
@@ -63,6 +64,8 @@ CALIBRATION_ROUTES = {"/api/calibration": "/calibration",
                       "/api/calibration/end": "/calibration/end"}
 HUE_BRIDGE_ROUTES = ("/api/hue-bridge/find", "/api/hue-bridge/pair",
                      "/api/hue-bridge/cancel")
+HOMEBRIDGE_ROUTES = ("/api/homebridge/code", "/api/homebridge/pair",
+                     "/api/homebridge/revoke")
 SYNC_BOX_ROUTES = ("/api/sync-box/find", "/api/sync-box/pair", "/api/sync-box/cancel",
                    "/api/sync-box/sync", "/api/sync-box/forget")
 CANONICAL_FIELDS = ("name", "model", "shape", "zones")
@@ -430,8 +433,26 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 source_fetch=None, adapter_url="http://127.0.0.1:19880",
                 bridge_url="http://127.0.0.1", identify_post=None, calibration_post=None,
                 sync_box=None, hosts=(), lights_post=None, hue_bridge=None,
-                hue_config=None, power_post=None):
+                hue_config=None, power_post=None, pairing=None):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
+
+    def power_owner_status():
+        """(authority, last signed HomeKit request) from the adapter, or (None, None)."""
+        try:
+            data = (live_fetch() if live_fetch is not None
+                    else _read_local_json(adapter_url + "/status", 0.5,
+                                          {"X-Adapter-Token": token_file.read_text().strip()}))
+        except Exception as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            return None, None
+        owner = data.get("power_owner") if isinstance(data, dict) else None
+        if not isinstance(owner, dict):
+            return None, None
+        authority = owner.get("authority") if owner.get("authority") in ("owner", "homekit") \
+            else None
+        seen = owner.get("last_seen")
+        return authority, seen if _number(seen, 0, math.inf) else None
     rooms = Rooms(state_dir)
 
     def registry_lights(provider=None):
@@ -843,13 +864,16 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, box_status())
             if path == "/api/hue-bridge":
                 return self.respond(200, bridge.status())
+            if path == "/api/homebridge" and pairing is not None:
+                authority, seen = power_owner_status()
+                return self.respond(200, pairing.status(seen, authority))
             self.respond(404, {"error": "not found"})
 
         def do_POST(self):
             path = urlsplit(self.path).path
             if path not in ("/api/layout", "/api/identify", "/api/power", *CALIBRATION_ROUTES,
                             *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *LIGHT_ROUTES,
-                            *ROOM_ROUTES):
+                            *ROOM_ROUTES, *HOMEBRIDGE_ROUTES):
                 return self.respond(405, {"error": "unsupported write route"})
             if not self.local_request():
                 return self.respond(403, {"error": "local origin required"})
@@ -869,6 +893,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.lights(LIGHT_ROUTES[path])
             if path in ROOM_ROUTES:
                 return self.rooms(path.rsplit("/", 1)[1])
+            if path in HOMEBRIDGE_ROUTES:
+                return self.homebridge(path.rsplit("/", 1)[1])
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 16384:
@@ -1066,6 +1092,39 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except OSError:
                 return self.respond(503, {"error": "Hue bridge unavailable"})
 
+        def homebridge(self, action):
+            if pairing is None:
+                return self.respond(404, {"error": "not found"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 256:
+                    return self.respond(413, {"error": "Homebridge payload too large"})
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or set(data) != ({"code"} if action == "pair"
+                                                                else set()):
+                    raise ValueError("Unexpected fields")
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid Homebridge request"})
+            try:
+                if action == "pair":
+                    return self.respond(200, pairing.pair(data["code"]))
+                if action == "revoke":
+                    pairing.revoke()
+                else:
+                    authority, _ = power_owner_status()
+                    if authority is None:
+                        return self.respond(503, {"accepted": False, "reason": "unavailable"})
+                    if authority != "homekit":
+                        # /homekit is closed under the remote owner: a code would pair nothing.
+                        return self.respond(409, {"accepted": False, "reason": "authority"})
+                    return self.respond(200, pairing.issue())
+            except PairingRefused:
+                return self.respond(403, {"error": "wrong or expired code"})
+            except OSError:
+                return self.respond(503, {"error": "power key unavailable"})
+            authority, seen = power_owner_status()
+            return self.respond(200, pairing.status(seen, authority))
+
         def local_request(self):
             port = self.server.server_port
             # Loopback plus the LAN names the owner listed; any other Host
@@ -1087,11 +1146,16 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
 def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
           adapter_url="http://127.0.0.1:19880", bridge_url="http://127.0.0.1",
-          hosts=(), hue_config=None):
+          hosts=(), hue_config=None, power_key_file=None):
     """Serve until interrupted; SIGTERM handling belongs to the caller."""
+    pairing = None
+    if power_key_file is not None:
+        # The plugin reaches the adapter at the same origin Light Studio uses.
+        pairing = HomebridgePairing(state_dir, power_key_file, adapter_url,
+                                    forbidden_file=token_file)
     handler = handler_for(
         Path(token_file), Path(state_dir), adapter_url=adapter_url, bridge_url=bridge_url,
-        hosts=hosts, hue_config=hue_config)
+        hosts=hosts, hue_config=hue_config, pairing=pairing)
     server = ThreadingHTTPServer((bind, port), handler)
     stop = threading.Event()
     threading.Thread(target=handler.guard.run, args=(stop,), daemon=True).start()

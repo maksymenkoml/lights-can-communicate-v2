@@ -355,3 +355,75 @@ class StudioTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+
+class HomebridgeRouteTests(unittest.TestCase):
+    def setUp(self):
+        # Light Studio put bridge/ on the import path when it was loaded above.
+        from homebridge_pairing import HomebridgePairing
+
+        temp = TemporaryDirectory(prefix="tmp_studio_homebridge_")
+        self.addCleanup(temp.cleanup)
+        state = Path(temp.name)
+        (state / "adapter-token").write_text("a" * 48 + "\n")
+        (state / "power-owner-token").write_text("b" * 64 + "\n")
+        self.adapter = {"power_owner": {"authority": "homekit", "last_seen": None}}
+        letters = iter("7KQ4M2XD" * 8)
+        pairing = HomebridgePairing(state, state / "power-owner-token",
+                                    "http://172.30.250.3:19880",
+                                    forbidden_file=state / "adapter-token",
+                                    choice=lambda alphabet: next(letters))
+        handler = studio.handler_for(state / "adapter-token", state,
+                                     live_fetch=lambda: self.adapter,
+                                     hosts=("172.30.250.3",), pairing=pairing)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(self, path, body=None, host="127.0.0.1"):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=None if body is None else json.dumps(body).encode(),
+            method="GET" if body is None else "POST",
+            headers={"Content-Type": "application/json", "Host": f"{host}:{self.port}"})
+        try:
+            with self.opener.open(request, timeout=5) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def test_the_plugin_pairs_through_the_core_address_and_the_key_stays_out_of_status(self):
+        status, code = self.call("/api/homebridge/code", {})
+        self.assertEqual((status, code["code"]), (200, "7KQ4-M2XD"))
+        self.assertEqual(self.call("/api/homebridge/pair", {"code": "WRONG-CODE"},
+                                   host="172.30.250.3")[0], 403)
+        status, paired = self.call("/api/homebridge/pair", {"code": "7kq4-m2xd"},
+                                   host="172.30.250.3")
+        self.assertEqual((status, paired), (200, {"version": 1, "token": "b" * 64,
+                                                  "endpoint": "http://172.30.250.3:19880"}))
+        self.adapter["power_owner"]["last_seen"] = 1234.5
+        status, body = self.call("/api/homebridge")
+        self.assertEqual((status, body["paired"], body["lastSeen"], body["authority"]),
+                         (200, True, 1234.5, "homekit"))
+        self.assertNotIn("b" * 64, json.dumps(body))
+
+    def test_no_code_without_the_homekit_authority_or_the_adapter(self):
+        self.adapter["power_owner"]["authority"] = "owner"
+        self.assertEqual(self.call("/api/homebridge/code", {}),
+                         (409, {"accepted": False, "reason": "authority"}))
+        self.adapter = None
+        self.assertEqual(self.call("/api/homebridge/code", {})[0], 503)
+
+    def test_revoke_writes_a_new_key_and_bad_requests_are_refused(self):
+        self.call("/api/homebridge/code", {})
+        self.call("/api/homebridge/pair", {"code": "7KQ4-M2XD"})
+        status, body = self.call("/api/homebridge/revoke", {})
+        self.assertEqual((status, body["paired"]), (200, False))
+        self.assertEqual(self.call("/api/homebridge/revoke", {"extra": 1})[0], 400)
+        self.assertEqual(self.call("/api/homebridge/pair", {"code": "x", "token": "y"})[0], 400)
+        # Another Host (DNS rebinding) is refused like every other write.
+        self.assertEqual(self.call("/api/homebridge/code", {}, host="evil.example")[0], 403)
