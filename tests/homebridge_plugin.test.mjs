@@ -593,7 +593,8 @@ test('pairing with a code writes the private credential and returns no key', asy
     }
     await assert.rejects(pairWithCore(dir, 'core.example', 'code', { fetch }), /core address/);
     await assert.rejects(pairWithCore(dir, '8.8.8.8', 'code', { fetch }), /core address/);
-    for (const bad of ['172.30.250.3:0', '172.30.250.3:70000', '172.30.250.3:', 'http://172.30.250.3']) {
+    for (const bad of ['192.168.10.10', '127.0.0.1', '172.30.250.1', '172.30.250.7', '10.0.0.3',
+      '172.30.250.3:0', '172.30.250.3:70000', '172.30.250.3:', 'http://172.30.250.3']) {
       await assert.rejects(pairWithCore(dir, bad, 'code', { fetch }), /core address/);
     }
     await assert.rejects(pairWithCore(dir, '172.30.250.3', ' ', { fetch }), /pairing code/);

@@ -22,7 +22,8 @@ The settings page posts the code to Light Studio
 (`{version, endpoint, token}`) to `lights-can-communicate-v2.json` in the
 Homebridge storage folder, mode 0600; the key never reaches the browser. The
 exchange is plain HTTP inside the NAS (Homebridge to the core's internal
-address), so the plugin accepts only loopback and private addresses. Until a
+address), so the plugin sends the code only to the core's Docker network on
+the same NAS (172.30.250.2 to .6, `deploy/synology/compose.yaml`). Until a
 signed list confirms a lamp, its restored accessory answers "No Response" and
 refuses writes; an answer that arrives after a new pairing is dropped. The
 platform reads that file again every five seconds, so a pairing takes effect

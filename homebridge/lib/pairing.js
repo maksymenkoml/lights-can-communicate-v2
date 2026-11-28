@@ -1,16 +1,23 @@
 import path from 'node:path';
-import { CREDENTIAL_FILE, localAddress, validateCredentials } from './client.js';
+import { CREDENTIAL_FILE, validateCredentials } from './client.js';
 import { writePrivateJson } from './private-file.js';
 
 /** Light Studio's default port; the plugin reaches the core only on the NAS it runs on. */
 export const STUDIO_PORT = 19881;
+/**
+ * The core's Docker network on the NAS (`deploy/synology/compose.yaml`, 172.30.250.0/29;
+ * .1 is the NAS host). It exists only on the host that runs both, so the code and
+ * the key in the answer never cross a physical network, and the form cannot
+ * reach other services of the host or the LAN.
+ */
+const CORE_NETWORK = /^172\.30\.250\.[2-6]$/;
 
 const NO_STUDIO = 'Light Studio does not answer at this address';
 
 /** `host:port` of Light Studio from what the owner entered (`host` or `host:port`), or null. */
 function studioAddress(address) {
   const match = /^([0-9.]+)(?::([0-9]{1,5}))?$/.exec(typeof address === 'string' ? address.trim() : '');
-  if (!match || !localAddress(match[1])) return null;
+  if (!match || !CORE_NETWORK.test(match[1])) return null;
   const port = match[2] === undefined ? STUDIO_PORT : Number(match[2]);
   return port >= 1 && port <= 65535 ? `${match[1]}:${port}` : null;
 }
