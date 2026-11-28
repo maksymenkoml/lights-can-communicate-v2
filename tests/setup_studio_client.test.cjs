@@ -2670,12 +2670,20 @@ test('without the HomeKit authority or the core the panel says why there is no c
 });
 
 test('outside the core container the panel offers no pairing code',async()=>{
- const app=await harness({homebridge:()=>hbStatus({address:null})});
+ let status=hbStatus({address:null});
+ const app=await harness({homebridge:()=>status});
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  assert.match(panel.textContent,/HomebridgeOff/);
  assert.match(panel.textContent,/Pairing needs the core container on the NAS/);
  assert.equal(panel.querySelector('[data-hb="code"]'),null);
+ // A plugin set up by hand keeps Revoke, without a Code button that could only fail.
+ status=hbStatus({address:null,paired:true,pairedAt:1,lastSeen:1});
+ await app.click(app.$('#list-toggle'));await app.click(app.$('#list-toggle'));
+ assert.match(panel.textContent,/HomebridgePaired/);
+ assert.match(panel.textContent,/Pairing needs the core container on the NAS/);
+ assert.equal(panel.querySelector('[data-hb="code"]'),null);
+ assert.ok(panel.querySelector('[data-hb="revoke"]'));
 });
 
 test('with a paired plugin, disconnecting a Govee lamp warns that it leaves Apple Home',async()=>{

@@ -63,8 +63,7 @@ def pairable(host):
         address = ipaddress.IPv4Address(host or "")
     except ValueError:
         return False
-    offset = int(address) - int(CORE_NETWORK.network_address)
-    return address in CORE_NETWORK and 2 <= offset <= 6
+    return CORE_NETWORK.network_address + 2 <= address < CORE_NETWORK.broadcast_address
 
 
 def normalise(code):

@@ -1785,7 +1785,9 @@ function homebridgeSection(){
  }
  if(h.paired){
   const since=typeof h.pairedAt==='number'?'Paired '+new Date(h.pairedAt*1000).toLocaleDateString(undefined,{day:'numeric',month:'short'})+' · ':'';
-  return head('Paired')+row('Plugin',since+seenText(h.lastSeen),'<span class="hb-actions">'+btn('Code',{'data-hb':'code','data-tooltip':'Pair the plugin again'},'sm quiet')+btn('Revoke',{'data-hb':'revoke'},'sm')+'</span>')+error;
+  // A plugin set up by hand outside the core container keeps Revoke; no code can be issued.
+  const again=h.address!=null?btn('Code',{'data-hb':'code','data-tooltip':'Pair the plugin again'},'sm quiet'):'';
+  return head('Paired')+row('Plugin',since+seenText(h.lastSeen)+(again?'':' · '+HB_ERRORS.network),'<span class="hb-actions">'+again+btn('Revoke',{'data-hb':'revoke'},'sm')+'</span>')+error;
  }
  return head('Not paired')+row('Homebridge plugin','Pair it to switch Govee lamps from Apple Home',btn('Get code',{'data-hb':'code'},'sm'))+error;
 }
