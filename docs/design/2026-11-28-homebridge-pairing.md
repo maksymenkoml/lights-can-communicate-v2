@@ -87,11 +87,14 @@ rather than plain schema fields, so the owner sees the result without logs).
   `/homekit` (internal core address and the configured adapter port) and the
   current power key. The plugin stores both in its credential file, so it never
   assumes ports. The pairing (time) is recorded in the state folder. A wrong or
-  expired code returns 403 without saying which. The route answers only
-  clients on the internal bridge network (the client address is in the subnet
-  of `container.core_address`), so the key never leaves the NAS host even
-  though Light Studio has no password; the code and revoke routes stay
-  reachable from the LAN for the owner's browser. *(Builder-check answer.)*
+  expired code returns 403 without saying which. Light Studio has no
+  password, so anyone on the LAN who can open it can also take a code and the
+  key, as they can already enroll lamps or switch Sync. The key is of no use
+  from the LAN: the adapter that accepts it listens only on the internal
+  network of the NAS host and is not published. A client-address check was
+  considered and dropped: the LAN reaches Light Studio through the NAS's
+  published port, so LAN and host clients cannot be told apart reliably.
+  *(Builder-check answer.)*
 - **Re-pair.** A code can be issued while paired; pairing with it returns the
   same key without rotation, so a wiped Homebridge storage folder recovers
   without breaking the running plugin. Revoke is the only rotation.
@@ -108,9 +111,11 @@ rather than plain schema fields, so the owner sees the result without logs).
   The adapter reads the key file when it changes (by modification time) rather
   than only at start, so revocation needs no adapter restart and does not
   disturb Sync.
-- **`/homekit` payload.** Each lamp also carries `model` and a display
-  `name`: the owner's Light Studio name, else the discovery name of the device,
-  else the device key. The payload carries the core version. This is a wire
+- **`/homekit` payload.** Each lamp also carries `model` and a `label` for a
+  new accessory (`name` stays the owner name only, because the plugin renames
+  an existing accessory to it): the owner's Light Studio name, else `<model> <last four hex digits
+  of the device key>` (the discovery naming, e.g. `H6076 1A2B`), else
+  `Govee <last four>` when the model is unknown. The payload carries the core version. This is a wire
   change: `CORE_API` and the release manifest's `core_api.homekit` go to 3, and
   the plugin requires 3 (no compatibility, owner decision). *(Builder-check
   answer.)*

@@ -1086,7 +1086,8 @@ def main(argv=None, service_info=None):
                 config["targets"], state_dir / "homekit-power.json", power_sender,
                 observe=lambda: controller.power_observations(),
                 idle=lambda light: idle["check"](light), names=layout_store.names,
-                release=lambda light: idle["release"](light))
+                release=lambda light: idle["release"](light),
+                core_version=(service_info or {}).get("version"))
             power_requests = HomeKitRequests(homekit)
         else:
             power_owner = PowerOwner(config["targets"])

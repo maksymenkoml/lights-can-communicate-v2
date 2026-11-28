@@ -322,6 +322,32 @@ class HomeKitPowerTests(unittest.TestCase):
                             for e in self.power.snapshot()["events"]))
 
 
+class HomeKitWireTests(unittest.TestCase):
+    def test_wire_state_names_every_lamp_and_reports_model(self):
+        temp = TemporaryDirectory(prefix="tmp_homekit_wire_")
+        self.addCleanup(temp.cleanup)
+        lamps = FakeLamps()
+        items = targets()
+        items[0]["model"] = "H6076"
+
+        def wire(names):
+            power = HomeKitPower(items, Path(temp.name) / "intent.json", lamps.send,
+                                 lamps.observe, clock=lamps.clock, sleep=lamps.sleep,
+                                 names=lambda: names, core_version="1.2.3")
+            return power.wire_state()
+
+        body = wire({"govee-right": "Desk R"})
+        self.assertEqual((body["version"], body["core"]), (3, "1.2.3"))
+        # Without an owner name, the label is the discovery naming: model and the last
+        # four digits; name stays absent so the plugin renames nothing.
+        left, right = body["lights"][LEFT], body["lights"][RIGHT]
+        self.assertEqual((left["label"], left["model"], "name" in left),
+                         ("H6076 AAAA", "H6076", False))
+        self.assertEqual((right["label"], right["name"], right["model"]),
+                         ("Desk R", "Desk R", None))
+        self.assertEqual(wire({})["lights"][RIGHT]["label"], "Govee BBBB")
+
+
 class HomeKitRouteTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="tmp_homekit_route_")
@@ -370,7 +396,7 @@ class HomeKitRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/homekit", token=TOKEN, header="X-Adapter-Token")[0], 403)
         status, body = self.call("/homekit")
         self.assertEqual(status, 200)
-        self.assertEqual(body["version"], 2)
+        self.assertEqual(body["version"], 3)
         self.assertEqual(body["lights"][LEFT]["on"], True)
         self.assertEqual(self.call("/power-owner", {"session": "x"})[0], 404)
         status, body = self.call("/homekit", {"device": RIGHT, "on": False})

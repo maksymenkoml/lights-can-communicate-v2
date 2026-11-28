@@ -26,7 +26,7 @@ from lights_can_communicate_v2_core.light_registry import LEGACY_SIDES
 
 STATE_VERSION = 2
 # Version of the signed /homekit API: lamps keyed by their Govee device ID.
-HOMEKIT_API = 2
+HOMEKIT_API = 3
 CONFIRM_SECONDS = 3.0
 RESEND_SECONDS = 1.0
 SETTLE_SECONDS = 3.0
@@ -45,7 +45,7 @@ def _empty():
 class HomeKitPower:
     def __init__(self, targets, state_file, sender, observe, idle=lambda light: True,
                  clock=time.monotonic, sleep=time.sleep, names=dict, wall_clock=time.time,
-                 release=lambda light: None):
+                 release=lambda light: None, core_version=None):
         self.by_device = {lan.device_key(device): device["light"] for device in targets}
         self.devices = {device["light"]: device for device in targets}
         if len(self.by_device) != len(targets) or len(self.devices) != len(targets):
@@ -59,6 +59,7 @@ class HomeKitPower:
         self.clock, self.sleep = clock, sleep
         # Owner names of the lamps from Light Studio: {light id: name}, possibly empty.
         self.names = names
+        self.core_version = core_version
         self.lock = threading.RLock()
         self.transitions = {light: threading.Lock() for light in self.lights}
         self.migrated = False
@@ -207,11 +208,23 @@ class HomeKitPower:
             return {"version": 1, "lights": lights}
 
     def wire_state(self):
-        """The ``/homekit`` document: every Govee lamp keyed by its device ID."""
+        """The ``/homekit`` document: every Govee lamp keyed by its device ID.
+
+        Each lamp carries its model and a ``label`` for a new HomeKit accessory:
+        the owner's Light Studio name, else the discovery naming (model and the
+        last four digits of the device ID). ``name`` stays the owner name only,
+        since the plugin renames an existing accessory to it.
+        """
         lights = self.state()["lights"]
-        return {"version": HOMEKIT_API,
-                "lights": {lan.device_key(self.devices[light]): value
-                           for light, value in lights.items()}}
+        wire = {}
+        for light, value in lights.items():
+            key = lan.device_key(self.devices[light])
+            model = self.devices[light].get("model")
+            model = model if isinstance(model, str) and model else None
+            suffix = key.replace(":", "")[-4:]
+            wire[key] = {**value, "model": model,
+                         "label": value.get("name") or f"{model or 'Govee'} {suffix}"}
+        return {"version": HOMEKIT_API, "core": self.core_version, "lights": wire}
 
     def wire_intent(self, payload):
         """Light-keyed intent from a ``/homekit`` intent that names the Govee ``device``."""

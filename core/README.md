@@ -497,9 +497,12 @@ detection. The migrated lamps behave as before.
 `/power-owner` (the obsolete Homebridge overlay) keeps its side names: it names
 the two migrated lamps `left` and `right`, and the adapter translates at that
 HTTP boundary (`bridge/legacy_wire.py`) and shows no other light there.
-`GET`/`POST /homekit` (the Homebridge plugin, API version 2) names every Govee
-lamp by its Govee device ID: `GET` answers `{"version": 2, "lights": {deviceId:
-{...}}}` and `POST` takes `{"device": deviceId, ...}`. The adapter resolves the
+`GET`/`POST /homekit` (the Homebridge plugin, API version 3) names every Govee
+lamp by its Govee device ID: `GET` answers `{"version": 3, "core": "<core
+version>", "lights": {deviceId: {...}}}` and `POST` takes `{"device": deviceId,
+...}`. Each lamp carries `model` (or null) and `label`, the name for a new
+accessory: the owner name, else the model and the last four digits of the
+device ID (`H6076 1A2B`), else `Govee 1A2B`. The adapter resolves the
 device ID through the registry and refuses an unknown one with 400. Everything
 inside, including `/power-request` (`states` by light ID, unknown IDs refused
 with 400), the `/status` power snapshot (`power_owner.lights`) and
