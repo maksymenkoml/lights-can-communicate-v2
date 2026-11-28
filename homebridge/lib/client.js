@@ -20,11 +20,21 @@ export function readCredentials(path) {
   } catch {
     throw new Error('Core credential file is not valid JSON');
   }
+  return validateCredentials(value);
+}
+
+/** The endpoint and token of a credential document (file or pairing answer). */
+export function validateCredentials(value) {
   if (!value || value.version !== 1 || typeof value.endpoint !== 'string'
     || typeof value.token !== 'string' || !/^[0-9a-f]{32,128}$/.test(value.token)) {
     throw new Error('Core credential file has an invalid structure');
   }
-  const url = new URL(value.endpoint);
+  let url;
+  try {
+    url = new URL(value.endpoint);
+  } catch {
+    throw new Error('Core endpoint must be a plain HTTP origin on a local address');
+  }
   if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash
     || !['', '/'].includes(url.pathname) || !localAddress(url.hostname)) {
     throw new Error('Core endpoint must be a plain HTTP origin on a local address');

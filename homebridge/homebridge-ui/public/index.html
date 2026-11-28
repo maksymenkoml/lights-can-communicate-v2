@@ -1,0 +1,72 @@
+<div class="card card-body">
+  <h5 class="card-title">Pair with the core</h5>
+  <p class="text-muted small">
+    In Light Studio, open the lamp panel and choose <b>Get pairing code</b> under Homebridge.
+    The lamps come from the core.
+  </p>
+  <div class="mb-2">
+    <label for="lcc-address" class="form-label">Core address</label>
+    <input id="lcc-address" class="form-control" value="172.30.250.3" inputmode="decimal"
+           autocomplete="off" spellcheck="false">
+  </div>
+  <div class="mb-3">
+    <label for="lcc-code" class="form-label">Pairing code</label>
+    <input id="lcc-code" class="form-control" placeholder="XXXX-XXXX" autocomplete="off"
+           autocapitalize="characters" spellcheck="false" maxlength="16">
+  </div>
+  <button id="lcc-pair" type="button" class="btn btn-primary">Pair</button>
+  <p id="lcc-status" class="mt-3 mb-0" role="status"></p>
+</div>
+<script>
+(() => {
+  const address = document.getElementById('lcc-address');
+  const code = document.getElementById('lcc-code');
+  const status = document.getElementById('lcc-status');
+  const PLATFORM = 'LightsCanCommunicateV2';
+
+  function describe(value) {
+    if (value.state === 'paired') {
+      const lamps = `${value.lamps} lamp${value.lamps === 1 ? '' : 's'}`;
+      return `● Paired · ${lamps}${value.core ? ` · core ${value.core}` : ''}`;
+    }
+    if (value.state === 'unreachable') return '○ Core not reachable — retrying';
+    if (value.state === 'revoked') return '○ Pairing revoked in Light Studio — pair again';
+    return '○ Not paired';
+  }
+
+  async function refresh() {
+    try {
+      status.textContent = describe(await homebridge.request('/status'));
+    } catch {
+      status.textContent = '';
+    }
+  }
+
+  async function pair() {
+    homebridge.showSpinner();
+    try {
+      await homebridge.request('/pair', { address: address.value, code: code.value });
+      code.value = '';
+      // Homebridge loads the plugin only with its platform entry in config.json.
+      const blocks = await homebridge.getPluginConfig();
+      if (!blocks.length) {
+        await homebridge.updatePluginConfig([{ platform: PLATFORM, name: 'Lights Can Communicate v2' }]);
+        await homebridge.savePluginConfig();
+        homebridge.toast.success('Paired. Restart Homebridge to add the lamps.');
+      } else {
+        homebridge.toast.success('Paired. The lamps appear in a few seconds.');
+      }
+    } catch (error) {
+      homebridge.toast.error(error?.message || 'Pairing failed');
+    } finally {
+      homebridge.hideSpinner();
+      refresh();
+    }
+  }
+
+  document.getElementById('lcc-pair').addEventListener('click', pair);
+  code.addEventListener('keydown', event => { if (event.key === 'Enter') pair(); });
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>

@@ -7,13 +7,23 @@
   "main": "index.js",
   "license": "UNLICENSED",
   "private": true,
-  "keywords": ["homebridge-plugin"],
+  "keywords": [
+    "homebridge-plugin"
+  ],
   "engines": {
     "homebridge": "^1.8.0 || ^2.0.0",
     "node": "^22.12.0 || ^24 || ^26"
   },
-  "files": ["index.js", "lib/", "config.schema.json"],
+  "files": [
+    "index.js",
+    "lib/",
+    "homebridge-ui/",
+    "config.schema.json"
+  ],
   "devDependencies": {
     "@homebridge/hap-nodejs": "2.3.0"
+  },
+  "dependencies": {
+    "@homebridge/plugin-ui-utils": "2.3.0"
   }
 }

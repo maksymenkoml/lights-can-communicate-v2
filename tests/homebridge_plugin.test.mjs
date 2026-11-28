@@ -486,3 +486,41 @@ test('the rehearsal reports exact reuse and flags missing or new identifiers', a
   const unknown = rehearse({}, LAMPS);
   assert.equal(unknown[0].known, false);
 });
+
+test('pairing with a code writes the private credential and returns no key', async () => {
+  const { pairWithCore } = await import('../homebridge/lib/pairing.js');
+  const dir = mkdtempSync(path.join(tmpdir(), 'tmp_plugin_pairing_'));
+  try {
+    const token = 'b'.repeat(64);
+    const calls = [];
+    let answer = () => Response.json({ version: 1, endpoint: 'http://172.30.250.3:19880', token });
+    const fetch = async (url, init) => { calls.push([url, init]); return answer(); };
+    const result = await pairWithCore(dir, ' 172.30.250.3 ', '7KQ4-M2XD', { fetch });
+    assert.deepEqual(result, { paired: true });
+    assert.equal(calls[0][0], 'http://172.30.250.3:19881/api/homebridge/pair');
+    assert.deepEqual(JSON.parse(calls[0][1].body), { code: '7KQ4-M2XD' });
+    const file = path.join(dir, 'lights-can-communicate-v2.json');
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readCredentials(file), { endpoint: 'http://172.30.250.3:19880', token });
+
+    const refusals = [
+      [() => new Response('{}', { status: 403 }), /Wrong or expired code/],
+      [() => { throw new TypeError('fetch failed'); }, /does not answer/],
+      [() => Response.json({ version: 1, endpoint: 'http://8.8.8.8:19880', token }), /unusable/],
+      [() => Response.json({ version: 1, endpoint: 'http://172.30.250.3:19880', token: 'x' }),
+        /unusable/],
+    ];
+    for (const [reply, message] of refusals) {
+      answer = reply;
+      await assert.rejects(pairWithCore(dir, '172.30.250.3', 'code', { fetch }),
+        error => message.test(error.message) && !error.message.includes(token));
+    }
+    await assert.rejects(pairWithCore(dir, 'core.example', 'code', { fetch }), /core address/);
+    await assert.rejects(pairWithCore(dir, '8.8.8.8', 'code', { fetch }), /core address/);
+    await assert.rejects(pairWithCore(dir, '172.30.250.3', ' ', { fetch }), /pairing code/);
+    // A refused pairing keeps the earlier credential.
+    assert.deepEqual(readCredentials(file).token, token);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
