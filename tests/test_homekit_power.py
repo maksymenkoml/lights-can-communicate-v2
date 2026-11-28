@@ -360,7 +360,7 @@ class PowerKeyTests(unittest.TestCase):
     def replace(self, value):
         # A new key with a new modification time, as Light Studio writes it.
         partial = self.file.with_name(".partial")
-        partial.write_text(value + "\n")
+        partial.write_bytes(value if isinstance(value, bytes) else (value + "\n").encode())
         stat = self.file.stat()
         partial.replace(self.file)
         os.utime(self.file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
@@ -370,7 +370,7 @@ class PowerKeyTests(unittest.TestCase):
         self.assertEqual(key.value(), OWNER)
         self.replace("c" * 64)
         self.assertEqual(key.value(), "c" * 64)
-        for bad in ("not-hex", "d" * 16, TOKEN):
+        for bad in ("not-hex", "d" * 16, TOKEN, b"\xff\xfe" + b"e" * 64):
             self.replace(bad)
             self.assertEqual(key.value(), "c" * 64)
 

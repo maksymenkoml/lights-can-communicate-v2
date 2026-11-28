@@ -126,6 +126,11 @@ class HomebridgePairingTests(unittest.TestCase):
         self.assertNotIn(KEY, json.dumps(self.pairing.status(last_seen=1001.0,
                                                              authority="homekit")))
 
+    def test_address_names_a_studio_port_that_is_not_the_default(self):
+        self.assertEqual(self.pairing.status()["address"], "172.30.250.3")
+        other = HomebridgePairing(self.state, self.key, ORIGIN, studio_port=20881)
+        self.assertEqual(other.status()["address"], "172.30.250.3:20881")
+
     def test_seen_creates_record_for_upgraded_install(self):
         self.assertFalse(self.pairing.status()["paired"])
         status = self.pairing.status(last_seen=999.0, authority="homekit")

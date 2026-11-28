@@ -14,12 +14,17 @@ internal address (`container.core_address`, `172.30.250.3` by default).
 1. In Light Studio, open the Objects panel and choose **Get code** under
    Homebridge. The code is valid for 10 minutes and works once.
 2. In the Homebridge UI, open the plugin settings, keep or enter the core
-   address, enter the code and choose **Pair**.
+   address as Light Studio shows it (with `:port` when Light Studio does not
+   use 19881), enter the code and choose **Pair**.
 
 The settings page posts the code to Light Studio
-(`POST http://<address>:19881/api/homebridge/pair`) and writes the answer
+(`POST http://<address>/api/homebridge/pair`, no redirects followed) and writes the answer
 (`{version, endpoint, token}`) to `lights-can-communicate-v2.json` in the
 Homebridge storage folder, mode 0600; the key never reaches the browser. The
+exchange is plain HTTP inside the NAS (Homebridge to the core's internal
+address), so the plugin accepts only loopback and private addresses. Until a
+signed list confirms a lamp, its restored accessory answers "No Response" and
+refuses writes; an answer that arrives after a new pairing is dropped. The
 platform reads that file again every five seconds, so a pairing takes effect
 without a restart (a first install adds the platform entry to `config.json`
 and asks for one Homebridge restart). Revoking in Light Studio writes a new

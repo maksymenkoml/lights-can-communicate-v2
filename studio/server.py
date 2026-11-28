@@ -1152,7 +1152,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
     if power_key_file is not None:
         # The plugin reaches the adapter at the same origin Light Studio uses.
         pairing = HomebridgePairing(state_dir, power_key_file, adapter_url,
-                                    forbidden_file=token_file)
+                                    forbidden_file=token_file, studio_port=port)
     handler = handler_for(
         Path(token_file), Path(state_dir), adapter_url=adapter_url, bridge_url=bridge_url,
         hosts=hosts, hue_config=hue_config, pairing=pairing)

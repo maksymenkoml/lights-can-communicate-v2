@@ -7,6 +7,26 @@
 export const BATCH_MS = 30;
 export const NAME_MAX = 64; // HAP limit of the Name characteristic
 
+/**
+ * A restored accessory before a signed list confirms its lamp (core away, key
+ * revoked): writes fail and On reads as not responding, so Apple Home never
+ * shows a change that no lamp received. A Lamp replaces these handlers.
+ */
+export function markUnavailable(hap, accessory) {
+  const service = accessory.getService(hap.Service.Lightbulb);
+  if (!service) return;
+  const { Characteristic } = hap;
+  const failure = () => {
+    throw new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  };
+  for (const type of [Characteristic.On, Characteristic.Brightness, Characteristic.Hue,
+    Characteristic.Saturation, Characteristic.ColorTemperature]) {
+    if (service.testCharacteristic(type)) service.getCharacteristic(type).onSet(failure);
+  }
+  service.updateCharacteristic(Characteristic.On,
+    new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE));
+}
+
 export class Lamp {
   constructor(api, accessory, lamp, client, log) {
     this.hap = api.hap;

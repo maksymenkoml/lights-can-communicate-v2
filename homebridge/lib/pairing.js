@@ -1,10 +1,17 @@
-import { chmodSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CREDENTIAL_FILE, localAddress, validateCredentials } from './client.js';
+import { writePrivateJson } from './private-file.js';
 
-/** Light Studio's port; the plugin reaches the core only on the NAS it runs on. */
+/** Light Studio's default port; the plugin reaches the core only on the NAS it runs on. */
 export const STUDIO_PORT = 19881;
-export const DEFAULT_ADDRESS = '172.30.250.3';
+
+/** `host:port` of Light Studio from what the owner entered (`host` or `host:port`), or null. */
+export function studioAddress(address) {
+  const match = /^([0-9.]+)(?::([0-9]{1,5}))?$/.exec(typeof address === 'string' ? address.trim() : '');
+  if (!match || !localAddress(match[1])) return null;
+  const port = match[2] === undefined ? STUDIO_PORT : Number(match[2]);
+  return port >= 1 && port <= 65535 ? `${match[1]}:${port}` : null;
+}
 
 /**
  * Exchange a one-time code from Light Studio for the core credential and keep it
@@ -14,17 +21,19 @@ export const DEFAULT_ADDRESS = '172.30.250.3';
 export async function pairWithCore(storageDir, address, code, {
   fetch = globalThis.fetch, timeout = 8000,
 } = {}) {
-  const host = typeof address === 'string' ? address.trim() : '';
-  if (!localAddress(host)) throw new Error('Enter the core address, for example 172.30.250.3');
+  const studio = studioAddress(address);
+  if (!studio) throw new Error('Enter the core address as Light Studio shows it, for example 172.30.250.3');
   if (typeof code !== 'string' || !code.trim() || code.length > 32) {
     throw new Error('Enter the pairing code from Light Studio');
   }
   let response;
   try {
-    response = await fetch(`http://${host}:${STUDIO_PORT}/api/homebridge/pair`, {
+    response = await fetch(`http://${studio}/api/homebridge/pair`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: code.trim() }),
+      // Only the checked address gets the code: a redirect is a failed pairing.
+      redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     });
   } catch {
@@ -38,10 +47,6 @@ export async function pairWithCore(storageDir, address, code, {
   } catch {
     throw new Error('Light Studio sent an unusable answer');
   }
-  const file = path.join(storageDir, CREDENTIAL_FILE);
-  const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify({ version: 1, ...credentials })}\n`, { mode: 0o600 });
-  chmodSync(partial, 0o600);
-  renameSync(partial, file);
+  writePrivateJson(path.join(storageDir, CREDENTIAL_FILE), { version: 1, ...credentials });
   return { paired: true };
 }

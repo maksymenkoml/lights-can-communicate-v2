@@ -91,7 +91,7 @@ function harness({ cached = [], client = new FakeClient(), clock, makeClient } =
   const time = { now: clock ?? 0 };
   const platform = new LightsCanCommunicateV2Platform(log, {}, api, {
     client: makeClient ? undefined : client, makeClient, setInterval: () => 0,
-    now: () => time.now,
+    now: () => time.now, wallNow: () => 1795896000000,
   });
   for (const accessory of cached) platform.configureAccessory(accessory);
   return { platform, events, registered, unregistered, logs, client, time, storage };
@@ -242,6 +242,60 @@ test('a failed, unsigned or refused list keeps every accessory', async () => {
   assert.match(logs.at(-1), /Pairing revoked/);
   assert.equal(unregistered.length, 1);
   assert.equal(platform.lamps.size, 2);
+});
+
+test('a restored accessory refuses writes until a signed list confirms its lamp', async () => {
+  const restored = new PlatformAccessory('Mykola office L', hap.uuid.generate(LEFT));
+  const bulb = restored.addService(hap.Service.Lightbulb);
+  for (const type of [hap.Characteristic.Brightness, hap.Characteristic.Hue]) bulb.getCharacteristic(type);
+  const { platform, client, time } = harness({ cached: [restored] });
+  client.fail = true;
+  await platform.start();
+  time.now += UNAVAILABLE_MS;
+  await platform.poll();
+  const service = restored.getService(hap.Service.Lightbulb);
+  const on = service.getCharacteristic(hap.Characteristic.On);
+  assert.equal(on.statusCode, hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  for (const type of [hap.Characteristic.On, hap.Characteristic.Brightness, hap.Characteristic.Hue]) {
+    await assert.rejects(service.getCharacteristic(type).handleSetRequest(type === hap.Characteristic.On
+      ? true : 10), error => error === hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+  assert.deepEqual(client.sent, []);
+  client.fail = false;
+  await platform.poll();
+  assert.equal(on.statusCode, 0);
+  assert.equal(on.value, true);
+  await on.handleSetRequest(false);
+  assert.deepEqual(client.sent, [{ device: LEFT, on: false }]);
+});
+
+test('an answer from the previous pairing neither removes nor marks accessories', async () => {
+  const fresh = new FakeClient();
+  const { platform, unregistered, storage, time } = harness({ client: fresh });
+  await platform.start();
+  const stale = new FakeClient();
+  let release;
+  // The owner pairs again while the old core's answer is on its way.
+  const pairAgainDuring = answer => {
+    stale.state = async () => {
+      await new Promise(resolve => { release = resolve; });
+      return answer();
+    };
+    platform.client = stale;
+    const pending = platform.poll();
+    platform.client = fresh;
+    release();
+    return pending;
+  };
+  await pairAgainDuring(() => ({ lights: {}, core: '1.0.0' }));
+  assert.equal(unregistered.length, 0, 'an empty list from the old core removes nothing');
+  assert.equal(platform.lamps.size, 2);
+  time.now += UNAVAILABLE_MS;
+  for (let i = 0; i < REVOKED_AFTER; i += 1) {
+    await pairAgainDuring(() => { throw refused(); });
+  }
+  assert.equal(readStatus(storage).state, 'paired', 'old refusals do not count');
+  assert.equal(platform.refusals, 0);
 });
 
 test('the status file is private and names the lamps and the core', async () => {
@@ -499,6 +553,11 @@ test('pairing with a code writes the private credential and returns no key', asy
     assert.deepEqual(result, { paired: true });
     assert.equal(calls[0][0], 'http://172.30.250.3:19881/api/homebridge/pair');
     assert.deepEqual(JSON.parse(calls[0][1].body), { code: '7KQ4-M2XD' });
+    // A redirect could carry the code past the address check.
+    assert.equal(calls[0][1].redirect, 'error');
+    // Light Studio on another port: the owner enters the address as Studio shows it.
+    await pairWithCore(dir, '172.30.250.3:20881', '7KQ4-M2XD', { fetch });
+    assert.equal(calls[1][0], 'http://172.30.250.3:20881/api/homebridge/pair');
     const file = path.join(dir, 'lights-can-communicate-v2.json');
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(readCredentials(file), { endpoint: 'http://172.30.250.3:19880', token });
@@ -517,6 +576,9 @@ test('pairing with a code writes the private credential and returns no key', asy
     }
     await assert.rejects(pairWithCore(dir, 'core.example', 'code', { fetch }), /core address/);
     await assert.rejects(pairWithCore(dir, '8.8.8.8', 'code', { fetch }), /core address/);
+    for (const bad of ['172.30.250.3:0', '172.30.250.3:70000', '172.30.250.3:', 'http://172.30.250.3']) {
+      await assert.rejects(pairWithCore(dir, bad, 'code', { fetch }), /core address/);
+    }
     await assert.rejects(pairWithCore(dir, '172.30.250.3', ' ', { fetch }), /pairing code/);
     // A refused pairing keeps the earlier credential.
     assert.deepEqual(readCredentials(file).token, token);

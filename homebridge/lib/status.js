@@ -1,16 +1,13 @@
-import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { writePrivateJson } from './private-file.js';
 
 /** What the plugin settings page shows; written by the platform, read by the UI server. */
 export const STATUS_FILE = 'lights-can-communicate-v2-status.json';
 export const STATES = ['paired', 'unreachable', 'revoked', 'not-paired'];
 
 export function writeStatus(dir, status) {
-  const file = path.join(dir, STATUS_FILE);
-  const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify({ version: 1, ...status })}\n`, { mode: 0o600 });
-  chmodSync(partial, 0o600);
-  renameSync(partial, file);
+  writePrivateJson(path.join(dir, STATUS_FILE), { version: 1, ...status });
 }
 
 /** The last written status, or `not-paired` when there is none or it is unreadable. */

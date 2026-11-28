@@ -2673,11 +2673,18 @@ test('with a paired plugin, disconnecting a Govee lamp warns that it leaves Appl
  const id=discovered().id,remote=saved();
  remote.devices.push({id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});
  const app=await harness({layout:remote,live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>assert.fail('nothing is removed'),
-  homebridge:()=>hbStatus({paired:true,pairedAt:1,lastSeen:1})});
+  homebridge:()=>status});
+ // The plugin pairs after the last status Light Studio fetched: the warning asks again.
+ let status=hbStatus();
  await app.advance(1500);
+ status=hbStatus({paired:true,pairedAt:1,lastSeen:1});
  app.run('select("'+id+'")');await app.settle();
  await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
  const menu=app.$('#object-menu');
- await app.click(menu.querySelector('[data-menu="connected"]'));
+ await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
  assert.match(menu.querySelector('.confirm').textContent,/Disconnect Third <lamp>\?It also leaves Apple Home with its rooms and scenes/);
+ status=hbStatus();
+ await app.click(menu.querySelector('[data-menu="disconnect-cancel"]'));
+ await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
+ assert.doesNotMatch(menu.querySelector('.confirm').textContent,/Apple Home/);
 });

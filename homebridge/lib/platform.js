@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { CoreClient, CREDENTIAL_FILE, readCredentials } from './client.js';
-import { Lamp } from './lamp.js';
+import { Lamp, markUnavailable } from './lamp.js';
 import { writeStatus } from './status.js';
 
 export const PLUGIN_NAME = 'homebridge-lights-can-communicate-v2';
@@ -22,7 +22,8 @@ export const MAX_BACKOFF_MS = 30000;
 export class LightsCanCommunicateV2Platform {
   constructor(log, config, api, {
     client, makeClient = credentials => new CoreClient(credentials),
-    setInterval: every = setInterval, now = Date.now,
+    // Deadlines use a monotonic clock: a wall clock step never stalls polling.
+    setInterval: every = setInterval, now = () => performance.now(), wallNow = Date.now,
   } = {}) {
     this.log = log;
     this.config = config ?? {};
@@ -30,6 +31,7 @@ export class LightsCanCommunicateV2Platform {
     this.cached = new Map();
     this.lamps = new Map();
     this.now = now;
+    this.wallNow = wallNow;
     this.every = every;
     this.makeClient = makeClient;
     this.client = client;
@@ -41,7 +43,6 @@ export class LightsCanCommunicateV2Platform {
     this.nextPoll = -Infinity;
     this.backoff = POLL_MS;
     this.refusals = 0;
-    this.listed = false;
     this.polling = false;
     this.status = null;
     // Lamps keep this object, so a new pairing reaches them without new Lamp objects.
@@ -51,6 +52,7 @@ export class LightsCanCommunicateV2Platform {
   }
 
   configureAccessory(accessory) {
+    markUnavailable(this.api.hap, accessory);
     this.cached.set(accessory.UUID, accessory);
   }
 
@@ -99,8 +101,19 @@ export class LightsCanCommunicateV2Platform {
   async poll() {
     if (this.polling || !this.client) return;
     this.polling = true;
+    // An answer to an earlier pairing (the client changed meanwhile) is dropped:
+    // another core's list must not remove accessories.
+    const client = this.client;
     try {
-      const { lights, core } = await this.client.state();
+      let answer;
+      try {
+        answer = await client.state();
+      } catch (error) {
+        if (client === this.client) this.failed(error);
+        return;
+      }
+      if (client !== this.client) return;
+      const { lights, core } = answer;
       this.lastState = this.now();
       this.refusals = 0;
       this.backoff = POLL_MS;
@@ -108,22 +121,23 @@ export class LightsCanCommunicateV2Platform {
       this.follow(lights);
       for (const [deviceId, lamp] of this.lamps) lamp.update(lights[deviceId]);
       this.report('paired', null, core);
-    } catch (error) {
-      this.refusals = error.status === 403 ? this.refusals + 1 : 0;
-      if (this.now() - this.lastState >= UNAVAILABLE_MS || this.refusals >= REVOKED_AFTER) {
-        for (const lamp of this.lamps.values()) lamp.unavailable();
-        const revoked = this.refusals >= REVOKED_AFTER;
-        if (this.report(revoked ? 'revoked' : 'unreachable', error.message)) {
-          this.log.warn(revoked ? 'Pairing revoked in Light Studio (or the clocks differ)'
-            : `Core unavailable: ${error.message}`);
-        }
-        // Retry less often while the core is away or the key is refused.
-        this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
-        this.nextPoll = this.now() + this.backoff;
-      }
     } finally {
       this.polling = false;
     }
+  }
+
+  failed(error) {
+    this.refusals = error.status === 403 ? this.refusals + 1 : 0;
+    if (this.now() - this.lastState < UNAVAILABLE_MS && this.refusals < REVOKED_AFTER) return;
+    for (const lamp of this.lamps.values()) lamp.unavailable();
+    const revoked = this.refusals >= REVOKED_AFTER;
+    if (this.report(revoked ? 'revoked' : 'unreachable', error.message)) {
+      this.log.warn(revoked ? 'Pairing revoked in Light Studio (or the clocks differ)'
+        : `Core unavailable: ${error.message}`);
+    }
+    // Retry less often while the core is away or the key is refused.
+    this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+    this.nextPoll = this.now() + this.backoff;
   }
 
   /** Add an accessory for every listed lamp; remove those the list no longer names. */
@@ -151,10 +165,10 @@ export class LightsCanCommunicateV2Platform {
         this.lamps.delete(deviceId);
       }
     }
-    // Accessories of an earlier start that the first list does not name are stale.
-    if (!this.listed) gone.push(...this.cached.values());
+    // Accessories of an earlier start that the first list does not name are stale;
+    // the cache is empty after that list.
+    gone.push(...this.cached.values());
     this.cached.clear();
-    this.listed = true;
     if (gone.length) this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, gone);
   }
 
@@ -164,7 +178,7 @@ export class LightsCanCommunicateV2Platform {
     const same = this.status && this.status.state === state && this.status.lamps === lamps
       && this.status.core === core && this.status.error === error;
     if (same) return false;
-    this.status = { state, lamps, core, error, since: new Date(this.now()).toISOString() };
+    this.status = { state, lamps, core, error, since: new Date(this.wallNow()).toISOString() };
     try {
       writeStatus(this.storage(), this.status);
     } catch (failure) {

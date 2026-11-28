@@ -1333,6 +1333,9 @@ function settleLinks(){
 }
 function paintLink(){if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
 function setLamp(l,change,message){remember();change(l);render();if(message)tell(message);refreshCard()}
+// With a paired Homebridge plugin a Govee lamp leaves Apple Home; a migrated Hue lamp's
+// HomeKit accessory and Hue app light stay, without a response.
+function disconnectSub(l){return goveeLight(l.id)&&homebridgeInfo?.paired?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding'}
 function menuAction(id){
  const menu=$('#object-menu'),l=lamps.find(l=>l.id===selected);
  if(!l&&!furnitureId(selected))return false;
@@ -1352,11 +1355,17 @@ function menuAction(id){
   if(linkState(l))return true;
   if(l.unbound){changeLink(l,'connect');return true}
   const f=menu.querySelector('[data-connected-field]');
-  // With a paired Homebridge plugin a Govee lamp leaves Apple Home; a migrated Hue lamp's
-  // HomeKit accessory and Hue app light stay, without a response.
-  const sub=goveeLight(l.id)&&homebridgeInfo?.paired?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding';
-  if(f)f.outerHTML=confirmHtml({text:'Disconnect '+esc(l.name)+'?',sub,cancel:{'data-menu':'disconnect-cancel'},ok:{'data-menu':'disconnect-ok'},okLabel:'Disconnect',a:{'data-connected-field':true}});
-  menu.querySelector('[data-menu="disconnect-cancel"]')?.focus();return true;
+  if(f)f.outerHTML=confirmHtml({text:'Disconnect '+esc(l.name)+'?',sub:esc(disconnectSub(l)),cancel:{'data-menu':'disconnect-cancel'},ok:{'data-menu':'disconnect-ok'},okLabel:'Disconnect',a:{'data-connected-field':true}});
+  menu.querySelector('[data-menu="disconnect-cancel"]')?.focus();
+  // The plugin may have paired since the last status: ask again and correct the warning.
+  if(goveeLight(l.id))refreshHomebridge().then(()=>{
+   const t=menu.querySelector('.confirm[data-connected-field] .confirm-text');if(!t||selected!==l.id)return;
+   const sub=disconnectSub(l);let small=t.querySelector('small');
+   if(!sub){small?.remove();return}
+   if(!small){small=document.createElement('small');t.append(small)}
+   small.textContent=sub;
+  });
+  return true;
  }
  if(id==='disconnect-cancel'){const f=menu.querySelector('[data-connected-field]');if(f)f.outerHTML=connectedField(l);return true}
  if(id==='disconnect-ok'){changeLink(l,'disconnect');return true}

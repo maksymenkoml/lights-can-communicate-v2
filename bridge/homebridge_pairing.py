@@ -24,6 +24,7 @@ ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
 CODE_SECONDS = 600
 ATTEMPTS = 5
+STUDIO_PORT = 19881
 RECORD = "homebridge-pairing.json"
 _KEY = re.compile(r"[0-9a-f]{32,128}")
 
@@ -63,11 +64,15 @@ def normalise(code):
 
 class HomebridgePairing:
     def __init__(self, state_dir, key_file, adapter_origin, forbidden_file=None,
-                 clock=time.monotonic, wall_clock=time.time, choice=secrets.choice,
-                 new_key=lambda: secrets.token_hex(32)):
+                 studio_port=STUDIO_PORT, clock=time.monotonic, wall_clock=time.time,
+                 choice=secrets.choice, new_key=lambda: secrets.token_hex(32)):
         self.record_file = Path(state_dir) / RECORD
         self.key_file = Path(key_file)
         self.adapter_origin = adapter_origin
+        # What the owner enters in the plugin settings: the core address, with
+        # Light Studio's port when it is not the default.
+        host = urlsplit(adapter_origin).hostname
+        self.address = host if studio_port == STUDIO_PORT else f"{host}:{studio_port}"
         self.forbidden_file = Path(forbidden_file) if forbidden_file is not None else None
         self.clock, self.wall_clock = clock, wall_clock
         self.choice, self.new_key = choice, new_key
@@ -140,23 +145,21 @@ class HomebridgePairing:
             # later one shows a new pairing.
             self._save_record(None, self.wall_clock())
 
-    def seen(self, last_seen):
-        """An install whose plugin was set up by hand is paired once the adapter sees it."""
+    def status(self, last_seen=None, authority=None):
+        """What Light Studio shows; never the key.
+
+        An install whose plugin was set up by hand is paired once the adapter
+        sees a signed request after the last revocation.
+        """
         with self.lock:
             record = self._record()
             if (isinstance(last_seen, (int, float)) and record["pairedAt"] is None
                     and (record["revokedAt"] is None or last_seen > record["revokedAt"])):
+                record["pairedAt"] = last_seen
                 self._save_record(last_seen, record["revokedAt"])
-
-    def status(self, last_seen=None, authority=None):
-        """What Light Studio shows; never the key."""
-        self.seen(last_seen)
-        with self.lock:
-            record = self._record()
             code = self._live_code()
             return {"paired": record["pairedAt"] is not None,
                     "pairedAt": record["pairedAt"],
                     "codeExpiresAt": code["expires_at"] if code else None,
                     "lastSeen": last_seen, "authority": authority,
-                    # What the owner enters in the plugin settings.
-                    "address": urlsplit(self.adapter_origin).hostname}
+                    "address": self.address}
