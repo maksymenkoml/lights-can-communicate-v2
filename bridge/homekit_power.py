@@ -532,12 +532,11 @@ class PowerKey:
                 info = self.path.stat()
                 stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
                 if stamp != self.stamp:
-                    raw = self.path.read_bytes()
-                    self.stamp = stamp
                     try:
-                        value = raw.decode("ascii").strip()
+                        value = self.path.read_text(encoding="ascii").strip()
                     except UnicodeDecodeError:
                         value = ""
+                    self.stamp = stamp
                     if self._valid(value):
                         self.key = value
             except OSError:

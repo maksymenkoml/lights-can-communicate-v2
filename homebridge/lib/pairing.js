@@ -5,8 +5,10 @@ import { writePrivateJson } from './private-file.js';
 /** Light Studio's default port; the plugin reaches the core only on the NAS it runs on. */
 export const STUDIO_PORT = 19881;
 
+const NO_STUDIO = 'Light Studio does not answer at this address';
+
 /** `host:port` of Light Studio from what the owner entered (`host` or `host:port`), or null. */
-export function studioAddress(address) {
+function studioAddress(address) {
   const match = /^([0-9.]+)(?::([0-9]{1,5}))?$/.exec(typeof address === 'string' ? address.trim() : '');
   if (!match || !localAddress(match[1])) return null;
   const port = match[2] === undefined ? STUDIO_PORT : Number(match[2]);
@@ -37,10 +39,11 @@ export async function pairWithCore(storageDir, address, code, {
       signal: AbortSignal.timeout(timeout),
     });
   } catch {
-    throw new Error('Light Studio does not answer at this address');
+    throw new Error(NO_STUDIO);
   }
   if (response.status === 403) throw new Error('Wrong or expired code');
-  if (response.status !== 200) throw new Error(`Light Studio refused the pairing (${response.status})`);
+  // Any other answer reads like no answer: the page does not tell which ports serve HTTP.
+  if (response.status !== 200) throw new Error(NO_STUDIO);
   let credentials;
   try {
     credentials = validateCredentials(await response.json());

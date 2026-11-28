@@ -1,7 +1,7 @@
 // Plugin contracts against the HAP-NodeJS release used by Homebridge 2.5.0.
 import assert from 'node:assert/strict';
 import {
-  chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -91,7 +91,7 @@ function harness({ cached = [], client = new FakeClient(), clock, makeClient } =
   const time = { now: clock ?? 0 };
   const platform = new LightsCanCommunicateV2Platform(log, {}, api, {
     client: makeClient ? undefined : client, makeClient, setInterval: () => 0,
-    now: () => time.now, wallNow: () => 1795896000000,
+    now: () => time.now,
   });
   for (const accessory of cached) platform.configureAccessory(accessory);
   return { platform, events, registered, unregistered, logs, client, time, storage };
@@ -296,6 +296,21 @@ test('an answer from the previous pairing neither removes nor marks accessories'
   }
   assert.equal(readStatus(storage).state, 'paired', 'old refusals do not count');
   assert.equal(platform.refusals, 0);
+});
+
+test('a refused accessory registration is reported and tried again on the next list', async () => {
+  const { platform, registered, storage, logs } = harness();
+  const register = platform.api.registerPlatformAccessories;
+  platform.api.registerPlatformAccessories = () => { throw new Error('Bridge is full'); };
+  await platform.start();
+  assert.equal(platform.lamps.size, 0);
+  assert.equal(readStatus(storage).error, 'Bridge is full');
+  assert.match(logs.at(-1), /Accessories not updated: Bridge is full/);
+  platform.api.registerPlatformAccessories = register;
+  await platform.poll();
+  assert.equal(platform.lamps.size, 2);
+  assert.equal(registered.length, 1);
+  assert.equal(readStatus(storage).error, null);
 });
 
 test('the status file is private and names the lamps and the core', async () => {
@@ -565,6 +580,8 @@ test('pairing with a code writes the private credential and returns no key', asy
     const refusals = [
       [() => new Response('{}', { status: 403 }), /Wrong or expired code/],
       [() => { throw new TypeError('fetch failed'); }, /does not answer/],
+      // Another HTTP service reads like none: the page does not map open ports.
+      [() => new Response('not found', { status: 404 }), /does not answer/],
       [() => Response.json({ version: 1, endpoint: 'http://8.8.8.8:19880', token }), /unusable/],
       [() => Response.json({ version: 1, endpoint: 'http://172.30.250.3:19880', token: 'x' }),
         /unusable/],
@@ -580,8 +597,9 @@ test('pairing with a code writes the private credential and returns no key', asy
       await assert.rejects(pairWithCore(dir, bad, 'code', { fetch }), /core address/);
     }
     await assert.rejects(pairWithCore(dir, '172.30.250.3', ' ', { fetch }), /pairing code/);
-    // A refused pairing keeps the earlier credential.
+    // A refused pairing keeps the earlier credential; no temporary file is left.
     assert.deepEqual(readCredentials(file).token, token);
+    assert.deepEqual(readdirSync(dir).filter(name => name.endsWith('.tmp')), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

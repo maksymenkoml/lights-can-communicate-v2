@@ -23,7 +23,7 @@ export class LightsCanCommunicateV2Platform {
   constructor(log, config, api, {
     client, makeClient = credentials => new CoreClient(credentials),
     // Deadlines use a monotonic clock: a wall clock step never stalls polling.
-    setInterval: every = setInterval, now = () => performance.now(), wallNow = Date.now,
+    setInterval: every = setInterval, now = () => performance.now(),
   } = {}) {
     this.log = log;
     this.config = config ?? {};
@@ -31,7 +31,6 @@ export class LightsCanCommunicateV2Platform {
     this.cached = new Map();
     this.lamps = new Map();
     this.now = now;
-    this.wallNow = wallNow;
     this.every = every;
     this.makeClient = makeClient;
     this.client = client;
@@ -118,7 +117,15 @@ export class LightsCanCommunicateV2Platform {
       this.refusals = 0;
       this.backoff = POLL_MS;
       this.nextPoll = -Infinity;
-      this.follow(lights);
+      try {
+        this.follow(lights);
+      } catch (error) {
+        // Homebridge refused an accessory change (for example the bridge is full):
+        // report it; the next list tries again. A poll never throws into the timer.
+        this.log.warn(`Accessories not updated: ${error.message}`);
+        this.report('paired', error.message, core);
+        return;
+      }
       for (const [deviceId, lamp] of this.lamps) lamp.update(lights[deviceId]);
       this.report('paired', null, core);
     } finally {
@@ -142,22 +149,29 @@ export class LightsCanCommunicateV2Platform {
 
   /** Add an accessory for every listed lamp; remove those the list no longer names. */
   follow(lights) {
-    const fresh = [];
+    const fresh = new Map();
     for (const [deviceId, state] of Object.entries(lights)) {
       if (this.lamps.has(deviceId) || !state || typeof state !== 'object') continue;
       const uuid = this.api.hap.uuid.generate(deviceId);
       const name = label(state.label, deviceId);
-      let accessory = this.cached.get(uuid);
-      if (!accessory) {
-        accessory = new this.api.platformAccessory(name, uuid);
-        fresh.push(accessory);
-      }
-      this.cached.delete(uuid);
-      this.lamps.set(deviceId, new Lamp(this.api, accessory,
+      const restored = this.cached.get(uuid);
+      const accessory = restored ?? new this.api.platformAccessory(name, uuid);
+      const lamp = new Lamp(this.api, accessory,
         { deviceId, name, model: typeof state.model === 'string' ? state.model : null },
-        this.core, this.log));
+        this.core, this.log);
+      if (restored) {
+        this.cached.delete(uuid);
+        this.lamps.set(deviceId, lamp);
+      } else {
+        fresh.set(deviceId, lamp);
+      }
     }
-    if (fresh.length) this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, fresh);
+    if (fresh.size) {
+      // A new lamp counts once Homebridge has accepted its accessory.
+      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME,
+        [...fresh.values()].map(lamp => lamp.accessory));
+      for (const [deviceId, lamp] of fresh) this.lamps.set(deviceId, lamp);
+    }
     const gone = [];
     for (const [deviceId, lamp] of this.lamps) {
       if (!(deviceId in lights)) {
@@ -178,7 +192,7 @@ export class LightsCanCommunicateV2Platform {
     const same = this.status && this.status.state === state && this.status.lamps === lamps
       && this.status.core === core && this.status.error === error;
     if (same) return false;
-    this.status = { state, lamps, core, error, since: new Date(this.wallNow()).toISOString() };
+    this.status = { state, lamps, core, error, since: new Date().toISOString() };
     try {
       writeStatus(this.storage(), this.status);
     } catch (failure) {
