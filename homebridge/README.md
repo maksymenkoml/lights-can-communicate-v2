@@ -30,6 +30,14 @@ count and core version, core not reachable, pairing revoked, or not paired.
 
 Design: `../docs/design/2026-11-28-homebridge-pairing.md`.
 
+Every Govee lamp connected in Light Studio becomes an accessory of this
+plugin. If `@homebridge-plugins/homebridge-govee` publishes the same lamp, set
+`"ignoreDevice": true` for it in that plugin's `lightDevices` and restart
+Homebridge (a child bridge gets its configuration from the main process);
+otherwise Apple Home shows the lamp twice. The Govee plugin leaves the ignored
+lamp in its accessory cache: remove it there (Homebridge UI, Settings, Remove
+Single Cached Accessory). The new accessory needs its room and scenes once.
+
 ## How it works
 
 - The lamps come from the core: every Govee lamp that `GET /homekit` lists
