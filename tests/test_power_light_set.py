@@ -209,9 +209,9 @@ class HomeKitWireTests(unittest.TestCase):
     def test_get_lists_every_govee_lamp_by_device_id(self):
         status, body = self.call("/homekit")
         self.assertEqual(status, 200)
-        self.assertEqual(set(body), {"version", "lights"})
+        self.assertEqual(set(body), {"version", "core", "lights"})
         self.assertEqual(set(body["lights"]), {LEFT, RIGHT, THIRD})
-        self.assertEqual(body["version"], 2)
+        self.assertEqual(body["version"], 3)
 
     def test_post_names_the_device_and_reaches_a_third_lamp(self):
         status, body = self.call("/homekit", {"device": THIRD, "on": False})

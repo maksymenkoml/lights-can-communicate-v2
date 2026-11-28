@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 import time
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from homekit_power import (  # noqa: E402
     HomeKitPower,
     HomeKitRequests,
+    PowerKey,
     response_signature,
     signature,
 )
@@ -348,6 +350,36 @@ class HomeKitWireTests(unittest.TestCase):
         self.assertEqual(wire({})["lights"][RIGHT]["label"], "Govee BBBB")
 
 
+class PowerKeyTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_power_key_")
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / "power-owner-token"
+        self.file.write_text(OWNER + "\n")
+
+    def replace(self, value):
+        # A new key with a new modification time, as Light Studio writes it.
+        partial = self.file.with_name(".partial")
+        partial.write_text(value + "\n")
+        stat = self.file.stat()
+        partial.replace(self.file)
+        os.utime(self.file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+
+    def test_a_new_key_file_takes_effect_and_an_invalid_one_keeps_the_last_key(self):
+        key = PowerKey(self.file, forbidden=TOKEN)
+        self.assertEqual(key.value(), OWNER)
+        self.replace("c" * 64)
+        self.assertEqual(key.value(), "c" * 64)
+        for bad in ("not-hex", "d" * 16, TOKEN):
+            self.replace(bad)
+            self.assertEqual(key.value(), "c" * 64)
+
+    def test_an_invalid_key_file_refuses_to_start(self):
+        self.file.write_text(TOKEN)
+        with self.assertRaises(ValueError):
+            PowerKey(self.file, forbidden=TOKEN)
+
+
 class HomeKitRouteTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="tmp_homekit_route_")
@@ -360,7 +392,10 @@ class HomeKitRouteTests(unittest.TestCase):
         self.power.tick()
         controller = GoveeController(targets(), sender=self.power.wrap(self.lamps.send),
                                      power_owner=self.power)
-        handler = handler_for(controller, TOKEN, power_owner=self.power, power_token=OWNER,
+        self.key_file = Path(temp.name) / "power-owner-token"
+        self.key_file.write_text(OWNER + "\n")
+        handler = handler_for(controller, TOKEN, power_owner=self.power,
+                              power_token=PowerKey(self.key_file, forbidden=TOKEN),
                               power_requests=HomeKitRequests(self.power), homekit=self.power)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(self.server.server_close)
@@ -389,6 +424,25 @@ class HomeKitRouteTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             with error:
                 return error.code, json.load(error)
+
+    def test_a_revoked_key_stops_working_without_a_restart(self):
+        _, before = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertIsNone(before["power_owner"]["last_seen"])
+        self.assertEqual(self.call("/homekit")[0], 200)
+        _, after = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertAlmostEqual(after["power_owner"]["last_seen"], time.time(), delta=5)
+        new = "c" * 64
+        stat = self.key_file.stat()
+        self.key_file.write_text(new + "\n")
+        os.utime(self.key_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+        self.assertEqual(self.call("/homekit")[0], 403)
+        headers = self.signed("GET", "/homekit", None, key=new)
+        request = urllib.request.Request(self.url + "/homekit", headers=headers)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=5) as response:
+            data = response.read()
+            self.assertEqual(response.headers["X-LCC-Response"], response_signature(
+                new, headers["X-LCC-Nonce"], 200, data))
 
     # /homekit names every lamp by its Govee device ID.
     def test_routes_require_the_owner_credential_and_fence_the_legacy_owner(self):

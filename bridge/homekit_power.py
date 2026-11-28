@@ -16,6 +16,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 
 from power_history import PowerHistory
 from power_owner import GRANT_SECONDS, MAX_MESSAGE_AGE, switch_power
@@ -499,6 +500,52 @@ def response_signature(token, nonce, status, body):
     return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
+_KEY = re.compile(r"[0-9a-f]{32,128}")
+
+
+class PowerKey:
+    """The power owner credential, read again when its file changes.
+
+    Light Studio revokes the Homebridge pairing by writing a new key, so the
+    adapter follows the file without a restart. A file that is not a valid
+    key (or equals the adapter token) keeps the last valid key; at start it
+    refuses to start.
+    """
+
+    def __init__(self, path, forbidden=None):
+        self.path, self.forbidden = Path(path), forbidden
+        self.lock = threading.Lock()
+        self.stamp = None
+        self.key = None
+        self.value()
+        if self.key is None:
+            raise ValueError("Invalid power owner credential")
+
+    def _valid(self, value):
+        return bool(_KEY.fullmatch(value)) and not (
+            self.forbidden is not None
+            and hmac.compare_digest(value.encode(), self.forbidden.encode()))
+
+    def value(self):
+        with self.lock:
+            try:
+                info = self.path.stat()
+                stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+                if stamp != self.stamp:
+                    value = self.path.read_text().strip()
+                    self.stamp = stamp
+                    if self._valid(value):
+                        self.key = value
+            except OSError:
+                pass
+            return self.key
+
+
+def current_key(key):
+    """The key string of a ``PowerKey`` or of a plain string."""
+    return key.value() if isinstance(key, PowerKey) else key
+
+
 class SignatureVerifier:
     """Accept each signed request once, within a short clock window."""
 
@@ -506,29 +553,34 @@ class SignatureVerifier:
         self.token, self.wall_clock = token, wall_clock
         self.lock = threading.Lock()
         self.seen = {}
+        # Wall time of the last accepted request: Light Studio shows the plugin as seen.
+        self.last = None
 
     def verify(self, method, path, headers, body):
+        """Return the key that signed the request, or None."""
         timestamp = headers.get("X-LCC-Timestamp", "")
         nonce = headers.get("X-LCC-Nonce", "")
         provided = headers.get("X-LCC-Signature", "")
         try:
             issued = float(timestamp)
         except ValueError:
-            return False
+            return None
         if (not re.fullmatch(r"\d{1,12}(\.\d{1,6})?", timestamp) or not _ID.fullmatch(nonce)
                 or not re.fullmatch(r"[0-9a-f]{64}", provided)):
-            return False
+            return None
         now = self.wall_clock()
-        expected = signature(self.token, method, path, timestamp, nonce, body)
+        key = current_key(self.token)
+        expected = signature(key, method, path, timestamp, nonce, body)
         if not hmac.compare_digest(provided, expected) or abs(now - issued) > SIGNATURE_WINDOW:
-            return False
+            return None
         with self.lock:
-            self.seen = {key: seen for key, seen in self.seen.items()
+            self.seen = {item: seen for item, seen in self.seen.items()
                          if now - seen <= NONCE_SECONDS}
             if nonce in self.seen or len(self.seen) >= 4096:
-                return False
+                return None
             self.seen[nonce] = now
-        return True
+            self.last = now
+        return key
 
 
 class HomeKitRequests:
