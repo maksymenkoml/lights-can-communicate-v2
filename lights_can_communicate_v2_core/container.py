@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,6 +67,14 @@ SHUTDOWN_GRACE = 15.0
 RESTART_MIN = 1.0
 RESTART_MAX = 30.0
 RESTART_RESET = 60.0
+GATE_POLL = 5.0
+HOMEKIT_DIR = "homekit"
+HOMEKIT_BACKUPS = "homekit-backups"
+NODE = "/usr/local/bin/node"
+HOMEBRIDGE = "/opt/homekit/node_modules/homebridge/bin/homebridge"
+PLUGINS = "/opt/homekit/plugins"
+# A move finishes once the external plugin has been silent this long.
+QUIET = 60.0
 POLL = 0.2
 
 
@@ -382,6 +391,10 @@ def backup(data, previous, current, now=None):
         if state.is_dir():
             shutil.copytree(state, partial / state.relative_to(resolved),
                             ignore=_skip_large_logs)
+        if (resolved / HOMEKIT_DIR).is_dir():
+            # The HomeKit bridge keys and pairings; a staged move is not state yet.
+            shutil.copytree(resolved / HOMEKIT_DIR, partial / HOMEKIT_DIR,
+                            ignore=shutil.ignore_patterns("staged"))
         os.replace(partial, target)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
@@ -429,6 +442,8 @@ class ChildSpec:
     argv: tuple
     env: dict
     cwd: str = None
+    # Called with whether the child runs; False keeps it stopped (or stops it).
+    ready: object = None
 
 
 class _Child:
@@ -438,6 +453,9 @@ class _Child:
         self.started = 0.0
         self.delay = delay
         self.restart_at = 0.0
+        self.asked_at = None
+        self.open = True
+        self.closing_at = None
 
 
 class Supervisor:
@@ -473,19 +491,45 @@ class Supervisor:
         child.restart_at = self.clock() + child.delay
         child.delay = min(child.delay * 2, self.maximum)
 
+    def _gate(self, child, now, running):
+        """Ask the child's gate, at most every GATE_POLL seconds."""
+        if child.spec.ready is None:
+            return True
+        if child.asked_at is None or now - child.asked_at >= GATE_POLL:
+            child.asked_at = now
+            try:
+                child.open = bool(child.spec.ready(running))
+            except Exception as error:  # a broken gate keeps the child stopped
+                self.log(f"{child.spec.name} gate failed: {type(error).__name__}")
+                child.open = False
+        return child.open
+
     def tick(self):
         """Start a due child; note a child that exited. One pass, never blocks."""
         now = self.clock()
         for child in self.children:
             if child.process is None:
-                if now >= child.restart_at:
+                if now >= child.restart_at and self._gate(child, now, False):
                     self._start(child)
                 continue
             code = child.process.poll()
             if code is not None:
                 self.log(f"{child.spec.name} exited with {code}")
                 child.process = None
-                self._schedule(child, ran=now - child.started)
+                if child.closing_at is not None:
+                    # Stopped by its gate: ask the gate again at once, no restart delay.
+                    child.closing_at = child.asked_at = None
+                    child.restart_at = now
+                else:
+                    self._schedule(child, ran=now - child.started)
+            elif child.closing_at is not None:
+                if now - child.closing_at >= self.grace:
+                    self.log(f"{child.spec.name} did not stop; killing it")
+                    child.process.kill()
+            elif not self._gate(child, now, True):
+                self.log(f"stopping {child.spec.name}")
+                child.closing_at = now
+                child.process.terminate()
 
     def shutdown(self):
         alive = [child for child in self.children if child.process is not None]
@@ -522,8 +566,94 @@ class Supervisor:
         return 0
 
 
+def _bridge_modules():
+    """The bridge modules: in the archive they are at the import root."""
+    bridge_dir = Path(__file__).resolve().parents[1] / "bridge"
+    if Path(__file__).is_file() and str(bridge_dir) not in sys.path:
+        sys.path.insert(0, str(bridge_dir))
+    import homebridge_pairing
+    import homekit_bridge
+    return homekit_bridge, homebridge_pairing
+
+
+class BridgeGate:
+    """Keep the built-in bridge stopped while its identity moves.
+
+    The old bridge stops before the new one starts: staged files replace the
+    live ones only while the bridge is stopped, and the bridge starts again only
+    after the external plugin has been silent for ``QUIET`` seconds.
+    """
+
+    def __init__(self, directory, status, clock=time.time, backups=None):
+        self.directory, self.status, self.clock = Path(directory), status, clock
+        self.backups = Path(backups) if backups else self.directory.parent / HOMEKIT_BACKUPS
+        self.bridge = _bridge_modules()[0]
+
+    def _pending_since(self):
+        path = self.directory / self.bridge.PENDING
+        if not path.exists():
+            return None
+        try:
+            since = json.loads(path.read_text())["since"]
+            return float(since)
+        except (OSError, ValueError, KeyError, TypeError):
+            return 0.0
+
+    def _swap(self):
+        staged = self.directory / self.bridge.STAGED
+        if not staged.is_dir():
+            return
+        names = ("config.json", "persist", "accessories")
+        live = [self.directory / name for name in names if (self.directory / name).exists()]
+        if live:
+            self.backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            target, counter = self.backups / stamp, 1
+            while target.exists():
+                target, counter = self.backups / f"{stamp}.{counter}", counter + 1
+            target.mkdir(mode=0o700)
+            for path in live:
+                os.replace(path, target / path.name)
+        for path in sorted(staged.iterdir()):
+            os.replace(path, self.directory / path.name)
+        staged.rmdir()
+        _log("replaced the HomeKit bridge identity")
+
+    def __call__(self, running):
+        since = self._pending_since()
+        if since is None:
+            return (self.directory / self.bridge.CONFIG).exists()
+        if running:
+            return False
+        self._swap()
+        try:
+            seen = self.status()
+        except Exception:
+            return False
+        now = self.clock()
+        if now - since < QUIET or (seen is not None and now - seen < QUIET):
+            return False
+        (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
+        _log("the HomeKit bridge move is complete")
+        return (self.directory / self.bridge.CONFIG).exists()
+
+
+def adapter_seen(config):
+    """The adapter's wall time of the last signed request from the external plugin."""
+    def status():
+        url = f"http://{config.bind}:{config.port}/status"
+        request = urllib.request.Request(
+            url, headers={"X-Adapter-Token": config.token_file.read_text().strip()})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=2) as response:
+            data = json.load(response)
+        seen = (data.get("power_owner") or {}).get("last_seen")
+        return float(seen) if isinstance(seen, (int, float)) else None
+    return status
+
+
 def children(config, config_path, archive=None, probe=None, gateway_dir=None):
-    """The three child processes of a validated configuration."""
+    """The child processes of a validated configuration."""
     archive = str(ARCHIVE_PATH if archive is None else archive)
     probe = PROBE_DIR if probe is None else Path(probe)
     gateway_dir = GATEWAY_DIR if gateway_dir is None else Path(gateway_dir)
@@ -531,7 +661,7 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
     gateway_env = {**os.environ, **config.gateway.environment(config_path=config.state_dir)}
     core = (PYTHON, "-I", "-B", "-u", archive)
     state = str(config.state_dir)
-    return [
+    specs = [
         # diyHue reads CONFIG_PATH: the image has no mount at its default directory.
         ChildSpec("gateway", (PYTHON, "-u", str(probe / "bootstrap.py"), "--docker"),
                   gateway_env, str(gateway_dir) if gateway_dir.is_dir() else None),
@@ -539,6 +669,14 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
                   state),
         ChildSpec("studio", (*core, "setup", "--config", config_path), dict(os.environ), state),
     ]
+    if config.power_authority == "homekit":
+        # The built-in HomeKit bridge: Homebridge running only this plugin.
+        homekit = str(Path(config_path).parent / HOMEKIT_DIR)
+        specs.append(ChildSpec(
+            "homekit", (NODE, HOMEBRIDGE, "-Q", "--strict-plugin-resolution",
+                        "-U", homekit, "-P", PLUGINS),
+            dict(os.environ), homekit, ready=BridgeGate(homekit, adapter_seen(config))))
+    return specs
 
 
 def prepare(data, environ):
@@ -554,7 +692,26 @@ def prepare(data, environ):
         first_start(data, env)
         _log("created the configuration, the tokens and the bridge identity")
         write_file(data / VERSION_FILE, (__version__ + "\n").encode(), 0o644)
-    return load_config(data / CONFIG_FILE)
+    config = load_config(data / CONFIG_FILE)
+    prepare_bridge(data, config)
+    return config
+
+
+def prepare_bridge(data, config):
+    """Give the built-in bridge an identity on a new install; keep its files current."""
+    if config.power_authority != "homekit":
+        return
+    bridge, pairing = _bridge_modules()
+    directory = data / HOMEKIT_DIR
+    if (not (directory / bridge.CONFIG).exists()
+            and not (directory / bridge.PENDING).exists()
+            and not pairing.external_paired(config.state_dir)):
+        bridge.create_identity(directory, config.gateway.lan_ip)
+        _log("created the HomeKit bridge identity")
+    if (directory / bridge.CONFIG).exists():
+        bridge.apply_address(directory, config.gateway.lan_ip)
+    if directory.is_dir():
+        bridge.write_credentials(directory, config.power_owner_token_file, config.port)
 
 
 def run(data=DATA, environ=None, supervisor=Supervisor):

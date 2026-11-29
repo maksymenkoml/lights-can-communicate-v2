@@ -57,6 +57,15 @@ def _write_private(path, text):
         raise
 
 
+def external_paired(state_dir):
+    """Whether a Homebridge plugin outside the core was ever paired with this core."""
+    try:
+        record = json.loads((Path(state_dir) / RECORD).read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("pairedAt") is not None
+
+
 def pairable(host):
     """Whether the plugin accepts ``host``: a core address in the core network."""
     try:
