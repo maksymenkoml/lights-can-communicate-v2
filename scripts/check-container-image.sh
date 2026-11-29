@@ -69,6 +69,44 @@ if [ "$lan_port" != 3 ]; then
     echo "Light Studio's port on the LAN address: probe exit $lan_port (3 means closed)" >&2
     exit 1
 fi
+# The built-in HomeKit bridge: Node in the image, HAP only on the LAN address.
+node_version=$(docker exec "$container" /usr/local/bin/node --version)
+case "$node_version" in
+    v24.*) ;;
+    *) echo "Unexpected Node version: $node_version" >&2; exit 1 ;;
+esac
+port_state() {
+    # 0 open, 3 closed.
+    set +e
+    docker run --rm --network "$1" --entrypoint python3 "$image" -I -c "
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], 51826), timeout=3).close()
+except OSError:
+    sys.exit(3)" "$2" >/dev/null 2>&1
+    echo $?
+    set -e
+}
+i=0
+while [ "$(port_state "$lan" 10.250.0.40)" != 0 ]; do
+    i=$((i + 1))
+    if [ $i -ge 30 ]; then
+        docker logs "$container" 2>&1 | tail -60
+        echo "The HomeKit bridge does not listen on the LAN address" >&2
+        exit 1
+    fi
+    sleep 2
+done
+# HAP-NodeJS listens on every address; ``bind`` limits its mDNS advertising to the LAN.
+bind=$(docker exec "$container" python3 -I -c "import json;print(json.load(open('/data/homekit/config.json'))['bridge']['bind'])")
+if [ "$bind" != "['10.250.0.40']" ]; then
+    echo "The HomeKit bridge advertises on: $bind" >&2
+    exit 1
+fi
+docker exec "$container" sh -c 'grep -qa homebridge /proc/[0-9]*/cmdline'
+docker exec "$container" sh -c 'test -s /data/homekit/config.json && test "$(stat -c %a /data/homekit/config.json)" = 600'
+docker exec "$container" sh -c 'test "$(stat -c %a /data/homekit/lights-can-communicate-v2.json)" = 600'
+docker exec "$container" sh -c 'ls /data/homekit/persist/AccessoryInfo.*.json >/dev/null'
 docker exec "$container" sh -c 'test -s /data/core.json && test -s /data/state/adapter-token && test -s /data/state/power-owner-token && test -s /data/version && test -d /data/state'
 docker exec "$container" sh -c 'test "$(stat -c %a /data/state/adapter-token)" = 600'
 start=$(date +%s)
@@ -80,11 +118,12 @@ if [ "$code" != 0 ] || [ "$elapsed" -ge 20 ]; then
     echo "The core did not stop cleanly (exit $code after ${elapsed}s)" >&2
     exit 1
 fi
-# A second start keeps the identity.
-before=$(docker run --rm -v "$data:/data" --entrypoint python3 "$image" -I -c "import json;print(json.load(open('/data/core.json'))['gateway']['mac'])")
+# A second start keeps the identity of the virtual Hue bridge and the HomeKit bridge.
+identity="import json;print(json.load(open('/data/core.json'))['gateway']['mac'], json.load(open('/data/homekit/config.json'))['bridge']['username'])"
+before=$(docker run --rm -v "$data:/data" --entrypoint python3 "$image" -I -c "$identity")
 docker start "$container" >/dev/null
 sleep 5
 docker stop "$container" >/dev/null
-after=$(docker run --rm -v "$data:/data" --entrypoint python3 "$image" -I -c "import json;print(json.load(open('/data/core.json'))['gateway']['mac'])")
+after=$(docker run --rm -v "$data:/data" --entrypoint python3 "$image" -I -c "$identity")
 [ "$before" = "$after" ]
 echo "Container image check passed"
