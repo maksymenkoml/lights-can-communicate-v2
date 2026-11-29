@@ -195,6 +195,8 @@ def _adapter(config, check, sleep=time.sleep):
 
 
 def _setup(config):
+    from .container import homekit_directory
+
     _credential(config.token_file)
     studio = _setup_module()
     urls = services.endpoints(config)
@@ -208,6 +210,8 @@ def _setup(config):
         hosts=(config.container.core_address, *config.container.studio_hosts),
         hue_config=config.hue_config_file,
         power_key_file=config.power_owner_token_file,
+        homekit={"directory": homekit_directory(config), "authority": config.power_authority,
+                 "address": config.gateway.lan_ip},
     ))
     return 0
 

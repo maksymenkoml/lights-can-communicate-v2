@@ -566,6 +566,11 @@ class Supervisor:
         return 0
 
 
+def homekit_directory(config):
+    """The built-in HomeKit bridge's folder, next to the state folder in /data."""
+    return Path(config.state_dir).parent / HOMEKIT_DIR
+
+
 def _bridge_modules():
     """The bridge modules: in the archive they are at the import root."""
     bridge_dir = Path(__file__).resolve().parents[1] / "bridge"
@@ -671,7 +676,7 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
     ]
     if config.power_authority == "homekit":
         # The built-in HomeKit bridge: Homebridge running only this plugin.
-        homekit = str(Path(config_path).parent / HOMEKIT_DIR)
+        homekit = str(homekit_directory(config))
         specs.append(ChildSpec(
             "homekit", (NODE, HOMEBRIDGE, "-Q", "--strict-plugin-resolution",
                         "-U", homekit, "-P", PLUGINS),
@@ -702,7 +707,7 @@ def prepare_bridge(data, config):
     if config.power_authority != "homekit":
         return
     bridge, pairing = _bridge_modules()
-    directory = data / HOMEKIT_DIR
+    directory = homekit_directory(config)
     if (not (directory / bridge.CONFIG).exists()
             and not (directory / bridge.PENDING).exists()
             and not pairing.external_paired(config.state_dir)):

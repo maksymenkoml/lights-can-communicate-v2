@@ -741,6 +741,21 @@ class BridgeTests(DataFolderCase):
         names = [s.name for s in container.children(config, self.config_path, archive="x")]
         self.assertNotIn("homekit", names)
 
+    def test_light_studio_gets_the_bridge_folder(self):
+        config = self.prepare()
+        seen = {}
+
+        class Studio:
+            @staticmethod
+            def serve(*args, **kwargs):
+                seen.update(kwargs)
+
+        with patch.object(cli, "_setup_module", return_value=Studio):
+            cli._setup(config)
+        self.assertEqual(seen["homekit"], {"directory": self.homekit(),
+                                           "authority": "homekit",
+                                           "address": "192.168.10.40"})
+
     def test_fresh_install_creates_identity(self):
         config = self.prepare()
         bridge = self.bridge()

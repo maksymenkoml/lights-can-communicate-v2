@@ -319,5 +319,55 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(bridge["username"], CHILD)
 
 
+
+class AppleHomeTests(unittest.TestCase):
+    setUp = BridgeFolderTests.setUp
+    config = BridgeFolderTests.config
+    accessory_info = BridgeFolderTests.accessory_info
+
+    def state(self, authority="homekit", external=False, reachable=True):
+        return homekit_bridge.apple_home(self.dir, authority=authority, external=external,
+                                         reachable=lambda: reachable)
+
+    def test_off_without_the_homekit_authority(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.assertEqual(self.state(authority="owner"), {"state": "off"})
+
+    def test_external_plugin_before_the_move(self):
+        self.assertEqual(self.state(external=True), {"state": "external"})
+
+    def test_waiting_while_a_move_is_pending(self):
+        homekit_bridge.stage_new(self.dir, ADDRESS)
+        self.assertEqual(self.state(external=True), {"state": "waiting"})
+
+    def test_not_running_when_the_port_is_closed(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=False)
+        self.assertEqual(self.state(reachable=False),
+                         {"state": "not-running", "reason": "See the container log."})
+
+    def test_not_running_without_identity_and_plugin(self):
+        self.assertEqual(self.state(), {"state": "not-running",
+                                        "reason": "See the container log."})
+
+    def test_not_added_shows_code_and_qr(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=False)
+        state = self.state()
+        self.assertEqual(state["state"], "not-added")
+        self.assertEqual(state["setupCode"], "031-45-154")
+        self.assertEqual(state["setupUri"], "X-HM://0023ISYWYABCD")
+        self.assertEqual(state["qr"], homekit_bridge.qr_rows("X-HM://0023ISYWYABCD"))
+
+    def test_starting_before_homebridge_wrote_its_identity(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.assertEqual(self.state(), {"state": "not-running", "reason": "Starting."})
+
+    def test_added_when_paired(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=True)
+        self.assertEqual(self.state(), {"state": "added"})
+
+
 if __name__ == "__main__":
     unittest.main()

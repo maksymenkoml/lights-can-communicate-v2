@@ -260,3 +260,31 @@ def stage_new(directory, core_address):
     shutil.rmtree(staged, ignore_errors=True)
     create_identity(directory, core_address, target=staged)
     _write_private(Path(directory) / PENDING, json.dumps({"since": time.time()}) + "\n")
+
+
+NOT_RUNNING = "See the container log."
+
+
+def apple_home(directory, *, authority, external, reachable):
+    """The Apple Home state Light Studio shows, from the bridge's own files.
+
+    ``external`` tells whether a Homebridge plugin outside the core was paired;
+    ``reachable`` checks that the bridge answers on its HAP port.
+    """
+    if authority != "homekit":
+        return {"state": "off"}
+    if (Path(directory) / PENDING).exists():
+        return {"state": "waiting"}
+    state = bridge_state(directory)
+    if not state["configured"]:
+        return {"state": "external"} if external else {"state": "not-running",
+                                                       "reason": NOT_RUNNING}
+    if not reachable():
+        return {"state": "not-running", "reason": NOT_RUNNING}
+    if state["paired"]:
+        return {"state": "added"}
+    if state["setupUri"] is None:
+        # Homebridge writes its identity file when it first publishes the bridge.
+        return {"state": "not-running", "reason": "Starting."}
+    return {"state": "not-added", "setupCode": state["setupCode"],
+            "setupUri": state["setupUri"], "qr": qr_rows(state["setupUri"])}
