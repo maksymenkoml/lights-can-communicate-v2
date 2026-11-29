@@ -19,7 +19,7 @@ from homekit_power import (  # noqa: E402
     response_signature,
     signature,
 )
-from live_adapter import GoveeController, handler_for  # noqa: E402
+from live_adapter import GoveeController, handler_for, loopback_server  # noqa: E402
 from power_requests import PowerRequestUnavailable  # noqa: E402
 from test_live_adapter import LEFT, RIGHT, targets  # noqa: E402
 
@@ -424,6 +424,42 @@ class HomeKitRouteTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             with error:
                 return error.code, json.load(error)
+
+    def local_server(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), self.server.RequestHandlerClass)
+        server.local = True
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    # The built-in plugin calls on loopback; only the external plugin counts as seen.
+    def test_local_request_not_seen_as_external(self):
+        url, self.url = self.url, self.local_server()
+        self.assertEqual(self.call("/homekit")[0], 200)
+        self.assertEqual(self.call("/homekit", {"device": RIGHT, "on": False})[0], 200)
+        self.url = url
+        _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertIsNone(status["power_owner"]["last_seen"])
+        self.assertEqual(self.call("/homekit")[0], 200)
+        _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertAlmostEqual(status["power_owner"]["last_seen"], time.time(), delta=5)
+
+    def test_loopback_serves_only_homekit(self):
+        self.url = self.local_server()
+        self.assertEqual(self.call("/status", token=TOKEN, header="X-Adapter-Token")[0], 404)
+        self.assertEqual(self.call("/command", {"x": 1}, token=TOKEN,
+                                   header="X-Adapter-Token")[0], 404)
+        self.assertEqual(self.call("/homekit")[0], 200)
+
+    def test_loopback_server_wiring(self):
+        handler = self.server.RequestHandlerClass
+        self.assertIsNone(loopback_server("127.0.0.1", 0, handler, homekit=self.power))
+        self.assertIsNone(loopback_server("172.30.250.3", 0, handler, homekit=None))
+        server = loopback_server("172.30.250.3", 0, handler, homekit=self.power)
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+        self.assertTrue(server.local)
 
     def test_a_revoked_key_stops_working_without_a_restart(self):
         _, before = self.call("/status", token=TOKEN, header="X-Adapter-Token")
