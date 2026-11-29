@@ -1,7 +1,9 @@
+import io
 import json
 import re
 import stat
 import sys
+import tarfile
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -148,6 +150,173 @@ class BridgeFolderTests(unittest.TestCase):
         for secret in (KEY, "cd" * 64, "ef" * 32):
             self.assertNotIn(secret, text)
         self.assertIsNone(re.search(r"[0-9a-f]{32}", text))
+
+
+CHILD = "0E:C3:E8:34:65:9F"
+OTHER = "0E:D1:C6:B1:99:40"
+
+
+def backup_config(platforms=None):
+    if platforms is None:
+        platforms = [
+            {"platform": "Govee", "name": "Govee",
+             "_bridge": {"name": "Govee 3232", "username": OTHER, "port": 38058}},
+            {"platform": "LightsCanCommunicateV2", "name": "Lights Can Communicate v2",
+             "_bridge": {"name": "Govee 3232", "username": CHILD, "port": 38057,
+                         "pin": "031-45-154"}},
+        ]
+    return {"bridge": {"name": "Homebridge 5900", "username": "0E:46:77:E3:59:00",
+                       "port": 51690, "pin": "111-22-333"}, "platforms": platforms}
+
+
+ACCESSORY_INFO = {"displayName": "Govee 3232", "category": 2, "pincode": "031-45-154",
+                  "signSk": "cd" * 64, "signPk": "ef" * 32,
+                  "pairedClients": {"11111111-2222-3333-4444-555555555555": "ab" * 32},
+                  "pairedClientsPermission": {}, "configVersion": 3, "setupID": "ABCD"}
+
+
+def build_backup(path, members=None, *, prefix="storage/", skip=(), links=()):
+    if members is None:
+        members = {
+            "config.json": json.dumps(backup_config()),
+            "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(ACCESSORY_INFO),
+            "persist/IdentifierCache.0EC3E834659F.json": json.dumps({"cache": {"x": 1}}),
+            "accessories/cachedAccessories.0EC3E834659F": json.dumps([{"UUID": "u1"}]),
+            "persist/AccessoryInfo.0ED1C6B19940.json": json.dumps({"other": True}),
+            "accessories/cachedAccessories.0ED1C6B19940": json.dumps([{"UUID": "o1"}]),
+        }
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("info.json")
+        data = b'{"timestamp":"x"}'
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        for name, text in members.items():
+            if name in skip:
+                continue
+            data = text.encode() if isinstance(text, str) else text
+            info = tarfile.TarInfo(prefix + name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        for name, target in links:
+            info = tarfile.TarInfo(prefix + name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            archive.addfile(info)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_homekit_import_")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.dir = self.root / "homekit"
+        self.archive = self.root / "backup.tar.gz"
+
+    def staged(self, name):
+        return self.dir / homekit_bridge.STAGED / name
+
+    def refused(self, code):
+        with self.assertRaises(homekit_bridge.ImportRefused) as caught:
+            homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
+        self.assertEqual(caught.exception.code, code)
+        self.assertFalse((self.dir / homekit_bridge.STAGED).exists())
+        self.assertFalse((self.dir / homekit_bridge.PENDING).exists())
+
+    def test_import_takes_the_plugin_child_bridge(self):
+        build_backup(self.archive)
+        homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
+        bridge = json.loads(self.staged("config.json").read_text())["bridge"]
+        self.assertEqual(bridge["username"], CHILD)
+        self.assertEqual(bridge["pin"], "031-45-154")
+        self.assertEqual(bridge["name"], "Govee 3232")
+        self.assertEqual(bridge["bind"], [ADDRESS])
+        self.assertEqual(bridge["port"], homekit_bridge.HAP_PORT)
+        self.assertEqual(json.loads(self.staged(
+            "persist/AccessoryInfo.0EC3E834659F.json").read_text()), ACCESSORY_INFO)
+        self.assertEqual(json.loads(self.staged(
+            "persist/IdentifierCache.0EC3E834659F.json").read_text()), {"cache": {"x": 1}})
+        self.assertEqual(json.loads(self.staged("accessories/cachedAccessories").read_text()),
+                         [{"UUID": "u1"}])
+        self.assertFalse(self.staged("persist/AccessoryInfo.0ED1C6B19940.json").exists())
+        for path in (self.dir / homekit_bridge.STAGED).rglob("*"):
+            if path.is_file():
+                self.assertTrue(private(path), path)
+        self.assertTrue((self.dir / homekit_bridge.PENDING).exists())
+        self.assertFalse((self.dir / "config.json").exists())  # live files untouched
+
+    def test_import_accepts_dot_prefix(self):
+        build_backup(self.archive, prefix="./storage/")
+        homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
+        self.assertTrue(self.staged("config.json").exists())
+
+    def test_import_refuses_unknown(self):
+        build_backup(self.archive, {"config.json": json.dumps(backup_config(
+            [{"platform": "Govee", "_bridge": {"username": OTHER}}]))})
+        self.refused("no-plugin")
+
+    def test_import_refuses_plugin_on_main_bridge(self):
+        build_backup(self.archive, {"config.json": json.dumps(backup_config(
+            [{"platform": "LightsCanCommunicateV2", "name": "x"}]))})
+        self.refused("no-plugin")
+
+    def test_import_refuses_missing_keys(self):
+        build_backup(self.archive, skip=("persist/AccessoryInfo.0EC3E834659F.json",))
+        self.refused("no-identity")
+
+    def test_import_refuses_missing_identifier_cache(self):
+        build_backup(self.archive, skip=("persist/IdentifierCache.0EC3E834659F.json",))
+        self.refused("no-identity")
+
+    def test_import_refuses_when_paired(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        name = json.loads((self.dir / "config.json").read_text())["bridge"]["username"]
+        (self.dir / "persist").mkdir()
+        (self.dir / "persist" / f"AccessoryInfo.{name.replace(':', '')}.json").write_text(
+            json.dumps(ACCESSORY_INFO))
+        build_backup(self.archive)
+        self.refused("paired")
+
+    def test_import_ignores_traversal_and_links(self):
+        build_backup(self.archive, skip=("persist/AccessoryInfo.0EC3E834659F.json",),
+                     links=(("persist/AccessoryInfo.0EC3E834659F.json", "/etc/passwd"),))
+        self.refused("no-identity")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["backup.tar.gz"])
+
+    def test_import_traversal_names_are_not_used(self):
+        members = {"../config.json": json.dumps(backup_config())}
+        build_backup(self.archive, members, prefix="storage/")
+        self.refused("not-a-backup")
+
+    def test_import_refuses_not_gzip(self):
+        self.archive.write_bytes(b"PK\x03\x04 not a tar")
+        self.refused("not-a-backup")
+
+    def test_import_refuses_broken_config(self):
+        build_backup(self.archive, {"config.json": "{not json"})
+        self.refused("not-a-backup")
+
+    def test_member_size_cap(self):
+        members = {
+            "config.json": json.dumps(backup_config()),
+            "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(ACCESSORY_INFO),
+            "persist/IdentifierCache.0EC3E834659F.json": b" " * (homekit_bridge.MEMBER_LIMIT + 1),
+        }
+        build_backup(self.archive, members)
+        self.refused("too-large")
+
+    def test_stage_new_fresh_identity(self):
+        homekit_bridge.stage_new(self.dir, ADDRESS)
+        bridge = json.loads(self.staged("config.json").read_text())["bridge"]
+        self.assertEqual(bridge["bind"], [ADDRESS])
+        self.assertTrue((self.dir / homekit_bridge.PENDING).exists())
+        self.assertFalse((self.dir / "config.json").exists())
+
+    def test_new_import_replaces_earlier_staging(self):
+        homekit_bridge.stage_new(self.dir, ADDRESS)
+        build_backup(self.archive)
+        homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
+        bridge = json.loads(self.staged("config.json").read_text())["bridge"]
+        self.assertEqual(bridge["username"], CHILD)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,10 @@ pairings there, and the core writes its config and the plugin credentials.
 import json
 import os
 import secrets
+import shutil
+import tarfile
+import time
+import zlib
 from pathlib import Path
 
 from qrcodegen import QrCode
@@ -21,6 +25,9 @@ STAGED = "staged"
 BRIDGE_NAME = "Lights Can Communicate"
 PLATFORM_NAME = "Lights Can Communicate v2"
 TRIVIAL_PINS = ("12345678", "87654321")
+BACKUP_ROOT = "storage/"
+MEMBER_LIMIT = 16 * 1024 * 1024
+ARCHIVE_LIMIT = 2 * 1024 * 1024 * 1024
 
 BRIDGE_CATEGORY = 2  # HAP accessory category of a bridge
 SETUP_PREFIX = "X-HM://"
@@ -147,3 +154,109 @@ def bridge_state(directory):
         state["setupCode"] = pin
         state["setupUri"] = setup_uri(pin, setup_id)
     return state
+
+
+class ImportRefused(Exception):
+    """A backup cannot move the bridge; ``code`` tells Light Studio why."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _read_backup(archive, wanted):
+    """Contents of the wanted regular members of a Homebridge backup, nothing extracted."""
+    found, total = {}, 0
+    try:
+        with tarfile.open(archive, mode="r|gz") as backup:
+            for member in backup:
+                total += max(member.size, 0)
+                if total > ARCHIVE_LIMIT:
+                    raise ImportRefused("too-large")
+                name = member.name[2:] if member.name.startswith("./") else member.name
+                if name not in wanted or not member.isreg():
+                    continue
+                if member.size > MEMBER_LIMIT:
+                    raise ImportRefused("too-large")
+                found[name] = backup.extractfile(member).read(MEMBER_LIMIT + 1)
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as error:
+        raise ImportRefused("not-a-backup") from error
+    return found
+
+
+def _bridge_files(name):
+    compact = name.replace(":", "").upper()
+    return {
+        "persist/AccessoryInfo." + compact + ".json": "persist/AccessoryInfo." + compact + ".json",
+        "persist/IdentifierCache." + compact + ".json":
+            "persist/IdentifierCache." + compact + ".json",
+        "accessories/cachedAccessories." + compact: "accessories/cachedAccessories",
+    }
+
+
+def _child_bridge(config):
+    for platform in config.get("platforms") or []:
+        if isinstance(platform, dict) and platform.get("platform") == PLATFORM:
+            child = platform.get("_bridge")
+            if isinstance(child, dict) and isinstance(child.get("username"), str):
+                return child
+    return None
+
+
+def _stage(directory, files):
+    """Write the new bridge files next to the live ones and mark the move as pending."""
+    directory = Path(directory)
+    staged = directory / STAGED
+    shutil.rmtree(staged, ignore_errors=True)
+    for name, text in files.items():
+        _write_private(staged / name, text)
+    _write_private(directory / PENDING, json.dumps({"since": time.time()}) + "\n")
+
+
+def _refuse_paired(directory):
+    if bridge_state(directory)["paired"]:
+        raise ImportRefused("paired")
+
+
+def stage_import(directory, archive, core_address):
+    """Stage the plugin's child bridge from a Homebridge backup (identity kept)."""
+    _refuse_paired(directory)
+    config_name = BACKUP_ROOT + CONFIG
+    try:
+        config = json.loads(_read_backup(archive, {config_name})[config_name])
+    except (KeyError, ValueError, UnicodeDecodeError) as error:
+        raise ImportRefused("not-a-backup") from error
+    if not isinstance(config, dict):
+        raise ImportRefused("not-a-backup")
+    child = _child_bridge(config)
+    if child is None:
+        raise ImportRefused("no-plugin")
+    sources = _bridge_files(child["username"])
+    contents = _read_backup(archive, {BACKUP_ROOT + name for name in sources})
+    files = {}
+    try:
+        for source, target in sources.items():
+            data = contents.get(BACKUP_ROOT + source)
+            if data is not None:
+                files[target] = data.decode()
+        compact = child["username"].replace(":", "").upper()
+        info = json.loads(files["persist/AccessoryInfo." + compact + ".json"])
+        json.loads(files["persist/IdentifierCache." + compact + ".json"])
+    except (KeyError, ValueError, UnicodeDecodeError) as error:
+        raise ImportRefused("no-identity") from error
+    pin = info.get("pincode") if isinstance(info, dict) else None
+    if not isinstance(pin, str) or not info.get("signSk"):
+        raise ImportRefused("no-identity")
+    bridge = {"name": child.get("name") or BRIDGE_NAME, "username": child["username"],
+              "pin": pin, "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"}
+    files[CONFIG] = _config_text(bridge)
+    _stage(directory, files)
+
+
+def stage_new(directory, core_address):
+    """Stage a fresh bridge identity: Apple Home adds the lamps as new."""
+    _refuse_paired(directory)
+    staged = Path(directory) / STAGED
+    shutil.rmtree(staged, ignore_errors=True)
+    create_identity(directory, core_address, target=staged)
+    _write_private(Path(directory) / PENDING, json.dumps({"since": time.time()}) + "\n")
