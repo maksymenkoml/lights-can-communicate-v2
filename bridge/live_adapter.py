@@ -806,9 +806,12 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 self.headers.get("X-Power-Owner-Token", "").encode(),
                 current_key(power_token).encode())
 
+        def local(self):
+            return getattr(getattr(self, "server", None), "local", False)
+
         def local_only(self):
             # The loopback listener serves only the built-in plugin.
-            return getattr(self.server, "local", False) and self.path != "/homekit"
+            return self.local() and self.path != "/homekit"
 
         def do_GET(self):
             self.stream_keep_alive = False
@@ -817,7 +820,7 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 return self.respond(404, {"error": "not found"})
             if self.path == "/homekit" and homekit is not None:
                 self.signed_key = signatures.verify("GET", self.path, self.headers, b"",
-                                                    local=getattr(self.server, "local", False))
+                                                    local=self.local())
                 if self.signed_key is None:
                     return self.respond(403, {"error": "unauthorized"})
                 self.signed_nonce = self.headers["X-LCC-Nonce"]
@@ -904,7 +907,7 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 if self.path == "/homekit":
                     self.signed_key = signatures.verify(
                         "POST", self.path, self.headers, raw,
-                        local=getattr(self.server, "local", False))
+                        local=self.local())
                     if self.signed_key is None:
                         return self.respond(403, {"error": "unauthorized"})
                     self.signed_nonce = self.headers["X-LCC-Nonce"]
