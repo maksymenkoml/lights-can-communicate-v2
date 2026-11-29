@@ -18,7 +18,8 @@ services:
     stop_grace_period: 20s
     environment:
       # CHANGE: a free address on your home network, outside the router's DHCP
-      # range. The Hue app and the Sync Box find the virtual bridge here.
+      # range. The Hue app and the Sync Box find the virtual bridge here, and
+      # Apple Home finds the HomeKit bridge.
       CORE_ADDRESS: 192.168.1.40
       # CHANGE: your time zone (https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
       TZ: Europe/Kyiv
@@ -36,7 +37,7 @@ services:
         # CHANGE: the same address as CORE_ADDRESS.
         ipv4_address: 192.168.1.40
       core:
-        # Homebridge on the NAS reaches the core here (keep this address).
+        # The NAS reaches Light Studio here (keep this address).
         ipv4_address: 172.30.250.3
 
 networks:
