@@ -20,6 +20,8 @@ RUNTIME_MODULES = (
     "calibration_session",
     "sync_box",
     "homebridge_pairing",
+    "homekit_bridge",
+    "qrcodegen",
     "sync_guard",
     "hue_area",
     "hue_bridge_pairing",
