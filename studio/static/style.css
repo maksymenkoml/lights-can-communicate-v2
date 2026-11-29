@@ -313,11 +313,11 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-row .lp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lp-hue-address{display:flex;gap:6px;padding:4px 10px 8px}
 .lp-hue-error{padding:0 10px 8px}
-.lp-row.hb-code{align-items:start;padding-top:8px;padding-bottom:8px}
-.lp-row.hb-code .lp-glyph{margin-top:3px}
-.lp-row.hb-code .lp-sub{white-space:normal}
-.hb-code-value{font-size:var(--fs-title);font-weight:600;letter-spacing:.12em}
-.hb-actions{display:flex;gap:6px}
+.ah-actions{display:flex;gap:6px}
+/* The Apple Home setup code: a QR code on white (scanners need the contrast) and its digits. */
+.ah-setup{display:flex;align-items:center;gap:14px;padding:2px 10px 10px 43px}
+.ah-qr{width:112px;height:112px;flex:none;border-radius:4px}
+.ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.08em}
 .lp-row.hue-pairing{grid-template-columns:44px 1fr auto}
 .lp-row.hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
 .lp-flash{animation:lp-flash 1.2s ease}
