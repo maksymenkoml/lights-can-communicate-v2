@@ -1,6 +1,10 @@
+import json
+import re
+import stat
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import homekit_bridge  # noqa: E402
@@ -27,6 +31,123 @@ class QrRowsTests(unittest.TestCase):
         # Finder pattern in the top-left corner.
         self.assertEqual(rows[0][:7], "1111111")
         self.assertEqual(rows[1][:7], "1000001")
+
+
+KEY = "b" * 64
+ADDRESS = "192.168.1.40"
+
+
+def private(path):
+    return stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+class BridgeFolderTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_homekit_bridge_")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.dir = self.root / "homekit"
+        self.key = self.root / "power-owner-token"
+        self.key.write_text(KEY + "\n")
+
+    def config(self):
+        return json.loads((self.dir / "config.json").read_text())
+
+    def accessory_info(self, paired, pin="031-45-154", setup_id="ABCD"):
+        username = self.config()["bridge"]["username"].replace(":", "")
+        persist = self.dir / "persist"
+        persist.mkdir(exist_ok=True)
+        clients = {"11111111-2222-3333-4444-555555555555": "ab" * 32} if paired else {}
+        (persist / f"AccessoryInfo.{username}.json").write_text(json.dumps({
+            "displayName": "Lights Can Communicate", "category": 2, "pincode": pin,
+            "signSk": "cd" * 64, "signPk": "ef" * 32, "pairedClients": clients,
+            "pairedClientsPermission": {}, "configVersion": 1, "setupID": setup_id}))
+
+    def test_identity_is_private_and_bound(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.assertTrue(private(self.dir / "config.json"))
+        bridge = self.config()["bridge"]
+        self.assertEqual(bridge["bind"], [ADDRESS])
+        self.assertEqual(bridge["port"], homekit_bridge.HAP_PORT)
+        self.assertEqual(homekit_bridge.HAP_PORT, 51826)
+        self.assertEqual(bridge["advertiser"], "ciao")
+        self.assertRegex(bridge["username"], r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
+        self.assertEqual(int(bridge["username"][:2], 16) & 0b11, 0b10)  # local, unicast
+        self.assertRegex(bridge["pin"], r"^\d{3}-\d{2}-\d{3}$")
+        self.assertEqual(self.config()["plugins"], [homekit_bridge.PLUGIN])
+        self.assertEqual([p["platform"] for p in self.config()["platforms"]],
+                         [homekit_bridge.PLATFORM])
+
+    def test_identity_never_reuses(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        other = self.root / "other"
+        homekit_bridge.create_identity(other, ADDRESS)
+        first, second = self.config()["bridge"], json.loads(
+            (other / "config.json").read_text())["bridge"]
+        self.assertNotEqual(first["username"], second["username"])
+        self.assertNotEqual(first["pin"], second["pin"])
+
+    def test_identity_avoids_trivial_pins(self):
+        for _ in range(200):
+            homekit_bridge.create_identity(self.dir, ADDRESS)
+            digits = self.config()["bridge"]["pin"].replace("-", "")
+            self.assertNotEqual(len(set(digits)), 1)
+            self.assertNotIn(digits, ("12345678", "87654321"))
+
+    def test_apply_address_keeps_identity(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        before = self.config()["bridge"]
+        homekit_bridge.apply_address(self.dir, "192.168.1.41")
+        after = self.config()["bridge"]
+        self.assertEqual(after["bind"], ["192.168.1.41"])
+        self.assertEqual({k: v for k, v in after.items() if k != "bind"},
+                         {k: v for k, v in before.items() if k != "bind"})
+        self.assertTrue(private(self.dir / "config.json"))
+
+    def test_credentials_rewritten_after_key_change(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        homekit_bridge.write_credentials(self.dir, self.key, 19880)
+        path = self.dir / homekit_bridge.CREDENTIALS
+        self.assertEqual(json.loads(path.read_text()),
+                         {"version": 1, "endpoint": "http://127.0.0.1:19880", "token": KEY})
+        self.assertTrue(private(path))
+        self.key.write_text("c" * 64 + "\n")
+        homekit_bridge.write_credentials(self.dir, self.key, 19880)
+        self.assertEqual(json.loads(path.read_text())["token"], "c" * 64)
+
+    def test_state_unconfigured(self):
+        self.assertEqual(homekit_bridge.bridge_state(self.dir),
+                         {"configured": False, "paired": False,
+                          "setupCode": None, "setupUri": None})
+
+    def test_state_without_accessory_info(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.assertEqual(homekit_bridge.bridge_state(self.dir),
+                         {"configured": True, "paired": False,
+                          "setupCode": None, "setupUri": None})
+
+    def test_state_unpaired_shows_code(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=False)
+        self.assertEqual(homekit_bridge.bridge_state(self.dir),
+                         {"configured": True, "paired": False, "setupCode": "031-45-154",
+                          "setupUri": "X-HM://0023ISYWYABCD"})
+
+    def test_state_paired_hides_code(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=True)
+        self.assertEqual(homekit_bridge.bridge_state(self.dir),
+                         {"configured": True, "paired": True,
+                          "setupCode": None, "setupUri": None})
+
+    def test_state_never_contains_keys(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        homekit_bridge.write_credentials(self.dir, self.key, 19880)
+        self.accessory_info(paired=False)
+        text = json.dumps(homekit_bridge.bridge_state(self.dir))
+        for secret in (KEY, "cd" * 64, "ef" * 32):
+            self.assertNotIn(secret, text)
+        self.assertIsNone(re.search(r"[0-9a-f]{32}", text))
 
 
 if __name__ == "__main__":
