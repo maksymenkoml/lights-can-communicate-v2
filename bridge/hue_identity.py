@@ -319,6 +319,26 @@ def restore_scenes(config, records, scene):
     return added
 
 
+def _remove_stale(path):
+    """Remove a snapshot that no longer matches diyHue's memory.
+
+    When a stale snapshot stays as a regular file, raise: diyHue then does not
+    persist the change either (its scheduler retries the save), so the snapshot never
+    holds a key or scene that diyHue's files have dropped. Anything else at the path
+    is never read as a snapshot.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        _note(f"stale snapshot not removed: {type(error).__name__}")
+        try:
+            regular = stat.S_ISREG(os.lstat(path).st_mode)
+        except OSError:
+            regular = True
+        if regular:
+            raise
+
+
 def install(bridge_config, state):
     """Rewrite the snapshot after each primary save of users or scenes.
 
@@ -340,10 +360,7 @@ def install(bridge_config, state):
                 if not written:
                     # A stale snapshot could bring a revoked key back; the next save
                     # writes a current one.
-                    try:
-                        (Path(state) / SNAPSHOT_FILE).unlink(missing_ok=True)
-                    except OSError as error:
-                        _note(f"stale snapshot not removed: {type(error).__name__}")
+                    _remove_stale(Path(state) / SNAPSHOT_FILE)
         return original(backup=backup, resource=resource, blocking=blocking)
 
     bridge_config.save_config = save_config

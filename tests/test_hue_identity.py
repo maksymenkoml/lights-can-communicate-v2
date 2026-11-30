@@ -471,6 +471,39 @@ class InstallTests(unittest.TestCase):
             hue_identity.tempfile.mkstemp = original
         self.assertFalse(self.path.exists())
 
+    def test_a_stale_snapshot_that_cannot_be_removed_stops_the_save(self):
+        # Neither a current snapshot nor none: diyHue must not persist the revocation
+        # while the old snapshot could bring the key back; its scheduler retries.
+        config = diyhue(users=[User("app-user", **USER), User("probe", "selftest", None)])
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        bridge.save_config()
+        del config["apiUsers"]["app-user"]
+        saves = len(bridge.saves)
+        original_mkstemp, original_unlink = hue_identity.tempfile.mkstemp, Path.unlink
+
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        def stuck(path, missing_ok=False):
+            if path.name == SNAPSHOT_FILE:
+                raise PermissionError(1, "Operation not permitted")
+            return original_unlink(path, missing_ok=missing_ok)
+        hue_identity.tempfile.mkstemp, Path.unlink = full, stuck
+        try:
+            with self.assertRaises(OSError):
+                bridge.save_config(resource="config")
+        finally:
+            hue_identity.tempfile.mkstemp, Path.unlink = original_mkstemp, original_unlink
+        self.assertEqual(len(bridge.saves), saves)
+
+    def test_a_snapshot_path_that_is_no_file_does_not_stop_the_save(self):
+        # read() never trusts a folder or a link there, so nothing stale can come back.
+        bridge = Bridge(diyhue())
+        install(bridge, self.state)
+        self.path.mkdir()
+        self.assertEqual(bridge.save_config(), "saved")
+
     def test_concurrent_saves_leave_one_complete_file(self):
         users = [User(f"user-{index}", **USER) for index in range(50)]
         bridge = Bridge(diyhue(users=users))

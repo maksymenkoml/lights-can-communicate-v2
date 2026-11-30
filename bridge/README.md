@@ -117,7 +117,8 @@ API users, the saved scenes and each group's id. The gateway rewrites it just be
 every diyHue save of users or scenes, so a deleted user or scene leaves it too, and
 the first start on an existing install creates it. When a rewrite fails, the gateway
 removes the old snapshot rather than keep a revoked key in it; the next save writes
-a current one.
+a current one. If the old snapshot cannot be removed either, diyHue's save stops
+too and its scheduler retries, so diyHue's files never drop a key the snapshot keeps.
 
 At start, when diyHue's `config.yaml` (settings and users) is missing, has no
 `whitelist`, or cannot be loaded (blank, unparsable, or without the `swversion` and
