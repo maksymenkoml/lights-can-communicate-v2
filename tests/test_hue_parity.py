@@ -191,7 +191,7 @@ class CaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
             fixture = Path(directory) / "chunked.json"
             fixture.write_text(json.dumps({"flow": "chunked", "source": "synthetic", "steps": [
-                {"request": {"method": "POST", "path": "/api/", "keep_length": True,
+                {"request": {"method": "POST", "path": "/api/",
                              "headers": {"Transfer-Encoding": "gzip, Chunked"},
                              "body": {"devicetype": "chunked"}}},
                 {"request": {"method": "POST", "path": "/api/",
@@ -205,8 +205,7 @@ class CaptureTests(unittest.TestCase):
         from werkzeug.test import EnvironBuilder
         from werkzeug.wrappers import Request
         environ = EnvironBuilder(method="POST", path="/api/", data=b'{"devicetype": "chunked"}',
-                                 headers={"Transfer-Encoding": "gzip, Chunked"},
-                                 environ_overrides={"CONTENT_LENGTH": "25"}).get_environ()
+                                 headers={"Transfer-Encoding": "gzip, Chunked"}).get_environ()
         self.assertEqual(environ["CONTENT_LENGTH"], "25")
         self.assertIsNone(Request(environ).content_length)
 

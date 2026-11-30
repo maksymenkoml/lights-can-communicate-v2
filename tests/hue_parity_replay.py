@@ -111,15 +111,7 @@ def replay(g):
             received = {"status": response.status_code, "mimetype": response.mimetype,
                         "body": frames}
         else:
-            if sent.get("keep_length"):
-                # Send the body with an explicit Content-Length the server keeps
-                # whatever the Transfer-Encoding says (capture tests only).
-                data = json.dumps(body).encode()
-                response = client.open(path, method=sent["method"], headers=headers, data=data,
-                                       content_type="application/json",
-                                       environ_overrides={"CONTENT_LENGTH": str(len(data))})
-            else:
-                response = client.open(path, method=sent["method"], headers=headers, json=body)
+            response = client.open(path, method=sent["method"], headers=headers, json=body)
             received = {"status": response.status_code, "mimetype": response.mimetype,
                         "body": body_of(response)}
         normalizer.add_secrets(name for name in config["apiUsers"])
