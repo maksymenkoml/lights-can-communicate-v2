@@ -176,9 +176,18 @@ class NormalizerTests(unittest.TestCase):
                    "headers": {"hue-application-key": long_key[:16]}}
         _, echoes = mask_credentials(request, known=set())
         self.assertEqual(echoes, {long_key, long_key[:16]})
-        for _ in range(20):
-            self.assertEqual(self.normalizer.normalize(f"user {long_key}", local=echoes),
-                             "user <key:unknown>")
+        # Literal matching: a rejected key never enters the process-wide regex cache.
+        with mock.patch("hue_parity.re.compile", side_effect=AssertionError("compiled")):
+            for _ in range(20):
+                self.assertEqual(
+                    self.normalizer.normalize(f"user {long_key} or {long_key[:16]}x",
+                                              local=echoes),
+                    "user <key:unknown> or <key:unknown>x")
+
+    def test_a_rejected_key_too_long_to_be_one_is_not_recorded(self):
+        request = {"path": "/clip/v2/resource/light",
+                   "headers": {"hue-application-key": "x" * 300}}
+        self.assertIsNone(mask_credentials(request, known=set()))
 
     def test_ids_in_the_user_agent_take_no_session_numbers(self):
         agent = "HueSync/1.0 (9e9e9e9e-1111-4111-8111-111111111111)"
@@ -311,6 +320,25 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(lines, [{"kind": "seed"},
                                      {"kind": "stopped", "reason": "too many ids"}])
             self.assertTrue(capture.full)
+
+    def test_a_failed_close_while_stopping_never_raises(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            capture = Capture(Path(folder) / "hue-capture.jsonl", limit=1000)
+            capture.record({"kind": "seed"})
+            real = os.close
+
+            def failing(handle):
+                real(handle)
+                raise OSError(5, "I/O error")
+            with mock.patch("hue_parity.os.close", side_effect=failing):
+                capture.stop("too many ids")
+            self.assertTrue(capture.full)
+
+    def test_stopping_never_creates_a_capture_file(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            path = Path(folder) / "hue-capture.jsonl"
+            Capture(path, limit=1000).stop("too many ids")
+            self.assertFalse(path.exists())
 
     def test_a_failed_write_stops_the_capture_without_raising(self):
         with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:

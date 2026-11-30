@@ -42,6 +42,8 @@ REPLAY_UUID = "00000000-0000-4000-8000-000000000000"
 UNKNOWN_KEY = "<key:unknown>"
 # A rejected key this long is also masked where the answer echoes it.
 ECHO_LENGTH = 16
+# A rejected "key" longer than this is no key: its exchange is not recorded.
+KEY_LIMIT = 256
 
 
 def mask_credentials(request, known):
@@ -52,7 +54,8 @@ def mask_credentials(request, known):
     stays as it was. An id in the User-Agent becomes ``<uuid>``: client metadata
     takes no session numbers. ``echoes`` are the masked keys long enough to be real
     ones, for ``Normalizer.normalize(answer, local=echoes)``. Nothing is kept, so
-    rejected requests cannot grow the capture's state.
+    rejected requests cannot grow the capture's state. A request presenting a rejected
+    value over ``KEY_LIMIT`` characters gives None: it is not recorded.
     """
     masked, unknown = dict(request), set()
     parts = request.get("path", "").split("/")
@@ -70,7 +73,24 @@ def mask_credentials(request, known):
         headers["User-Agent"] = _UUID.sub("<uuid>", headers["User-Agent"])
     if headers:
         masked["headers"] = headers
+    if any(len(value) > KEY_LIMIT for value in unknown):
+        return None
     return masked, {value for value in unknown if len(value) >= ECHO_LENGTH}
+
+
+def _mask_echoes(text, echoes):
+    """``text`` with each echo as ``UNKNOWN_KEY``: the earliest match first, the
+    longest of those at one place, by literal search (no compiled patterns)."""
+    parts, start = [], 0
+    while True:
+        found = [(text.find(echo, start), -len(echo)) for echo in echoes]
+        found = [match for match in found if match[0] >= 0]
+        if not found:
+            break
+        position, length = min(found)
+        parts += [text[start:position], UNKNOWN_KEY]
+        start = position - length
+    return "".join(parts) + text[start:]
 
 
 def roles(listing):
@@ -181,8 +201,8 @@ class Normalizer:
         return self.roles.get(value) or self._numbered(self.new, "new", value.lower())
 
     def _text(self, text, local=None):
-        if local is not None:
-            text = local.sub(UNKNOWN_KEY, text)
+        if local:
+            text = _mask_echoes(text, local)
         for secret in self.ordered:
             if secret in text:
                 text = text.replace(secret, self._numbered(self.keys, "key", secret))
@@ -197,12 +217,8 @@ class Normalizer:
 
     def normalize(self, value, local=()):
         """``value`` normalized; ``local`` are this exchange's rejected keys (echoes)."""
-        # One pass, longest first: an echo of a long key is never cut by its prefix.
-        echoes = (re.compile("|".join(re.escape(echo) for echo in
-                                      sorted(local, key=len, reverse=True)))
-                  if local else None)
         with self.lock:
-            return self._normalize(value, echoes)
+            return self._normalize(value, tuple(local))
 
     def _normalize(self, value, local):
         if isinstance(value, str):
@@ -258,15 +274,24 @@ class Capture:
         already ends with it stays closed after a restart, and a failed write leaves
         the file at its last complete record.
         """
+        self._append(entry, stopping=False)
+
+    def stop(self, reason):
+        """End the capture early, with a record of why when it fits."""
+        self._append({"kind": "stopped", "reason": reason}, stopping=True)
+
+    def _append(self, entry, stopping):
         line = (json.dumps(entry, sort_keys=True) + "\n").encode()
         marker = (json.dumps({"kind": "limit", "limit": self.limit}) + "\n").encode()
         with self.lock:
             if self.full:
                 return
+            self.full = stopping
+            # Non-blocking: a planted FIFO would block a write-only open forever. A
+            # stop never creates the file.
+            flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
             try:
-                # Non-blocking: a planted FIFO would block a write-only open forever.
-                handle = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT
-                                 | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+                handle = os.open(self.path, flags if stopping else flags | os.O_CREAT, 0o600)
             except OSError as error:
                 self.full = True
                 print(f"Hue capture: not written: {type(error).__name__}", file=sys.stderr)
@@ -277,6 +302,10 @@ class Capture:
                     raise OSError(errno.EINVAL, "not a regular file")
                 os.fchmod(handle, 0o600)
                 size = info.st_size
+                if stopping:
+                    if size + len(line) <= self.limit:
+                        self._write(handle, line, size)
+                    return
                 if size >= len(marker) and os.pread(handle, len(marker),
                                                     size - len(marker)) == marker:
                     self.full = True
@@ -292,29 +321,11 @@ class Capture:
                 self.full = True
                 print(f"Hue capture: stopped: {type(error).__name__}", file=sys.stderr)
             finally:
-                os.close(handle)
-
-    def stop(self, reason):
-        """End the capture early, with a record of why when it fits."""
-        with self.lock:
-            if self.full:
-                return
-            self.full = True
-            line = (json.dumps({"kind": "stopped", "reason": reason}) + "\n").encode()
-            try:
-                handle = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW
-                                 | os.O_NONBLOCK)
-            except OSError:
-                return
-            try:
-                info = os.fstat(handle)
-                if stat.S_ISREG(info.st_mode) and info.st_size + len(line) <= self.limit:
-                    self._write(handle, line, info.st_size)
-            except OSError as error:
-                print(f"Hue capture: stop not recorded: {type(error).__name__}",
-                      file=sys.stderr)
-            finally:
-                os.close(handle)
+                try:
+                    os.close(handle)
+                except OSError as error:
+                    self.full = True
+                    print(f"Hue capture: stopped: {type(error).__name__}", file=sys.stderr)
 
     @staticmethod
     def _write(handle, line, size):

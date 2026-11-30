@@ -893,7 +893,10 @@ def capture_exchange(response, payload):
         normalizer.add_private(capture_clients())
         # A key this bridge does not know (stale, foreign, mistyped) is masked in
         # this exchange only, so rejected requests leave no state behind.
-        sent, echoes = hue_parity.mask_credentials(sent, known=secrets)
+        masked = hue_parity.mask_credentials(sent, known=secrets)
+        if masked is None:
+            return
+        sent, echoes = masked
         capture.record({"kind": "exchange", "time": time.time(),
                         "request": normalizer.normalize(sent, local=echoes),
                         "response": normalizer.normalize(received, local=echoes)})
