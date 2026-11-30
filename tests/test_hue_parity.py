@@ -191,14 +191,24 @@ class CaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
             fixture = Path(directory) / "chunked.json"
             fixture.write_text(json.dumps({"flow": "chunked", "source": "synthetic", "steps": [
-                {"request": {"method": "POST", "path": "/api/",
+                {"request": {"method": "POST", "path": "/api/", "keep_length": True,
                              "headers": {"Transfer-Encoding": "gzip, Chunked"},
                              "body": {"devicetype": "chunked"}}},
                 {"request": {"method": "POST", "path": "/api/",
                              "body": {"devicetype": "plain"}}}]}))
             _, recorded, _, _ = replay(fixture, capture=True)
         exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
-        self.assertEqual(len(exchanges), 1)
+        self.assertEqual([e["request"]["body"] for e in exchanges], [{"devicetype": "<client>"}])
+        # The request above carried both a chunked token and a Content-Length. The
+        # pinned Werkzeug never exposes that length for a chunked body, so the hook
+        # cannot trust it; this pins the runtime property the hook's check relies on.
+        from werkzeug.test import EnvironBuilder
+        from werkzeug.wrappers import Request
+        environ = EnvironBuilder(method="POST", path="/api/", data=b'{"devicetype": "chunked"}',
+                                 headers={"Transfer-Encoding": "gzip, Chunked"},
+                                 environ_overrides={"CONTENT_LENGTH": "25"}).get_environ()
+        self.assertEqual(environ["CONTENT_LENGTH"], "25")
+        self.assertIsNone(Request(environ).content_length)
 
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
