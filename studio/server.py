@@ -224,17 +224,15 @@ def hue_runtime_stop(state_dir):
     try:
         # Check before fdopen: it refuses a folder without closing the descriptor.
         if not stat.S_ISREG(os.fstat(handle).st_mode):
-            os.close(handle)
             return None
-        stream = os.fdopen(handle, "rb")
-    except OSError:
-        os.close(handle)
-        return None
-    try:
+        stream, handle = os.fdopen(handle, "rb"), None
         with stream:
             raw = stream.read(HUE_RUNTIME_LIMIT + 1)
     except OSError:
         return None
+    finally:
+        if handle is not None:
+            os.close(handle)
     if len(raw) > HUE_RUNTIME_LIMIT:
         return None
     try:
