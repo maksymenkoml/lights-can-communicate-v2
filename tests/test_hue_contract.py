@@ -144,6 +144,12 @@ class ContractTests(unittest.TestCase):
             ("configManager/__init__.py", "bridgeConfig"),
             ("HueEmulator3.py", "signal"),
             ("services/eventStreamer.py", "stream"),
+            # The identity snapshot (hue_identity) saves and rebuilds through these.
+            ("HueObjects/ApiUser.py", "ApiUser.save"),
+            ("HueObjects/Scene.py", "Scene.__init__"),
+            ("HueObjects/Scene.py", "Scene.save"),
+            ("HueObjects/Group.py", "Group.__init__"),
+            ("configManager/configHandler.py", "Config.CONFIG_FILES"),
         }
         self.assertEqual(sorted(required - named), [])
         # Physical output stays refused only while every protocol keeps set_light.

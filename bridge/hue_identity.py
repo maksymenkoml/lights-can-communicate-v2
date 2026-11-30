@@ -5,8 +5,9 @@ saved scenes in ``scenes.yaml``. ``state/hue-identity.json`` mirrors both: it is
 rewritten after every primary diyHue save of those resources, so a deleted user or
 scene leaves it too. At start, a resource whose diyHue file is missing or blank is
 rebuilt from the snapshot through diyHue's own classes; a file diyHue still has is
-never merged into. The bridge id, room groups, the Entertainment area and the light
-ids already come from project state.
+never merged into. It also records each group's ``id_v2``: the bootstrap gives a
+group it creates again the id the Hue clients know. The bridge id, the other room
+groups, the Entertainment area and the light ids already come from project state.
 """
 
 import json
@@ -45,6 +46,9 @@ def capture(config):
         "users": {username: user.save()
                   for username, user in list(config["apiUsers"].items())},
         "scenes": scenes,
+        # Group "0" is diyHue's built-in all-lights group.
+        "groups": {key: group.id_v2 for key, group in list(config["groups"].items())
+                   if key != "0"},
     }
 
 
@@ -81,6 +85,9 @@ def _valid(data):
     return (isinstance(data, dict) and data.get("version") == VERSION
             and isinstance(data.get("bridgeid"), str)
             and isinstance(data.get("users"), dict) and isinstance(data.get("scenes"), dict)
+            and isinstance(data.get("groups"), dict)
+            and all(isinstance(key, str) and isinstance(value, str)
+                    for key, value in data["groups"].items())
             and all(isinstance(name, str) and _valid_user(user)
                     for name, user in data["users"].items())
             and all(isinstance(name, str) and isinstance(record, dict)
@@ -112,6 +119,11 @@ def read(state):
     except (ValueError, RecursionError):
         return None
     return data if _valid(data) else None
+
+
+def group_id(snapshot, id_v1):
+    """The ``id_v2`` the snapshot records for a group, or None."""
+    return None if snapshot is None else snapshot["groups"].get(id_v1)
 
 
 def lost(path):

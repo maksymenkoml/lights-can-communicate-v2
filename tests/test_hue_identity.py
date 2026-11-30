@@ -17,6 +17,7 @@ import hue_identity  # noqa: E402
 from hue_identity import (  # noqa: E402
     SNAPSHOT_FILE,
     capture,
+    group_id,
     install,
     lost,
     read,
@@ -48,8 +49,9 @@ class Lamp:
 
 
 class Room:
-    def __init__(self, id_v1, lights):
+    def __init__(self, id_v1, lights, id_v2="room-1-v2"):
         self.id_v1 = id_v1
+        self.id_v2 = id_v2
         self.lights = [weakref.ref(lamp) for lamp in lights]
 
 
@@ -69,15 +71,16 @@ def diyhue(users=(), scenes=None):
         "config": {"bridgeid": BRIDGE, "whitelist": {}},
         "apiUsers": {user.username: user for user in users},
         "lights": lamps,
-        "groups": {"1": Room("1", lamps.values())},
+        "groups": {"0": Room("0", lamps.values(), "all"), "1": Room("1", lamps.values())},
         "scenes": scenes or {},
     }
 
 
-def snapshot(users=None, scenes=None, bridgeid=BRIDGE):
+def snapshot(users=None, scenes=None, bridgeid=BRIDGE, groups=None):
     return {"version": 1, "bridgeid": bridgeid,
             "users": users if users is not None else {},
-            "scenes": scenes if scenes is not None else {}}
+            "scenes": scenes if scenes is not None else {},
+            "groups": groups if groups is not None else {}}
 
 
 USER = {"name": "Hue#iPhone", "client_key": "AB" * 16,
@@ -99,6 +102,7 @@ class CaptureTests(unittest.TestCase):
             "version": 1, "bridgeid": BRIDGE,
             "users": {"app-user": USER},
             "scenes": {"5": record},
+            "groups": {"1": "room-1-v2"},
         })
 
 
@@ -154,6 +158,8 @@ class FileTests(unittest.TestCase):
             json.dumps(snapshot(users={"app-user": {**USER, "name": 5}})),
             json.dumps(snapshot(users={"app-user": {"name": "x"}})),
             json.dumps(snapshot(scenes={"5": "record"})),
+            json.dumps({key: value for key, value in snapshot().items() if key != "groups"}),
+            json.dumps(snapshot(groups={"1": 5})),
             "[" * 100000,
         ]
         self.assertIsNone(read(self.state))
@@ -178,6 +184,12 @@ class FileTests(unittest.TestCase):
 
 
 class RestoreTests(unittest.TestCase):
+    def test_group_id_gives_the_recorded_id_of_a_group(self):
+        data = snapshot(groups={"1": "room-1-v2"})
+        self.assertEqual(group_id(data, "1"), "room-1-v2")
+        self.assertIsNone(group_id(data, "2"))
+        self.assertIsNone(group_id(None, "1"))
+
     def test_restore_users_adds_users_and_the_whitelist(self):
         config = diyhue(users=[User("probe", "selftest", None)])
         added = restore_users(config, snapshot(users={"app-user": USER,
