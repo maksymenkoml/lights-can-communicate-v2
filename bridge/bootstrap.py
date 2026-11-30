@@ -851,12 +851,6 @@ def record_request(response):
     return response
 
 
-def stop_capture():
-    """Release the capture once it stops writing: no more work on any request."""
-    global capture_normalizer, hue_capture
-    hue_capture = capture_normalizer = None
-
-
 def capture_secrets():
     values = [token, api_key]
     for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):
@@ -870,9 +864,11 @@ def capture_clients():
 
 
 def capture_exchange(response, payload):
+    global capture_normalizer, hue_capture
     capture, normalizer = hue_capture, capture_normalizer
     if capture is None or normalizer is None or capture.full:
-        stop_capture()
+        # Once the writer stops, release the capture: no more work on any request.
+        hue_capture = capture_normalizer = None
         return
     try:
         sent = {"method": request.method, "path": request.path}
@@ -896,11 +892,14 @@ def capture_exchange(response, payload):
         normalizer.add_private(capture_clients())
         # A key this bridge does not know (stale, foreign, mistyped) is masked in
         # this exchange only, so rejected requests leave no state behind.
-        exchange = hue_parity.mask_credentials({"request": sent, "response": received},
-                                               known=set(secrets))
+        sent, echoes = hue_parity.mask_credentials(sent, known=set(secrets))
         capture.record({"kind": "exchange", "time": time.time(),
-                        "request": normalizer.normalize(exchange["request"]),
-                        "response": normalizer.normalize(exchange["response"])})
+                        "request": normalizer.normalize(sent, local=echoes),
+                        "response": normalizer.normalize(received, local=echoes)})
+    except OverflowError:
+        # A session that names too many ids ends its capture; requests go on.
+        capture.full = True
+        print("Hue capture: stopped: too many ids", file=sys.stderr)
     except Exception as error:
         print(f"Hue capture: exchange not recorded: {type(error).__name__}", file=sys.stderr)
 

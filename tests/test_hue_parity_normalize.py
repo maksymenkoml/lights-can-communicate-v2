@@ -126,9 +126,9 @@ class NormalizerTests(unittest.TestCase):
         self.normalizer.bind("<key:7>", probe)
         self.assertEqual(self.normalizer.resolve("/api/<key:7>/config"), f"/api/{probe}/config")
         self.assertEqual(self.normalizer.normalize({"owner": probe}), {"owner": "<key:7>"})
-        self.assertEqual(self.normalizer.normalize("cd" * 16), "<key:8>")
+        self.assertEqual(self.normalizer.normalize("cd" * 16), "<key:1>")
         # A key the fixture does not bind is never replaced by a valid one.
-        for value in ("<key:9>", "<key:unknown>"):
+        for value in ("<key:2>", "<key:unknown>"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.normalizer.resolve(value)
 
@@ -140,25 +140,46 @@ class NormalizerTests(unittest.TestCase):
     def test_keys_the_bridge_does_not_know_are_masked_in_their_exchange_only(self):
         foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
         known = "0f" * 16
-        exchange = {
-            "request": {"path": f"/api/{foreign}/lights/1",
-                        "headers": {"hue-application-key": "1", "User-Agent": "Dart/3.13"}},
-            "response": {"body": [{"error": {"address": "/lights/1",
-                                             "description": f"unauthorized user {foreign}"}}]}}
-        self.assertEqual(mask_credentials(exchange, known={known}), {
-            "request": {"path": "/api/<key:unknown>/lights/1",
-                        "headers": {"hue-application-key": "<key:unknown>",
-                                    "User-Agent": "Dart/3.13"}},
-            "response": {"body": [{"error": {"address": "/lights/1",
-                                             "description": "unauthorized user <key:unknown>"}}]}})
-        mine = {"request": {"path": f"/api/{known}/config", "headers": {}}, "response": {}}
-        self.assertEqual(mask_credentials(mine, known={known}), mine)
-        for path in ("/api/config", "/api/", "/clip/v2/resource"):
-            plain = {"request": {"path": path}, "response": {}}
-            self.assertEqual(mask_credentials(plain, known=set()), plain)
+        request = {"path": f"/api/{foreign}/lights/1",
+                   "headers": {"hue-application-key": "1", "User-Agent": "Dart/3.13"}}
+        masked, echoes = mask_credentials(request, known={known})
+        self.assertEqual(masked, {"path": "/api/<key:unknown>/lights/1",
+                                  "headers": {"hue-application-key": "<key:unknown>",
+                                              "User-Agent": "Dart/3.13"}})
+        self.assertEqual(echoes, {foreign})
+        response = {"body": [{"error": {"address": "/lights/1",
+                                        "description": f"unauthorized user {foreign}"}}]}
+        self.assertEqual(self.normalizer.normalize(response, local=echoes), {
+            "body": [{"error": {"address": "/lights/1",
+                                "description": "unauthorized user <key:unknown>"}}]})
         # The normalizer keeps no state for them.
-        self.normalizer.normalize(mask_credentials(exchange, known={known}))
         self.assertEqual(self.normalizer.keys, {})
+        mine = {"path": f"/api/{known}/config", "headers": {}}
+        self.assertEqual(mask_credentials(mine, known={known}), (mine, set()))
+        for path in ("/api/config", "/api/", "/clip/v2/resource"):
+            self.assertEqual(mask_credentials({"path": path}, known=set()),
+                             ({"path": path}, set()))
+
+    def test_masking_a_rejected_key_never_changes_the_route(self):
+        request = {"path": "/clip/v2/resource/light",
+                   "headers": {"hue-application-key": "resource"}}
+        masked, echoes = mask_credentials(request, known=set())
+        self.assertEqual(masked["path"], "/clip/v2/resource/light")
+        self.assertEqual(masked["headers"]["hue-application-key"], "<key:unknown>")
+        # Only a key long enough to be a real one is looked for in the answer.
+        self.assertEqual(echoes, set())
+
+    def test_new_placeholders_take_the_lowest_free_number(self):
+        self.normalizer.bind("<key:3>", "ab" * 16)
+        self.assertEqual(self.normalizer.normalize(["cd" * 16, "ef" * 16, "12" * 16]),
+                         ["<key:1>", "<key:2>", "<key:4>"])
+
+    def test_a_session_stops_growing_at_its_table_limit(self):
+        normalizer = Normalizer({}, table_limit=3)
+        ids = [f"9e9e9e9e-1111-4111-8111-11111111111{n}" for n in range(4)]
+        self.assertEqual(normalizer.normalize(ids[:3]), ["<new:1>", "<new:2>", "<new:3>"])
+        with self.assertRaises(OverflowError):
+            normalizer.normalize(ids[3])
 
     def test_home_location_and_client_names_never_survive(self):
         self.normalizer.add_private(["Hue#Owner's iPhone"])

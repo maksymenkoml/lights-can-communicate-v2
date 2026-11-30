@@ -149,6 +149,31 @@ class CaptureTests(unittest.TestCase):
                          "<key:unknown>")
         self.assertEqual(exchanges[2]["request"]["body"], {"devicetype": "<client>"})
 
+    def test_a_paired_client_and_a_bound_key_replay_together(self):
+        # The pairing answer takes the free numbers below the bound key.
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "pair-and-bound.json"
+            fixture.write_text(json.dumps({
+                "flow": "pair-and-bound", "source": "synthetic",
+                "keys": {"<key:3>": "probe", "<key:4>": "invalid"}, "steps": [
+                    {"request": {"method": "POST", "path": "/probe/link",
+                                 "headers": {"X-Probe-Token": "<probe-token>"}}},
+                    {"request": {"method": "POST", "path": "/api/",
+                                 "body": {"devicetype": "<client>",
+                                          "generateclientkey": True}}},
+                    {"request": {"method": "GET", "path": "/api/<key:1>/config"}},
+                    {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                                 "headers": {"hue-application-key": "<key:3>"}}},
+                    {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                                 "headers": {"hue-application-key": "<key:4>"}}}]}))
+            result = replay(fixture)
+        steps = [step for step in result["steps"] if "response" in step]
+        self.assertEqual([step["response"]["status"] for step in steps],
+                         [200, 200, 200, 200, 403])
+        self.assertEqual(steps[1]["response"]["body"][0]["success"],
+                         {"clientkey": "<key:2>", "username": "<key:1>"})
+        self.assertIn("whitelist", steps[2]["response"]["body"])
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)

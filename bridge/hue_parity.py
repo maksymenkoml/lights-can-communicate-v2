@@ -38,38 +38,32 @@ _CLIENT = frozenset(("devicetype",))
 # The name a replayed pairing gives its client in place of a recorded ``<client>``.
 REPLAY_CLIENT = "Hue#Parity replay"
 UNKNOWN_KEY = "<key:unknown>"
+# A rejected key this long is also masked where the answer echoes it.
+ECHO_LENGTH = 16
 
 
-def mask_credentials(exchange, known):
-    """``exchange`` with the keys its request presents but the bridge does not know
-    (a stale, foreign or mistyped key) as ``<key:unknown>``.
+def mask_credentials(request, known):
+    """``(request, echoes)``: the keys ``request`` presents but the bridge does not know
+    (a stale, foreign or mistyped key) masked as ``<key:unknown>``.
 
-    Only this exchange changes: its v1 path segment and ``hue-application-key``
-    header, and an echo of a key of 8 or more characters elsewhere in it. Nothing is
-    kept, so rejected requests cannot grow the capture's state.
+    Only the v1 path segment and the ``hue-application-key`` header change; the route
+    stays as it was. ``echoes`` are the masked keys long enough to be real ones, for
+    ``Normalizer.normalize(answer, local=echoes)``. Nothing is kept, so rejected
+    requests cannot grow the capture's state.
     """
-    request = exchange.get("request", {})
-    path, headers = request.get("path", ""), request.get("headers") or {}
-    parts = path.split("/")
-    presented = [headers.get("hue-application-key", "")]
-    if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
-        presented.append(parts[2])
-    unknown = {value for value in presented if value and value not in known}
-    if not unknown:
-        return exchange
-    text = json.dumps(exchange)
-    for value in sorted(unknown, key=len, reverse=True):
-        if len(value) >= 8:
-            text = text.replace(json.dumps(value)[1:-1], UNKNOWN_KEY)
-    masked = json.loads(text)
-    request = masked["request"]
-    parts = request["path"].split("/")
-    if len(parts) > 2 and parts[1] == "api" and parts[2] in unknown:
+    masked, unknown = dict(request), set()
+    parts = request.get("path", "").split("/")
+    if (len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config")
+            and parts[2] not in known):
+        unknown.add(parts[2])
         parts[2] = UNKNOWN_KEY
-        request["path"] = "/".join(parts)
-    if request.get("headers", {}).get("hue-application-key") in unknown:
-        request["headers"]["hue-application-key"] = UNKNOWN_KEY
-    return masked
+        masked["path"] = "/".join(parts)
+    headers = request.get("headers") or {}
+    key = headers.get("hue-application-key")
+    if key and key not in known:
+        unknown.add(key)
+        masked["headers"] = {**headers, "hue-application-key": UNKNOWN_KEY}
+    return masked, {value for value in unknown if len(value) >= ECHO_LENGTH}
 
 
 def roles(listing):
@@ -125,7 +119,7 @@ class Normalizer:
     follows first appearance, so equal exchanges normalize equally.
     """
 
-    def __init__(self, role_map, bridge_id=None, secrets=()):
+    def __init__(self, role_map, bridge_id=None, secrets=(), table_limit=100_000):
         self.roles = dict(role_map)
         self.bridge_id = bridge_id
         # diyHue derives the bridge id from the MAC; description.xml shows the MAC bare.
@@ -136,6 +130,11 @@ class Normalizer:
         self.reverse = {role: value for value, role in self.roles.items()}
         self.new = {}
         self.keys = {}
+        # Numbers taken (by allocation or binding) and the next one to try, per kind.
+        self.used = {"new": set(), "key": set()}
+        self.next = {"new": 1, "key": 1}
+        # Ids and keys one session may name; past it ``normalize`` raises OverflowError.
+        self.table_limit = table_limit
         self.lock = threading.Lock()
 
     def add_secrets(self, values):
@@ -148,9 +147,13 @@ class Normalizer:
     def bind(self, placeholder, value):
         """Let ``placeholder`` stand for ``value`` (a fixture's key binding)."""
         with self.lock:
-            table = self.keys if placeholder.startswith("<key:") else self.new
+            prefix = "key" if placeholder.startswith("<key:") else "new"
+            table = self.keys if prefix == "key" else self.new
             table[value] = placeholder
             self.reverse[placeholder] = value
+            number = placeholder[len(prefix) + 2:-1]
+            if number.isdigit():
+                self.used[prefix].add(int(number))
             # An answer that echoes the bound value shows its placeholder again.
             self.secrets.add(value)
             self.ordered = sorted(self.secrets, key=len, reverse=True)
@@ -162,10 +165,14 @@ class Normalizer:
 
     def _numbered(self, table, prefix, value):
         if value not in table:
-            # After a bound key, numbers continue past the highest one taken.
-            taken = (name[len(prefix) + 2:-1] for name in table.values())
-            number = 1 + max((int(n) for n in taken if n.isdigit()), default=0)
-            table[value] = f"<{prefix}:{number}>"
+            if len(self.new) + len(self.keys) >= self.table_limit:
+                raise OverflowError("Hue parity normalizer table is full")
+            # The lowest number no allocation or binding took.
+            used = self.used[prefix]
+            while self.next[prefix] in used:
+                self.next[prefix] += 1
+            used.add(self.next[prefix])
+            table[value] = f"<{prefix}:{self.next[prefix]}>"
             self.reverse[table[value]] = value
         return table[value]
 
@@ -173,7 +180,9 @@ class Normalizer:
         value = match.group(0)
         return self.roles.get(value) or self._numbered(self.new, "new", value.lower())
 
-    def _text(self, text):
+    def _text(self, text, local=()):
+        for echo in local:
+            text = text.replace(echo, UNKNOWN_KEY)
         for secret in self.ordered:
             if secret in text:
                 text = text.replace(secret, self._numbered(self.keys, "key", secret))
@@ -186,21 +195,22 @@ class Normalizer:
         text = _MAC.sub("<mac>", text)
         return _IP.sub("<ip>", text)
 
-    def normalize(self, value):
+    def normalize(self, value, local=()):
+        """``value`` normalized; ``local`` are this exchange's rejected keys (echoes)."""
         with self.lock:
-            return self._normalize(value)
+            return self._normalize(value, local)
 
-    def _normalize(self, value):
+    def _normalize(self, value, local):
         if isinstance(value, str):
-            return "<client>" if value in self.private else self._text(value)
+            return "<client>" if value in self.private else self._text(value, local)
         if isinstance(value, dict):
-            return {self._text(key) if isinstance(key, str) else key:
+            return {self._text(key, local) if isinstance(key, str) else key:
                     "<location>" if key in _LOCATION and not isinstance(item, (dict, list))
                     else "<client>" if key in _CLIENT and isinstance(item, str)
-                    else self._normalize(item)
+                    else self._normalize(item, local)
                     for key, item in value.items()}
         if isinstance(value, list):
-            return [self._normalize(item) for item in value]
+            return [self._normalize(item, local) for item in value]
         return value
 
     def resolve(self, value):
