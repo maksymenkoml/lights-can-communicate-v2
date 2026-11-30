@@ -209,6 +209,18 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(environ["CONTENT_LENGTH"], "25")
         self.assertIsNone(Request(environ).content_length)
 
+    def test_a_rejected_key_equal_to_a_route_segment_keeps_the_route(self):
+        segment = "entertainment_configuration"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "route-key.json"
+            fixture.write_text(json.dumps({"flow": "route-key", "source": "synthetic", "steps": [
+                {"request": {"method": "GET", "path": f"/clip/v2/resource/{segment}",
+                             "headers": {"hue-application-key": segment}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchange = [json.loads(line) for line in recorded.splitlines()][2]
+        self.assertEqual(exchange["request"]["path"], f"/clip/v2/resource/{segment}")
+        self.assertEqual(exchange["request"]["headers"]["hue-application-key"], "<key:unknown>")
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)

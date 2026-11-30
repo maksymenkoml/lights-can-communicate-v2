@@ -905,7 +905,9 @@ def capture_exchange(response, payload):
         normalizer.add_secrets(secrets)
         normalizer.add_private(capture_clients())
         capture.record({"kind": "exchange", "time": time.time(),
-                        "request": normalizer.normalize(sent, local=echoes),
+                        # Echoes are masked in the answer only: the request's route and
+                        # body stay as sent (its keys are masked above).
+                        "request": normalizer.normalize(sent),
                         "response": normalizer.normalize(received, local=echoes)})
     except OverflowError:
         # A session that names too many ids ends its capture; requests go on.
