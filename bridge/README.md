@@ -102,6 +102,27 @@ Other served routes pass to diyHue unchanged and are not part of the support
 claim. A served route that is missing from the contract, or a contract route that
 is no longer served, fails the isolated diyHue tests.
 
+When the gateway starts on a runtime that lacks a patched name, or whose function
+takes other parameters, it does not install anything: it writes
+`state/hue-runtime.json` with the problems, exits with status 78, and the
+supervisor keeps it stopped until the container starts again. Light Studio shows
+"Hue bridge can't start". A later start that passes the guard removes the file.
+
+### Trying a new diyHue digest
+
+1. Change `runtime.image` in `hue_contract.py` and the same digest in
+   `Dockerfile` (`ARG BASE`), `lights_can_communicate_v2_core/config.py`
+   (`GATEWAY_IMAGE`) and `bridge/compose.yaml`; record the new Python version and
+   image date. A test fails while any of them differ.
+2. Run `sh .githooks/pre-push </dev/null`, then the isolated diyHue tests in the
+   new image (as CI does). They check the Python version, the served routes and
+   every patch point; update the contract only where the new runtime still does
+   what the bridge relies on.
+3. Check it live on the NAS with the owner: the Hue app still sees the bridge
+   without pairing again, a gallery scene, gradient Play and Stop, and Sync with
+   the Sync Box.
+4. Release only after that check.
+
 ## Runtime
 
 Reference image:

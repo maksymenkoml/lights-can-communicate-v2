@@ -88,11 +88,10 @@ class ContractTests(unittest.TestCase):
         dockerfile = re.search(r"^ARG BASE=(\S+)$", (ROOT / "Dockerfile").read_text(), re.M)
         compose = re.search(r"^\s*image:\s*(\S+)$", (ROOT / "bridge/compose.yaml").read_text(),
                             re.M)
-        evidence = json.loads((ROOT / "bridge/evidence/observations.json").read_text())
+        # Evidence files are a record of the image they were taken with; they stay as they are.
         self.assertEqual(dockerfile.group(1), image)
         self.assertEqual(config.GATEWAY_IMAGE, image)
         self.assertEqual(compose.group(1), image)
-        self.assertEqual(evidence["reference_image"], image)
 
     def test_declared_metadata_matches_bootstrap(self):
         source = (ROOT / "bridge/bootstrap.py").read_text()
