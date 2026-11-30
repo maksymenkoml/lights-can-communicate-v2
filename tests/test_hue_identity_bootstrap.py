@@ -87,6 +87,13 @@ def fixture_request(g):
         result = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}").get_json()
         assert "success" in json.dumps(result), result
         persist(g)
+    elif phase == "revoke-own":
+        # A paired client removes the bridge's own user; diyHue saves the delete.
+        app_user = next(name for name, user in config["apiUsers"].items()
+                        if user.name == "Hue#iPhone")
+        result = client.delete(f"/api/{app_user}/config/whitelist/{g['api_key']}").get_json()
+        assert "success" in json.dumps(result), result
+        persist(g)
     elif phase in ("revoke", "revoke-refused"):
         # The owner removes the app's pairing; the bridge stops before diyHue's
         # debounced save, so config.yaml and the snapshot still hold the key.
@@ -199,11 +206,25 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
                 self.assertNotIn(user, (self.state / "config.yaml").read_text())
                 self.assertNotIn(user, (self.state / "hue-identity.json").read_text())
                 self.assertNotIn(user, (self.state / "hue-revoked.json").read_text())
+                # The removed user's key is not written to the request log.
+                self.assertNotIn(user, (self.state / "requests.jsonl").read_text())
                 # The user's scene stays, owned by the bridge's own user.
                 scene = [value for value in again["scenes"].values()
                          if value[1] == "Snapshot fixture"]
                 self.assertEqual(len(scene), 1)
                 self.assertNotEqual(scene[0][2], user)
+
+    def test_removing_the_bridges_own_user_does_not_stop_the_next_start(self):
+        # The bridge user is created again at every start, as before revocations
+        # were recorded; its removal is not recorded.
+        seeded = self.start("seed")
+        probe = next(name for name, user in seeded["users"].items()
+                     if user["name"].startswith("LightsCanCommunicateV2Probe"))
+        self.start("revoke-own")
+        self.assertFalse((self.state / "hue-revoked.json").exists())
+        again = self.start("again")
+        self.assertIn(probe, again["users"])
+        self.assertEqual(sorted(again["scenes"]), sorted(seeded["scenes"]))
 
     def test_a_revocation_that_cannot_be_recorded_is_refused(self):
         seeded = self.start("seed")

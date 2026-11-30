@@ -365,10 +365,13 @@ if api_key not in config["apiUsers"]:
 # objects pass to the bridge's own user, as diyHue's delete passes them on; the start
 # save below writes the files without it.
 revoked_users = hue_identity.revoked(state)
+revoked_names = set()
 if revoked_users:
-    dropped = hue_identity.drop_revoked(config, revoked_users, config["apiUsers"][api_key])
-    if dropped:
-        print(f"Hue identity: removed {len(dropped)} revoked API users", file=sys.stderr)
+    revoked_names = set(hue_identity.drop_revoked(config, revoked_users,
+                                                  config["apiUsers"][api_key]))
+    if revoked_names:
+        print(f"Hue identity: removed {len(revoked_names)} revoked API users",
+              file=sys.stderr)
 # With its users file lost, diyHue loaded the groups without an owner.
 if "config" in identity_lost:
     hue_identity.restore_group_owners(config, state / identity_files["groups"])
@@ -409,7 +412,7 @@ if scene_records:
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
                                room_names)
     restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene,
-                                           revoked=revoked_users or (),
+                                           dropped=revoked_names,
                                            heir=config["apiUsers"][api_key])
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
@@ -795,11 +798,12 @@ def record_revocation():
             and arguments.get("resourceid") == "whitelist"):
         return None
     users = config["apiUsers"]
-    # Only a delete diyHue would carry out; any other gets diyHue's own answer.
-    if arguments.get("param") not in users or (arguments.get("username") not in users
-                                               and request.remote_addr != "127.0.0.1"):
+    # Only a delete diyHue would carry out; any other gets diyHue's own answer. The
+    # bridge's own user comes back at every start, so its removal is not recorded.
+    if (arguments.get("param") not in users or arguments.get("param") == api_key
+            or (arguments.get("username") not in users and request.remote_addr != "127.0.0.1")):
         return None
-    if hue_identity.revoke(state, arguments["param"]):
+    if hue_identity.revoke(state, users[arguments["param"]]):
         return None
     response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
                                    "description": "The pairing removal could not be "
@@ -888,6 +892,9 @@ def record_request(response):
     parts = request.path.split("/")
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
         parts[2] = "<key>"
+        # A pairing removal names the removed user, which is a key as well.
+        if parts[3:5] == ["config", "whitelist"] and len(parts) > 5 and parts[5]:
+            parts[5] = "<key>"
     payload = request.get_json(silent=True)
     # A refused write never reached diyHue: no power or feedback bookkeeping.
     refused = g.get("hue_refused", False)
