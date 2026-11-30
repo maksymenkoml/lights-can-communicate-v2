@@ -1,0 +1,323 @@
+"""The identity snapshot keeps Hue API users and saved scenes outside diyHue's files."""
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+import weakref
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bridge"))
+
+import hue_identity  # noqa: E402
+from hue_identity import (  # noqa: E402
+    SNAPSHOT_FILE,
+    capture,
+    install,
+    lost,
+    read,
+    restore_scenes,
+    restore_users,
+    write,
+)
+
+BRIDGE = "001788FFFE00FA01"
+
+
+class User:
+    def __init__(self, username, name, client_key, create_date="2026-01-01T00:00:00",
+                 last_use_date="2026-01-02T00:00:00"):
+        self.username = username
+        self.name = name
+        self.client_key = client_key
+        self.create_date = create_date
+        self.last_use_date = last_use_date
+
+    def save(self):
+        return {"name": self.name, "client_key": self.client_key,
+                "create_date": self.create_date, "last_use_date": self.last_use_date}
+
+
+class Lamp:
+    def __init__(self, id_v1):
+        self.id_v1 = id_v1
+
+
+class Room:
+    def __init__(self, id_v1, lights):
+        self.id_v1 = id_v1
+        self.lights = [weakref.ref(lamp) for lamp in lights]
+
+
+class Scene:
+    def __init__(self, data):
+        self.data = data
+        self.id_v1 = data["id_v1"]
+        self.lightstates = {}
+
+    def save(self):
+        return self.data.get("record")
+
+
+def diyhue(users=(), scenes=None):
+    lamps = {"1": Lamp("1"), "2": Lamp("2")}
+    return {
+        "config": {"bridgeid": BRIDGE, "whitelist": {}},
+        "apiUsers": {user.username: user for user in users},
+        "lights": lamps,
+        "groups": {"1": Room("1", lamps.values())},
+        "scenes": scenes or {},
+    }
+
+
+def snapshot(users=None, scenes=None, bridgeid=BRIDGE):
+    return {"version": 1, "bridgeid": bridgeid,
+            "users": users if users is not None else {},
+            "scenes": scenes if scenes is not None else {}}
+
+
+USER = {"name": "Hue#iPhone", "client_key": "AB" * 16,
+        "create_date": "2026-11-13T10:00:00", "last_use_date": "2026-11-30T10:00:00"}
+GROUP_SCENE = {"id_v2": "8c0d2f9e-0000-4000-8000-000000000001", "name": "Vapor wave",
+               "appdata": {}, "owner": "app-user", "type": "GroupScene", "picture": "",
+               "image": None, "recycle": False, "lastupdated": "2026-11-13T10:00:00",
+               "lights": ["1", "2"], "lightstates": {"1": {"on": True}, "2": {"on": False}},
+               "group": "1", "palette": {"color": []}, "speed": 0.5}
+
+
+class CaptureTests(unittest.TestCase):
+    def test_capture_records_bridge_users_and_scene_records(self):
+        record = dict(GROUP_SCENE)
+        config = diyhue(users=[User("app-user", **USER)],
+                        scenes={"5": Scene({"id_v1": "5", "record": record}),
+                                "6": Scene({"id_v1": "6", "record": False})})
+        self.assertEqual(capture(config), {
+            "version": 1, "bridgeid": BRIDGE,
+            "users": {"app-user": USER},
+            "scenes": {"5": record},
+        })
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="tmp_identity-")
+        self.state = Path(self.folder.name)
+        self.path = self.state / SNAPSHOT_FILE
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_write_then_read_round_trip_with_owner_only_mode(self):
+        data = snapshot(users={"app-user": USER}, scenes={"5": GROUP_SCENE})
+        write(self.state, data)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(read(self.state), data)
+        self.assertEqual(sorted(item.name for item in self.state.iterdir()), [SNAPSHOT_FILE])
+
+    def test_write_replaces_a_planted_link_without_following_it(self):
+        target = self.state / "elsewhere"
+        target.write_text("keep")
+        self.path.symlink_to(target)
+        write(self.state, snapshot())
+        self.assertEqual(target.read_text(), "keep")
+        self.assertFalse(self.path.is_symlink())
+
+    def test_write_to_an_unwritable_folder_reports_and_returns(self):
+        missing = self.state / "gone"
+        write(missing, snapshot())  # must not raise
+        self.assertFalse(missing.exists())
+
+    def test_read_ignores_a_link(self):
+        target = self.state / "elsewhere"
+        target.write_text(json.dumps(snapshot()))
+        self.path.symlink_to(target)
+        self.assertIsNone(read(self.state))
+
+    def test_read_ignores_a_folder(self):
+        self.path.mkdir()
+        self.assertIsNone(read(self.state))
+
+    def test_read_ignores_an_oversized_file(self):
+        self.path.write_text(" " * (hue_identity.LIMIT + 1))
+        self.assertIsNone(read(self.state))
+
+    def test_read_ignores_missing_and_malformed_records(self):
+        bad = [
+            "not json", "[]", json.dumps({**snapshot(), "version": 2}),
+            json.dumps({**snapshot(), "bridgeid": 5}),
+            json.dumps({**snapshot(), "users": []}),
+            json.dumps({**snapshot(), "scenes": []}),
+            json.dumps(snapshot(users={"app-user": {**USER, "name": 5}})),
+            json.dumps(snapshot(users={"app-user": {"name": "x"}})),
+            json.dumps(snapshot(scenes={"5": "record"})),
+            "[" * 100000,
+        ]
+        self.assertIsNone(read(self.state))
+        for content in bad:
+            with self.subTest(content=content[:40]):
+                self.path.write_text(content)
+                self.assertIsNone(read(self.state))
+
+    def test_read_accepts_a_user_without_a_client_key(self):
+        data = snapshot(users={"probe": {**USER, "client_key": None}})
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(read(self.state), data)
+
+    def test_lost_means_missing_or_blank(self):
+        resource = self.state / "scenes.yaml"
+        self.assertTrue(lost(resource))
+        for content, expected in (("", True), ("  \n", True), ("{}\n", True),
+                                  ("'5':\n  name: x\n", False)):
+            with self.subTest(content=content):
+                resource.write_text(content)
+                self.assertEqual(lost(resource), expected)
+
+
+class RestoreTests(unittest.TestCase):
+    def test_restore_users_adds_users_and_the_whitelist(self):
+        config = diyhue(users=[User("probe", "selftest", None)])
+        added = restore_users(config, snapshot(users={"app-user": USER,
+                                                      "probe": {**USER, "name": "old"}}), User)
+        self.assertEqual(added, 1)
+        self.assertEqual(config["apiUsers"]["app-user"].save(), USER)
+        self.assertEqual(config["apiUsers"]["probe"].name, "selftest")
+        self.assertEqual(config["config"]["whitelist"]["app-user"], USER)
+
+    def test_restore_group_scene_links_group_lights_owner_and_states(self):
+        config = diyhue(users=[User("app-user", **USER)])
+        added = restore_scenes(config, snapshot(scenes={"5": GROUP_SCENE}), Scene)
+        self.assertEqual(added, 1)
+        scene = config["scenes"]["5"]
+        self.assertEqual(scene.data["id_v1"], "5")
+        self.assertIs(scene.data["group"](), config["groups"]["1"])
+        self.assertIs(scene.data["lights"], config["groups"]["1"].lights)
+        self.assertIs(scene.data["owner"], config["apiUsers"]["app-user"])
+        self.assertEqual(scene.lightstates, {config["lights"]["1"]: {"on": True},
+                                             config["lights"]["2"]: {"on": False}})
+        self.assertEqual(GROUP_SCENE["group"], "1")  # The snapshot is not changed.
+
+    def test_restore_light_scene_keeps_known_lights(self):
+        config = diyhue(users=[User("app-user", **USER)])
+        record = {**GROUP_SCENE, "type": "LightScene", "lights": ["2", "9"]}
+        del record["group"]
+        restore_scenes(config, snapshot(scenes={"7": record}), Scene)
+        lights = config["scenes"]["7"].data["lights"]
+        self.assertEqual([light() for light in lights], [config["lights"]["2"]])
+
+    def test_restore_skips_scenes_with_a_gone_group_or_owner_and_existing_ids(self):
+        config = diyhue(users=[User("app-user", **USER)],
+                        scenes={"5": Scene({"id_v1": "5", "record": None})})
+        kept = config["scenes"]["5"]
+        added = restore_scenes(config, snapshot(scenes={
+            "5": GROUP_SCENE,
+            "6": {**GROUP_SCENE, "group": "42"},
+            "7": {**GROUP_SCENE, "owner": "gone"},
+            "8": {**GROUP_SCENE, "type": "GroupScene", "lights": "bad"},
+            "9": GROUP_SCENE,
+        }), Scene)
+        self.assertEqual(added, 2)
+        self.assertIs(config["scenes"]["5"], kept)
+        self.assertEqual(sorted(config["scenes"]), ["5", "8", "9"])
+
+    def test_a_broken_record_skips_only_that_scene(self):
+        config = diyhue(users=[User("app-user", **USER)])
+
+        class Picky(Scene):
+            def __init__(self, data):
+                if data["name"] == "broken":
+                    raise KeyError("name")
+                super().__init__(data)
+
+        added = restore_scenes(config, snapshot(scenes={
+            "5": {**GROUP_SCENE, "name": "broken"}, "6": GROUP_SCENE}), Picky)
+        self.assertEqual(added, 1)
+        self.assertEqual(sorted(config["scenes"]), ["6"])
+
+
+class Bridge:
+    def __init__(self, config):
+        self.yaml_config = config
+        self.saves = []
+
+    def save_config(self, backup=False, resource="all", blocking=False):
+        self.saves.append((backup, resource, blocking))
+        return "saved"
+
+
+class InstallTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="tmp_identity-")
+        self.state = Path(self.folder.name)
+        self.path = self.state / SNAPSHOT_FILE
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_primary_saves_of_users_or_scenes_rewrite_the_snapshot(self):
+        config = diyhue(users=[User("app-user", **USER)])
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        for resource in ("all", "config", "scenes"):
+            with self.subTest(resource=resource):
+                self.path.unlink(missing_ok=True)
+                self.assertEqual(bridge.save_config(backup=False, resource=resource), "saved")
+                self.assertEqual(read(self.state)["users"], {"app-user": USER})
+        self.assertEqual(bridge.saves[-1], (False, "scenes", False))
+
+    def test_a_deleted_user_leaves_the_snapshot(self):
+        config = diyhue(users=[User("app-user", **USER), User("probe", "selftest", None)])
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        bridge.save_config()
+        del config["apiUsers"]["app-user"]
+        bridge.save_config(resource="config")
+        self.assertEqual(sorted(read(self.state)["users"]), ["probe"])
+
+    def test_backup_and_other_resources_do_not_write(self):
+        bridge = Bridge(diyhue())
+        install(bridge, self.state)
+        bridge.save_config(backup=True)
+        bridge.save_config(resource="lights")
+        bridge.save_config(False, "groups", True)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(len(bridge.saves), 3)
+
+    def test_a_failing_capture_never_breaks_the_save(self):
+        config = diyhue()
+        del config["apiUsers"]
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        self.assertEqual(bridge.save_config(), "saved")
+        self.assertFalse(self.path.exists())
+
+    def test_a_failing_save_writes_nothing(self):
+        bridge = Bridge(diyhue())
+
+        def broken(**kwargs):
+            raise OSError("disk")
+        bridge.save_config = broken
+        install(bridge, self.state)
+        with self.assertRaises(OSError):
+            bridge.save_config()
+        self.assertFalse(self.path.exists())
+
+    def test_concurrent_saves_leave_one_complete_file(self):
+        users = [User(f"user-{index}", **USER) for index in range(50)]
+        bridge = Bridge(diyhue(users=users))
+        install(bridge, self.state)
+        threads = [threading.Thread(target=bridge.save_config) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(read(self.state)["users"]), 50)
+        self.assertEqual(sorted(item.name for item in self.state.iterdir()), [SNAPSHOT_FILE])
+        self.assertEqual(os.listdir(self.state), [SNAPSHOT_FILE])
+
+
+if __name__ == "__main__":
+    unittest.main()
