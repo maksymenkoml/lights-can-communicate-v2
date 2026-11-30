@@ -459,6 +459,12 @@ class HomeKitRouteTests(unittest.TestCase):
                 self.assertIsNone(status["power_owner"]["last_seen"])  # still serves /status
         self.assertFalse(by_destination("172.30.250.3"))
 
+    def test_status_names_the_adapter_process(self):
+        _, first = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        _, second = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertRegex(first["instance"], r"^[0-9a-f]{16}$")
+        self.assertEqual(first["instance"], second["instance"])
+
     def test_loopback_serves_only_homekit(self):
         self.url = self.local_server()
         self.assertEqual(self.call("/status", token=TOKEN, header="X-Adapter-Token")[0], 404)

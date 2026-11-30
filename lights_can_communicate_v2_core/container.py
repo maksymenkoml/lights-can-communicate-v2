@@ -601,6 +601,7 @@ class BridgeGate:
         self.address = address
         self.state_dir = state_dir
         self.bridge, self.pairing = _bridge_modules()
+        self.instance = None
         # Since when the adapter answers without a break: its memory of the
         # external plugin starts empty at each adapter start.
         self.up_since = None
@@ -676,11 +677,13 @@ class BridgeGate:
             self._swap()
             since = self._pending_since()  # None when the move was dropped
         try:
-            seen = self.status()
+            seen, instance = self.status()
         except Exception:
             seen, self.up_since = None, None  # no evidence either way
         else:
-            self.up_since = now if self.up_since is None else self.up_since
+            if self.up_since is None or instance != self.instance:
+                # A new adapter process: its memory of the external plugin is empty.
+                self.up_since, self.instance = now, instance
         if seen is not None:
             self.pairing.record_external(self.state_dir, seen)
         recent = self.pairing.external_active(self.state_dir, seen, now)
@@ -720,7 +723,7 @@ def bridge_credentials(config):
 
 
 def adapter_seen(config):
-    """The adapter's wall time of the last signed request from the external plugin."""
+    """(wall time of the last signed external request, adapter process instance)."""
     def status():
         url = f"http://{config.bind}:{config.port}/status"
         request = urllib.request.Request(
@@ -729,7 +732,8 @@ def adapter_seen(config):
         with opener.open(request, timeout=2) as response:
             data = json.load(response)
         seen = (data.get("power_owner") or {}).get("last_seen")
-        return float(seen) if isinstance(seen, (int, float)) else None
+        return (float(seen) if isinstance(seen, (int, float)) else None,
+                data.get("instance"))
     return status
 
 

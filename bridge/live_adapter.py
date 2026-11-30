@@ -775,6 +775,9 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 power_owner=None, power_token=None, service_info=None, catalog=None, preview=None,
                 power_requests=None, homekit=None, identify=None, sync_off=None,
                 calibration=None, lights=None, lan_address=None):
+    # Names this adapter process in /status: a restart that lands between two
+    # polls of the container still shows as a new process.
+    instance = secrets.token_hex(8)
     if power_owner is not None and (
         not isinstance(current_key(power_token), str) or not current_key(power_token)
         or hmac.compare_digest(current_key(power_token).encode(), token.encode())
@@ -874,6 +877,7 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 result["lights"] = registry_lights(lights.registry, controller)
             if video_output is not None:
                 result["video"] = video_output.snapshot()
+            result["instance"] = instance
             if power_owner is not None:
                 result["power_owner"] = power_owner.snapshot()
                 if signatures is not None:

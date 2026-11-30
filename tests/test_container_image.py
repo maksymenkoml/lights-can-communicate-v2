@@ -708,13 +708,15 @@ class GatedSupervisorTests(unittest.TestCase):
 
 
 class Status:
+    """The adapter's (last external request, process instance) as the gate reads it."""
+
     def __init__(self, value=None):
-        self.value = value
+        self.value, self.instance = value, "first"
 
     def __call__(self):
         if isinstance(self.value, Exception):
             raise self.value
-        return self.value
+        return self.value, self.instance
 
 
 class BridgeTests(DataFolderCase):
@@ -913,6 +915,19 @@ class GateReviewTests(DataFolderCase):
         now[0] = 5005.0 + homekit_bridge.QUIET - 1
         self.assertFalse(gate(False))
         now[0] = 5005.0 + homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+
+    def test_an_adapter_restart_between_polls_restarts_the_quiet_time(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(4990.0)  # the old plugin calls
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        now[0] = 5100.0
+        status.value, status.instance = None, "second"  # a new adapter has seen nothing
+        self.assertFalse(gate(False))
+        now[0] = 5100.0 + homekit_bridge.QUIET - 1
+        self.assertFalse(gate(False))
+        now[0] = 5100.0 + homekit_bridge.QUIET
         self.assertTrue(gate(False))
 
     def test_a_status_failure_restarts_the_quiet_time(self):
