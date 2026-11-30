@@ -231,15 +231,16 @@ def lost_settings(path):
 
     diyHue's loader converts ``swversion`` with ``int``, cuts ``apiversion`` as a
     string and walks ``whitelist`` as a mapping; a file it cannot load that way stops
-    it before the bridge can restore anything. Unlike a resource file, ``{}`` is a loss.
+    it before the bridge can restore anything. diyHue always writes the whitelist, so
+    a file without one has lost its users. Unlike a resource file, ``{}`` is a loss.
     """
     data = _parse_yaml(path)
-    if not isinstance(data, dict) or not isinstance(data.get("whitelist", {}), dict):
+    if not isinstance(data, dict) or not isinstance(data.get("whitelist"), dict):
         return True
     try:
         int(data["swversion"])
         float(data["apiversion"][:3])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return True
     return False
 

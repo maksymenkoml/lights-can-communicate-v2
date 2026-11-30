@@ -247,8 +247,11 @@ class FileTests(unittest.TestCase):
                                   ("swversion: x\napiversion: 1.78.0\n", True),
                                   ("swversion: '1'\napiversion: 7\n", True),
                                   (good + "whitelist: []\n", True),
-                                  (good, False),
-                                  ("swversion: 1978545030\napiversion: 1.78.0\n", False)):
+                                  ("swversion: .inf\napiversion: 1.78.0\nwhitelist: {}\n", True),
+                                  # diyHue always writes the whitelist; without it the
+                                  # users are lost.
+                                  ("swversion: 1978545030\napiversion: 1.78.0\n", True),
+                                  (good, False)):
             with self.subTest(content=content):
                 resource.write_text(content)
                 self.assertEqual(lost_settings(resource), expected)
