@@ -73,6 +73,35 @@ This demonstrates the tested request paths, not complete Hue API parity.
 Declared version metadata must remain consistent with implemented features.
 Online version scraping is disabled to keep the bridge reproducible.
 
+## Supported clients and API
+
+`hue_contract.py` declares what the virtual bridge supports: the pinned runtime
+(image digest, Python version, image date), the declared Hue metadata, the tested
+clients, every served route and every diyHue name that the bridge modules replace,
+wrap or call through. Tests compare the routes with the Flask URL map and the
+Python version with the pinned image, and the start-up guard checks the patched
+names before the gateway installs anything.
+
+Tested clients: the official Philips Hue app on iPhone (version not recorded) and
+the Hue Sync Box 8K (firmware not recorded).
+
+Routes that a tested client uses:
+
+| Method | Route | Owner | Evidence |
+| --- | --- | --- | --- |
+| POST | `/api/` | diyhue | `bridge/evidence/observations.json` |
+| GET | `/api/config` | diyhue | `bridge/evidence/observations.json` |
+| GET | `/clip/v2/resource` | diyhue | `bridge/evidence/observations.json` |
+| POST | `/clip/v2/resource/<string:resource>` | diyhue | `bridge/evidence/iphone-requests.json` |
+| PUT | `/clip/v2/resource/<string:resource>/<string:resourceid>` | diyhue | `bridge/evidence/iphone-requests.json` |
+| GET | `/eventstream/clip/v2` | project | `bridge/evidence/iphone-power-feedback.json` |
+| POST | `/probe/link` | project | `tests/test_restart_recovery_bootstrap.py` |
+| GET | `/probe/status` | project | `tests/test_restart_recovery_bootstrap.py` |
+
+Other served routes pass to diyHue unchanged and are not part of the support
+claim. A served route that is missing from the contract, or a contract route that
+is no longer served, fails the isolated diyHue tests.
+
 ## Runtime
 
 Reference image:
