@@ -80,6 +80,14 @@ def mask_credentials(request, known):
     return masked, {value for value in unknown if len(value) >= ECHO_LENGTH}
 
 
+def body_size(content_length, transfer_encoding):
+    """A request body's size from its headers, without reading it; None when only
+    reading it would tell (a chunked body)."""
+    if content_length is not None:
+        return content_length
+    return None if "chunked" in transfer_encoding.lower() else 0
+
+
 def _mask_echoes(text, echoes):
     """``text`` with each echo as ``UNKNOWN_KEY``: the earliest match first, the
     longest of those at one place, by literal search (no compiled patterns).

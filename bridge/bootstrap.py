@@ -884,8 +884,11 @@ def capture_exchange(response, payload):
         # A stream (the event stream) is recorded without its body: reading it here
         # would hold the client's connection.
         answer = None if response.is_streamed else response.get_data()
-        if masked is None or (len(request.get_data()) + len(answer or b"")
-                              > hue_parity.EXCHANGE_LIMIT):
+        # The request's size comes from its headers: the body is never read for it.
+        size = hue_parity.body_size(request.content_length,
+                                    request.headers.get("Transfer-Encoding", ""))
+        if masked is None or size is None or (size + len(answer or b"")
+                                              > hue_parity.EXCHANGE_LIMIT):
             return
         sent, echoes = masked
         if payload is not None:

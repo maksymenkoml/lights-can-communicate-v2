@@ -18,6 +18,7 @@ from hue_parity import (  # noqa: E402
     REPLAY_UUID,
     Capture,
     Normalizer,
+    body_size,
     mask_credentials,
     renumbered,
     roles,
@@ -247,6 +248,15 @@ class NormalizerTests(unittest.TestCase):
     def test_numbers_and_short_hex_stay(self):
         value = {"bri": 200, "xy": [0.3, 0.3], "color": "ff00aa", "version": "1978545030"}
         self.assertEqual(self.normalizer.normalize(value), value)
+
+
+class BodySizeTests(unittest.TestCase):
+    def test_the_size_comes_from_the_headers_without_reading_the_body(self):
+        self.assertEqual(body_size(512, ""), 512)
+        self.assertEqual(body_size(None, ""), 0)
+        # A chunked body has no length short of reading it: not recorded.
+        self.assertIsNone(body_size(None, "chunked"))
+        self.assertIsNone(body_size(None, "gzip, Chunked"))
 
 
 class RenumberTests(unittest.TestCase):
