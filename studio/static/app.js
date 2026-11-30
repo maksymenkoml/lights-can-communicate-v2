@@ -1786,9 +1786,8 @@ function appleHomeSection(){
  if(h.state==='not-running')return head('Not running')+row("Apple Home can't reach the lamps",esc(h.reason||''));
  if(h.state==='waiting')return head('Moving')+row('Remove the plugin from Homebridge to finish the move','The built-in bridge starts a minute after the plugin stops')+error;
  if(h.state==='external'){
-  const picker='<input type="file" hidden data-ah-file accept=".tar.gz,.gz,application/gzip">';
   // The actions get a line of their own: the panel is too narrow for them beside the text.
-  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+picker+'</div>';
+  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
   return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here')+actions+error;
  }
  return head('Not added')+row('Add the Govee lamps to Apple Home','Scan it in the Home app')
@@ -1796,7 +1795,7 @@ function appleHomeSection(){
 }
 function appleHomeClick(e){
  const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
- if(b.dataset.ah==='move')$('#lamp-panel [data-ah-file]')?.click();
+ if(b.dataset.ah==='move')$('#ah-file').click();
  else if(b.dataset.ah==='new')appleHomeNew();
  return true;
 }
@@ -2314,7 +2313,8 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
 $('#object-menu').addEventListener('click',e=>{const b=e.target.closest('[data-menu]');if(!b||b.disabled)return;e.stopPropagation();menuAction(b.dataset.menu)});
 const panel=$('#lamp-panel');
-panel.addEventListener('change',e=>{if(e.target.matches?.('[data-ah-file]'))appleHomeMove(e.target.files?.[0])});
+// The backup picker lives outside the panel, which repaints while the owner chooses.
+$('#ah-file').addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';appleHomeMove(file)});
 panel.addEventListener('click',e=>{
  if(e.target.closest('[data-close]')){e.stopPropagation();closePanel();return}
  if(hueClick(e)||appleHomeClick(e)||boxRoomClick(e))return;

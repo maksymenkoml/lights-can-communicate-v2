@@ -2655,12 +2655,15 @@ test('a plugin install moves to the built-in bridge with a Homebridge backup',as
  const posts=[];let state={state:'external'};
  const {app,panel}=await appleHomePanel(()=>state,{post:(url,body,type)=>{posts.push({url,body,type});state={state:'waiting'};return state}});
  assert.match(panel.textContent,/Govee lamps are in Apple Home through Homebridge/);
- const input=panel.querySelector('input[type="file"][data-ah-file]');
+ // One picker outside the panel: the panel repaints while the owner chooses the file.
+ const input=app.$('input[type="file"]#ah-file');
  assert.ok(input,'a backup picker');
+ assert.equal(panel.querySelector('input[type="file"]'),null);
  assert.match(input.getAttribute('accept'),/\.tar\.gz/);
  assert.ok(panel.querySelector('[data-ah="move"]'),'Move from Homebridge');
  assert.match(panel.querySelector('[data-ah="move"]').textContent,/Move from Homebridge/);
  const file={name:'homebridge-backup.tar.gz',size:155328};
+ app.run('paintPanel()');
  input.files=[file];app.dispatch(input,'change');await app.settle();
  assert.equal(posts.length,1);
  assert.deepEqual([posts[0].url,posts[0].body,posts[0].type],['/api/homekit/move',file,'application/gzip']);
@@ -2674,7 +2677,7 @@ test('a refused backup says why and offers adding the lamps as new',async()=>{
   posts.push(url);
   if(url==='/api/homekit/move')return {status:409,body:{error:'no-identity'}};
   assert.deepEqual(body,{});state={state:'waiting'};return state}});
- const input=panel.querySelector('[data-ah-file]');
+ const input=app.$('#ah-file');
  input.files=[{name:'x.tar.gz',size:10}];app.dispatch(input,'change');await app.settle();
  assert.match(panel.querySelector('[role="alert"]').textContent,/This backup lacks the bridge keys\. Add the lamps as new instead\./);
  await app.click(panel.querySelector('[data-ah="new"]'));
@@ -2686,7 +2689,7 @@ test('every import refusal has its own text',async()=>{
  const texts={'not-a-backup':'This file is not a Homebridge backup.','no-plugin':'This backup has no Lights Can Communicate bridge.','paired':'Apple Home already uses the built-in bridge.','too-large':'This file is too large for a Homebridge backup.'};
  for(const [code,text] of Object.entries(texts)){
   const {app,panel}=await appleHomePanel({state:'external'},{post:()=>({status:409,body:{error:code}})});
-  const input=panel.querySelector('[data-ah-file]');
+  const input=app.$('#ah-file');
   input.files=[{name:'x.tar.gz',size:10}];app.dispatch(input,'change');await app.settle();
   assert.equal(panel.querySelector('[role="alert"]').textContent,text,code);
  }
