@@ -19,7 +19,7 @@ from homekit_power import (  # noqa: E402
     response_signature,
     signature,
 )
-from live_adapter import GoveeController, handler_for, loopback_server  # noqa: E402
+from live_adapter import GoveeController, by_destination, handler_for, loopback_server  # noqa: E402
 from power_requests import PowerRequestUnavailable  # noqa: E402
 from test_live_adapter import LEFT, RIGHT, targets  # noqa: E402
 
@@ -445,16 +445,19 @@ class HomeKitRouteTests(unittest.TestCase):
         _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
         self.assertAlmostEqual(status["power_owner"]["last_seen"], time.time(), delta=5)
 
-    def test_a_wildcard_listener_treats_loopback_callers_as_local(self):
-        server = ThreadingHTTPServer(("0.0.0.0", 0), self.server.RequestHandlerClass)
-        server.wildcard = True
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
-        self.url = f"http://127.0.0.1:{server.server_address[1]}"
-        self.assertEqual(self.call("/homekit")[0], 200)
-        _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
-        self.assertIsNone(status["power_owner"]["last_seen"])  # still serves /status
+    def test_wildcard_and_loopback_listeners_treat_loopback_callers_as_local(self):
+        for bind in ("0.0.0.0", "127.0.0.1"):
+            with self.subTest(bind=bind):
+                server = ThreadingHTTPServer((bind, 0), self.server.RequestHandlerClass)
+                server.by_destination = by_destination(bind)
+                self.addCleanup(server.server_close)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.addCleanup(server.shutdown)
+                self.url = f"http://127.0.0.1:{server.server_address[1]}"
+                self.assertEqual(self.call("/homekit")[0], 200)
+                _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+                self.assertIsNone(status["power_owner"]["last_seen"])  # still serves /status
+        self.assertFalse(by_destination("172.30.250.3"))
 
     def test_loopback_serves_only_homekit(self):
         self.url = self.local_server()

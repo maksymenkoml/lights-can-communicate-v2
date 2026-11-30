@@ -749,17 +749,22 @@ def registry_lights(registry, controller):
 
 
 LOOPBACK = "127.0.0.1"
-WILDCARD = ("", "0.0.0.0", "::")
-LOOPBACK_DESTINATIONS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+WILDCARD = ("", "0.0.0.0")
+
+
+def by_destination(bind):
+    """Whether a listener on ``bind`` also takes loopback callers (the built-in plugin)."""
+    return bind == LOOPBACK or bind in WILDCARD
 
 
 def loopback_server(bind, port, handler, homekit):
     """A loopback listener for the built-in plugin; it serves only ``/homekit``.
 
-    A wildcard listener already holds the port on loopback: it tells the built-in
-    plugin by the destination address instead (``server.wildcard``).
+    A listener on loopback or on every address already holds the port on
+    loopback: it tells the built-in plugin by the destination address instead
+    (``server.by_destination``).
     """
-    if homekit is None or bind == LOOPBACK or bind in WILDCARD:
+    if homekit is None or by_destination(bind):
         return None
     server = ThreadingHTTPServer((LOOPBACK, port), handler)
     server.local = True
@@ -816,10 +821,10 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
             server = getattr(self, "server", None)
             if getattr(server, "local", False):
                 return True
-            if not getattr(server, "wildcard", False):
+            if not getattr(server, "by_destination", False):
                 return False
             try:
-                return self.connection.getsockname()[0] in LOOPBACK_DESTINATIONS
+                return self.connection.getsockname()[0] == LOOPBACK
             except (AttributeError, OSError):
                 return False
 
@@ -1295,7 +1300,7 @@ def main(argv=None, service_info=None):
         lan_address=args.lan_address,
     )
     server = ThreadingHTTPServer((args.bind, args.port), handler)
-    server.wildcard = args.bind in WILDCARD
+    server.by_destination = by_destination(args.bind)
     local_server = loopback_server(args.bind, args.port, handler, homekit)
     video_thread = http_thread = local_thread = None
     video_stop = threading.Event()

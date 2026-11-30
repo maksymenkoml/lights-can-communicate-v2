@@ -650,19 +650,8 @@ class BridgeGate:
         _log("replaced the HomeKit bridge identity")
 
     def _apply_address(self):
-        if self.address and (self.directory / self.bridge.CONFIG).exists():
+        if self.address:
             self.bridge.apply_address(self.directory, self.address)
-
-    def _seen(self, now):
-        """The external plugin's last request, or raise while the adapter is not up."""
-        try:
-            seen = self.status()
-        except Exception:
-            self.up_since = None
-            raise
-        if self.up_since is None:
-            self.up_since = now
-        return seen
 
     def _open(self):
         if not (self.directory / self.bridge.CONFIG).exists():
@@ -682,16 +671,18 @@ class BridgeGate:
         if since is not None:
             self._swap()
         try:
-            seen = self._seen(now)
-            up = True
+            seen = self.status()
         except Exception:
-            seen, up = None, False  # no evidence either way
+            seen, self.up_since = None, None  # no evidence either way
+        else:
+            self.up_since = now if self.up_since is None else self.up_since
         if seen is not None:
             self.seen(seen)
         recent = seen is not None and now - seen < QUIET
         # The adapter forgets the external plugin at each start: only a steady
         # adapter shows that the old bridge is silent.
-        quiet = up and now - self.up_since >= QUIET and not recent
+        quiet = (self.up_since is not None and now - self.up_since >= QUIET
+                 and not recent)
         if since is not None:
             if now - since < QUIET or not quiet:
                 return False
@@ -795,11 +786,11 @@ def prepare(data, environ):
         _log("created the configuration, the tokens and the bridge identity")
         write_file(data / VERSION_FILE, (__version__ + "\n").encode(), 0o644)
     config = load_config(data / CONFIG_FILE)
-    prepare_bridge(data, config, new=not existing)
+    prepare_bridge(config, new=not existing)
     return config
 
 
-def prepare_bridge(data, config, *, new=False):
+def prepare_bridge(config, *, new=False):
     """Give the built-in bridge an identity on a new install; keep its files current.
 
     An upgrade gets its identity from the bridge gate: a plugin set up by hand

@@ -333,7 +333,7 @@ class ImportTests(unittest.TestCase):
             "persist/IdentifierCache.0EC3E834659F.json": "{}"})
         self.refused("not-a-backup")
 
-    def identity_backup(self, info=None, cache="{}", accessories=None):
+    def identity_backup(self, info=None, cache='{"cache": {"x": 1}}', accessories=None):
         members = {
             "config.json": json.dumps(backup_config()),
             "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(info or ACCESSORY_INFO),
@@ -353,8 +353,17 @@ class ImportTests(unittest.TestCase):
     def test_import_refuses_broken_caches(self):
         self.identity_backup(cache="[]")
         self.refused("no-identity")
+        for cache in ("{}", '{"cache": null}', '{"cache": {"a": "1"}}'):
+            with self.subTest(cache=cache):
+                self.identity_backup(cache=cache)
+                self.refused("no-identity")
         self.identity_backup(accessories='{"not": "a list"}')
         self.refused("no-identity")
+
+    def test_import_bounds_decoded_objects(self):
+        many = "[" + ",".join(["{}"] * (homekit_bridge.OBJECT_LIMIT + 1)) + "]"
+        self.identity_backup(accessories=many)
+        self.refused("too-large")
 
     def test_tar_metadata_counts_against_the_limits(self):
         with tarfile.open(self.archive, "w:gz", format=tarfile.PAX_FORMAT) as archive:
@@ -402,9 +411,17 @@ class AppleHomeTests(unittest.TestCase):
     config = BridgeFolderTests.config
     accessory_info = BridgeFolderTests.accessory_info
 
-    def state(self, authority="homekit", external=False, reachable=True):
+    def state(self, authority="homekit", external=False, reachable=True, active=False):
         return homekit_bridge.apple_home(self.dir, authority=authority, external=external,
-                                         reachable=lambda: reachable)
+                                         reachable=lambda: reachable, active=active)
+
+    def test_a_running_external_plugin_offers_the_move_over_an_unpaired_bridge(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=False)
+        self.assertEqual(self.state(external=True, active=True, reachable=False),
+                         {"state": "external"})
+        self.accessory_info(paired=True)
+        self.assertEqual(self.state(external=True, active=True), {"state": "added"})
 
     def test_off_without_the_homekit_authority(self):
         homekit_bridge.create_identity(self.dir, ADDRESS)

@@ -957,18 +957,20 @@ class GateReviewTests(DataFolderCase):
         self.assertFalse(record.exists())
         gate = self.gate(Status(4990.0), [5000.0], external=container.bridge_external(config))
         self.assertFalse(gate(True))
-        self.assertEqual(json.loads(record.read_text())["pairedAt"], 4990.0)
+        self.assertFalse(record.exists())  # Light Studio alone writes the pairing record
         self.assertTrue(container.bridge_external(config)())
 
-    def test_a_request_before_a_revocation_is_not_recorded(self):
+    def test_a_request_before_a_revocation_does_not_count(self):
         config = self.prepare()
         record = config.state_dir / "homebridge-pairing.json"
-        record.write_text(json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
         container.bridge_seen(config)(4990.0)
-        self.assertIsNone(json.loads(record.read_text())["pairedAt"])
+        self.assertTrue(container.bridge_external(config)())
+        # A revocation that lands after the observation wins.
+        record.write_text(json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
+        self.assertFalse(container.bridge_external(config)())
         container.bridge_seen(config)(4999.0)
-        self.assertEqual(json.loads(record.read_text()),
-                         {"version": 1, "pairedAt": 4999.0, "revokedAt": 4995.0})
+        self.assertTrue(container.bridge_external(config)())
+        self.assertEqual(json.loads(record.read_text())["revokedAt"], 4995.0)
 
     def test_an_upgrade_without_a_record_waits_before_a_new_identity(self):
         config = self.prepare()

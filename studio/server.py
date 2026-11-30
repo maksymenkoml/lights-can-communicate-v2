@@ -73,8 +73,11 @@ HOMEBRIDGE_ROUTES = ("/api/homebridge/code", "/api/homebridge/pair",
 APPLE_HOME_ROUTES = ("/api/homekit/move", "/api/homekit/new")
 # A Homebridge backup without plugin folders is small; plugin data can make it larger.
 BACKUP_LIMIT = 256 * 1024 * 1024
-# A backup upload that stops sending for this long ends.
+# A backup upload that stops sending for this long ends, and any upload at the deadline.
 UPLOAD_TIMEOUT = 60.0
+UPLOAD_DEADLINE = 600.0
+# An external plugin that signed a request this recently runs (the gate's quiet time).
+EXTERNAL_ACTIVE = 60.0
 BACKUP_TYPES = ("application/gzip", "application/x-gzip", "application/octet-stream")
 
 
@@ -463,9 +466,11 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
     def apple_home():
         """What Light Studio shows about Apple Home, from the built-in bridge."""
+        seen = power_owner_status()[1]
         return homekit_bridge.apple_home(
             homekit["directory"], authority=homekit["authority"],
             external=external_paired(state_dir),
+            active=seen is not None and time.time() - seen < EXTERNAL_ACTIVE,
             reachable=lambda: homekit_reachable(homekit["address"]))
 
     def power_owner_status():
@@ -1164,12 +1169,16 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             descriptor, name = tempfile.mkstemp(prefix="tmp-homebridge-backup-",
                                                 dir=state_dir)
             previous = self.connection.gettimeout()
+            deadline = time.monotonic() + UPLOAD_DEADLINE
             try:
-                self.connection.settimeout(UPLOAD_TIMEOUT)
                 with os.fdopen(descriptor, "wb") as upload:
                     left = size
                     while left:
-                        chunk = self.rfile.read(min(left, 1 << 20))
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("upload deadline")
+                        self.connection.settimeout(min(UPLOAD_TIMEOUT, remaining))
+                        chunk = self.rfile.read1(min(left, 1 << 20))
                         if not chunk:
                             self.close_connection = True
                             return self.respond(400, {"error": "not-a-backup"})

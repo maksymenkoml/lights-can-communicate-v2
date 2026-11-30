@@ -29,12 +29,14 @@ BRIDGE_NAME = "Lights Can Communicate"
 PLATFORM_NAME = "Lights Can Communicate v2"
 TRIVIAL_PINS = ("12345678", "87654321")
 BACKUP_ROOT = "storage/"
-MEMBER_LIMIT = 16 * 1024 * 1024
+MEMBER_LIMIT = 4 * 1024 * 1024
 USERNAME = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 PIN = re.compile(r"\d{3}-\d{2}-\d{3}")
 ARCHIVE_LIMIT = 2 * 1024 * 1024 * 1024
 # Tar metadata of one member (long names, PAX records); Homebridge writes little.
 METADATA_LIMIT = 64 * 1024
+# JSON objects in one identity file: a child bridge of lamps has a few hundred.
+OBJECT_LIMIT = 100_000
 SIGN_SK = re.compile(r"[0-9a-f]{128}")
 SIGN_PK = re.compile(r"[0-9a-f]{64}")
 
@@ -294,12 +296,12 @@ def stage_import(directory, archive, core_address):
             if data is not None:
                 files[target] = data.decode()
         compact = child["username"].replace(":", "").upper()
-        info = json.loads(files["persist/AccessoryInfo." + compact + ".json"])
-        cache = json.loads(files["persist/IdentifierCache." + compact + ".json"])
-        accessories = json.loads(files.get("accessories/cachedAccessories", "[]"))
+        info = _bounded_json(files["persist/AccessoryInfo." + compact + ".json"])
+        cache = _bounded_json(files["persist/IdentifierCache." + compact + ".json"])
+        accessories = _bounded_json(files.get("accessories/cachedAccessories", "[]"))
     except (KeyError, ValueError, UnicodeDecodeError) as error:
         raise ImportRefused("no-identity") from error
-    if not (isinstance(info, dict) and isinstance(cache, dict)
+    if not (isinstance(info, dict) and _identifiers(cache)
             and isinstance(accessories, list) and _usable(info)):
         raise ImportRefused("no-identity")
     pin = info["pincode"]
@@ -307,6 +309,27 @@ def stage_import(directory, archive, core_address):
               "pin": pin, "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"}
     files[CONFIG] = _config_text(bridge)
     _stage(directory, files)
+
+
+def _bounded_json(text):
+    """Decode JSON, refusing a file with more than ``OBJECT_LIMIT`` objects."""
+    count = 0
+
+    def counted(pairs):
+        nonlocal count
+        count += 1
+        if count > OBJECT_LIMIT:
+            raise ImportRefused("too-large")
+        return dict(pairs)
+
+    return json.loads(text, object_pairs_hook=counted)
+
+
+def _identifiers(cache):
+    """HAP-NodeJS's IdentifierCache: a ``cache`` map of accessory and service IDs."""
+    ids = cache.get("cache") if isinstance(cache, dict) else None
+    return (isinstance(ids, dict) and bool(ids)
+            and all(type(value) is int and value > 0 for value in ids.values()))
 
 
 def _usable(info):
@@ -326,11 +349,12 @@ def stage_new(directory, core_address):
 NOT_RUNNING = "See the container log."
 
 
-def apple_home(directory, *, authority, external, reachable):
+def apple_home(directory, *, authority, external, reachable, active=False):
     """The Apple Home state Light Studio shows, from the bridge's own files.
 
     ``external`` tells whether a Homebridge plugin outside the core was paired;
-    ``reachable`` checks that the bridge answers on its HAP port.
+    ``active`` whether it signed a request recently (it keeps the built-in
+    bridge stopped); ``reachable`` checks that the bridge answers on its HAP port.
     """
     if authority != "homekit":
         return {"state": "off"}
@@ -342,6 +366,9 @@ def apple_home(directory, *, authority, external, reachable):
         # the adapter has been up for a while.
         return {"state": "external"} if external else {"state": "not-running",
                                                        "reason": "Starting."}
+    if active and not state["paired"]:
+        # The plugin runs and was found after the container made a fresh identity.
+        return {"state": "external"}
     if not reachable():
         return {"state": "not-running", "reason": NOT_RUNNING}
     if state["paired"]:

@@ -523,6 +523,19 @@ class AppleHomeRouteTests(unittest.TestCase):
         connection = self.raw_upload(studio.BACKUP_LIMIT)  # announced, never sent
         self.assertEqual(self.answer(connection), (409, {"error": "pending"}))
 
+    def test_a_trickling_upload_ends_at_the_deadline(self):
+        self.external()
+        with unittest.mock.patch.object(studio, "UPLOAD_DEADLINE", 1.0):
+            connection = self.raw_upload(1000, b"x")
+            for _ in range(8):
+                time.sleep(0.25)
+                try:
+                    connection.sendall(b"x")
+                except OSError:
+                    break
+            self.assertEqual(self.answer(connection), (400, {"error": "not-a-backup"}))
+        self.assertEqual(list(self.state.glob("tmp*")), [])
+
     def test_one_upload_at_a_time_and_a_stalled_one_ends(self):
         self.external()
         with unittest.mock.patch.object(studio, "UPLOAD_TIMEOUT", 1.0):
