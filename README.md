@@ -30,6 +30,16 @@ server is `studio/server.py`; it runs inside the core container.
 hardware. Without running Sync, the monitor shows a demo picture and the lamps
 preview the colours that Sync would send.*
 
+## What you need
+
+- A computer that is always on: Linux with Docker, amd64 or arm64. A Synology
+  NAS with Container Manager works.
+- A free address on your home network, outside the router's DHCP range.
+- An iPhone with the Home app.
+
+One container holds everything: the virtual Hue bridge, the Govee adapter, Light
+Studio and the HomeKit bridge that puts the Govee lamps in Apple Home.
+
 ## Install on a Synology NAS
 
 You need DSM 7.2 with Container Manager, a free address on your home network
@@ -46,10 +56,13 @@ outside the router's DHCP range, and the address of your router.
 4. Select **Next** and **Done**. Container Manager downloads the image and starts
    the core.
 5. Open Light Studio at `http://<NAS address>:19881`.
+6. In Light Studio, open **Objects**. Under **Apple Home**, scan the code with the
+   Home app on the iPhone (**+**, **Add Accessory**).
 
 The first start creates the configuration, the internal credentials and the
-virtual bridge identity in the `data` folder next to the project file. Keep that
-folder: it holds the pairings and all settings.
+identities of the virtual Hue bridge and the HomeKit bridge in the `data` folder
+next to the project file. Keep that folder: it holds the pairings and all
+settings.
 
 **Update:** open the project and select **Stop** (the YAML is read-only while
 the project runs). In **YAML Configurations**, change the version at the end of
@@ -58,10 +71,13 @@ starts a different version, the core copies its configuration and state to
 `data/backups/`.
 **Roll back:** set the previous version the same way.
 
-**Apple Home:** the Govee lamps reach Apple Home through the Homebridge plugin.
-Each release page carries its package,
-`homebridge-lights-can-communicate-v2-<version>.tgz`; install the same version
-as the core. See [homebridge/README.md](homebridge/README.md).
+**Moving from the Homebridge plugin:** an install that put the Govee lamps in
+Apple Home through the Homebridge plugin keeps them, with their rooms, scenes and
+automations. In the Homebridge UI, open **Settings > Backup** and download a
+backup. In Light Studio, under **Apple Home**, choose **Move from Homebridge** and
+the backup file. Then remove the plugin from Homebridge. The built-in bridge
+starts a minute after the plugin stops, with the same identity, so Apple Home
+needs no new setup.
 
 ## Development
 

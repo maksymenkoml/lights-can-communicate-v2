@@ -1333,9 +1333,9 @@ function settleLinks(){
 }
 function paintLink(){if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
 function setLamp(l,change,message){remember();change(l);render();if(message)tell(message);refreshCard()}
-// With a paired Homebridge plugin a Govee lamp leaves Apple Home; a migrated Hue lamp's
+// With the lamps in Apple Home a Govee lamp leaves it on Disconnect; a migrated Hue lamp's
 // HomeKit accessory and Hue app light stay, without a response.
-function disconnectSub(l){return goveeLight(l.id)&&homebridgeInfo?.paired?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding'}
+function disconnectSub(l){return goveeLight(l.id)&&inAppleHome()?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding'}
 function menuAction(id){
  const menu=$('#object-menu'),l=lamps.find(l=>l.id===selected);
  if(!l&&!furnitureId(selected))return false;
@@ -1358,7 +1358,7 @@ function menuAction(id){
   if(f)f.outerHTML=confirmHtml({text:'Disconnect '+esc(l.name)+'?',sub:esc(disconnectSub(l)),cancel:{'data-menu':'disconnect-cancel'},ok:{'data-menu':'disconnect-ok'},okLabel:'Disconnect',a:{'data-connected-field':true}});
   menu.querySelector('[data-menu="disconnect-cancel"]')?.focus();
   // The plugin may have paired since the last status: ask again and correct the warning.
-  if(goveeLight(l.id))refreshHomebridge().then(()=>{
+  if(goveeLight(l.id))refreshAppleHome().then(()=>{
    const t=menu.querySelector('.confirm[data-connected-field] .confirm-text');if(!t||selected!==l.id)return;
    const sub=disconnectSub(l);let small=t.querySelector('small');
    if(!sub){small?.remove();return}
@@ -1738,66 +1738,65 @@ function hueClick(e){
  else if(action==='cancel')hueCall('/api/hue-bridge/cancel',{}).then(r=>{if(r.status===200)hueBridge=r.body;hueError='';paintPanel()});
  return true;
 }
-// The Homebridge plugin pairs with a one-time code from here; the key never reaches
-// the page. Revoking writes a new key, so the plugin loses the Govee lamps until it
-// pairs again.
-let homebridgeInfo=null,hbCode=null,hbAsk=false,hbBusy=false,hbError='',hbTimer=null;
-const hbGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
-const HB_ERRORS={authority:'HomeKit power is off in core.json',network:'Pairing needs the core container on the NAS',unavailable:'The core is not answering; try again in a moment'};
-async function refreshHomebridge(){
- const r=await hueCall('/api/homebridge');
- homebridgeInfo=r.status===200&&typeof r.body.paired==='boolean'?r.body:null;
- if(hbCode&&(homebridgeInfo?.codeExpiresAt==null||hbCode.expiresAt*1000<=Date.now()))hbCode=null;
- clearTimeout(hbTimer);
- // While a code waits, follow its expiry and see the plugin pair.
- hbTimer=hbCode&&panelKind==='list'?setTimeout(()=>refreshHomebridge().then(paintPanel),5000):null;
+// Apple Home: the built-in HomeKit bridge says itself whether the Govee lamps are in
+// Apple Home. Until they are, the panel shows its setup code to scan in the Home app;
+// an install with the external Homebridge plugin moves to it with a Homebridge backup.
+let appleHome=null,ahBusy=false,ahError='',ahTimer=null;
+const ahGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
+const AH_ERRORS={'not-a-backup':'This file is not a Homebridge backup.','no-plugin':'This backup has no Lights Can Communicate bridge.','no-identity':'This backup lacks the bridge keys. Add the lamps as new instead.','paired':'Apple Home already uses the built-in bridge.','too-large':'This file is too large for a Homebridge backup.','off':'HomeKit power is off in core.json.'};
+const AH_STATES=['not-added','added','not-running','off','external','waiting'];
+// Apple Home shows the lamps for these states: disconnecting one removes it there.
+function inAppleHome(){return appleHome?.state==='added'||appleHome?.state==='external'}
+async function refreshAppleHome(){
+ const r=await hueCall('/api/homekit');
+ appleHome=r.status===200&&AH_STATES.includes(r.body.state)?r.body:null;
+ clearTimeout(ahTimer);
+ // While the owner scans the code or the move waits, follow the bridge.
+ ahTimer=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state)&&panelKind==='list'?setTimeout(()=>refreshAppleHome().then(paintPanel),5000):null;
 }
-async function homebridgeCode(){
- if(hbBusy)return;hbBusy=true;hbError='';
- const r=await hueCall('/api/homebridge/code',{});hbBusy=false;
- if(r.status===200&&typeof r.body.code==='string')hbCode=r.body;
- else hbError=HB_ERRORS[r.body.reason]||'No code: the core is not answering';
- await refreshHomebridge();paintPanel();
+async function appleHomeAnswer(r){
+ ahBusy=false;
+ if(r.status===200&&AH_STATES.includes(r.body.state)){appleHome=r.body;ahError=''}
+ else ahError=AH_ERRORS[r.body?.error]||'The core is not answering; try again in a moment.';
+ await refreshAppleHome();paintPanel();
 }
-async function homebridgeRevoke(){
- if(hbBusy)return;hbBusy=true;hbAsk=false;hbCode=null;
- const r=await hueCall('/api/homebridge/revoke',{});hbBusy=false;
- if(r.status===200){homebridgeInfo=r.body;tell('Homebridge pairing revoked')}else hbError='Not revoked: the core is not answering';
- paintPanel();
+async function appleHomeMove(file){
+ if(ahBusy||!file)return;ahBusy=true;ahError='';paintPanel();
+ let r;
+ try{const res=await fetch('/api/homekit/move',{method:'POST',headers:{'Content-Type':'application/gzip'},body:file});r={status:res.status,body:await res.json().catch(()=>({}))}}
+ catch{r={status:0,body:{}}}
+ await appleHomeAnswer(r);
 }
-function seenText(at){
- if(typeof at!=='number')return 'not seen yet';
- const ago=Math.max(0,Date.now()/1000-at);
- return ago<90?'seen just now':ago<5400?'seen '+Math.round(ago/60)+' min ago':'seen '+new Date(at*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+async function appleHomeNew(){
+ if(ahBusy)return;ahBusy=true;ahError='';
+ await appleHomeAnswer(await hueCall('/api/homekit/new',{}));
 }
-function homebridgeSection(){
- const h=homebridgeInfo;if(!h)return '';
- const error=hbError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(hbError)+'</span></p>':'';
- const head=state=>'<div class="lp-section"><span>Homebridge</span><span>'+state+'</span></div>';
- const row=(name,sub,actions)=>'<div class="lp-row found"><span class="lp-glyph">'+hbGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span>'+(actions||'<span></span>')+'</div>';
- if(h.authority==='owner')return head('Off')+row('Homebridge plugin','HomeKit power is off in core.json');
- // Outside the NAS container the plugin cannot reach the core address: no code to give.
- if(h.address==null&&!h.paired)return head('Off')+row('Homebridge plugin',HB_ERRORS.network);
- if(hbAsk)return head('Paired')+confirmHtml({text:'Revoke the Homebridge pairing?',sub:'Apple Home loses the Govee lamps until the plugin pairs again',cancel:{'data-hb':'revoke-cancel'},ok:{'data-hb':'revoke-ok'},okLabel:'Revoke',cls:'lp-row lamp-row',label:'Confirm revoking'});
- if(hbCode){
-  const left=Math.max(1,Math.ceil((hbCode.expiresAt*1000-Date.now())/60000));
-  return head(h.paired?'Paired':'Pairing')+'<div class="lp-row found hb-code"><span class="lp-glyph">'+hbGlyph+'</span><span><span class="lp-name hb-code-value">'+esc(hbCode.code)+'</span><span class="lp-sub">In the plugin settings in Homebridge, enter the core address '+esc(h.address||'')+' and this code · valid '+left+' min</span></span>'+btn('New code',{'data-hb':'code'},'sm quiet')+'</div>'+error;
+function qrSvg(rows,code){
+ const n=rows.length,size=n+8;let d='';
+ rows.forEach((row,y)=>{for(let x=0;x<n;x++)if(row[x]==='1')d+='M'+(x+4)+' '+(y+4)+'h1v1h-1z'});
+ return '<svg class="ah-qr" viewBox="0 0 '+size+' '+size+'" role="img" aria-label="Apple Home setup code '+esc(code)+'" shape-rendering="crispEdges"><rect width="'+size+'" height="'+size+'" fill="#fff"/><path fill="#000" d="'+d+'"/></svg>';
+}
+function appleHomeSection(){
+ const h=appleHome;if(!h)return '';
+ const error=ahError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
+ const head=state=>'<div class="lp-section"><span>Apple Home</span><span>'+state+'</span></div>';
+ const row=(name,sub)=>'<div class="lp-row found ah-row"><span class="lp-glyph">'+ahGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span><span></span></div>';
+ if(h.state==='off')return head('Off')+row('Apple Home is off for these lamps','HomeKit power is off in core.json');
+ if(h.state==='added')return head('Added')+row('Govee lamps are in Apple Home','Rooms, scenes and automations live in the Home app');
+ if(h.state==='not-running')return head('Not running')+row("Apple Home can't reach the lamps",esc(h.reason||''));
+ if(h.state==='waiting')return head('Moving')+row('Remove the plugin from Homebridge to finish the move','The built-in bridge starts a minute after the plugin stops')+error;
+ if(h.state==='external'){
+  // The actions get a line of their own: the panel is too narrow for them beside the text.
+  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
+  return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here')+actions+error;
  }
- if(h.paired){
-  const since=typeof h.pairedAt==='number'?'Paired '+new Date(h.pairedAt*1000).toLocaleDateString(undefined,{day:'numeric',month:'short'})+' · ':'';
-  // A plugin set up by hand outside the core container keeps Revoke; no code can be issued.
-  const again=h.address!=null?btn('Code',{'data-hb':'code','data-tooltip':'Pair the plugin again'},'sm quiet'):'';
-  return head('Paired')+row('Plugin',since+seenText(h.lastSeen)+(again?'':' · '+HB_ERRORS.network),'<span class="hb-actions">'+again+btn('Revoke',{'data-hb':'revoke'},'sm')+'</span>')+error;
- }
- return head('Not paired')+row('Homebridge plugin','Pair it to switch Govee lamps from Apple Home',btn('Get code',{'data-hb':'code'},'sm'))+error;
+ return head('Not added')+row('Add the Govee lamps to Apple Home','Scan it in the Home app')
+  +'<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<span class="ah-code">'+esc(h.setupCode||'')+'</span></div>'+error;
 }
-function homebridgeClick(e){
- const b=e.target.closest('[data-hb]');if(!b)return false;e.stopPropagation();
- const action=b.dataset.hb;
- if(action==='code')homebridgeCode();
- else if(action==='revoke'){hbAsk=true;hbError='';paintPanel();$('#lamp-panel [data-hb="revoke-cancel"]')?.focus()}
- else if(action==='revoke-cancel'){hbAsk=false;paintPanel()}
- else if(action==='revoke-ok')homebridgeRevoke();
+function appleHomeClick(e){
+ const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
+ if(b.dataset.ah==='move')$('#ah-file').click();
+ else if(b.dataset.ah==='new')appleHomeNew();
  return true;
 }
 // The Sync Box is a device of one room. Another room adds it, or moves it in after a
@@ -1858,7 +1857,7 @@ function boxRoomClick(e){
  else if(action==='connect'){closePanel();openBoxCard('connect')}
  return true;
 }
-const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-hb','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-ah','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
  const active=p.contains(document.activeElement)?document.activeElement:null;
@@ -1868,7 +1867,7 @@ function paintPanel(){
   +'<div class="lp-section"><span>Lamps</span></div>'+roomRows()
   +'<div class="lp-section"><span>Furniture</span></div>'+furnitureRows()
   +(found?'<div class="lp-section" id="lp-found"><span>Found</span></div>'+found:'')
-  +boxSection()+hueSection()+homebridgeSection();
+  +boxSection()+hueSection()+appleHomeSection();
  p.scrollTop=top;
  const caret=active?.selectionStart;
  if(focusAttr){const next=p.querySelector('['+focusAttr+(focusValue?'="'+focusValue+'"':'')+']');next?.focus({preventScroll:true});if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret)}
@@ -1919,7 +1918,7 @@ function restoreLamp(id){const l=lamps.find(l=>l.id===id&&l.enabled===false);if(
 function askRemove(id){
  if(id in FURNITURE){const refusal=furnitureRefusal(id);if(refusal){tell(refusal);return}if(!furnitureHere(id))return}
  else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus()}
-function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel);refreshHomebridge().then(paintPanel)}
+function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel);refreshAppleHome().then(paintPanel)}
 function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null;clearTimeout(hueTimer);hueTimer=null}
 async function refreshDiscovery(session){
  if(panelKind!=='list'||session!==discoverySession||discoveryLoading===session)return;
@@ -2314,9 +2313,11 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
 $('#object-menu').addEventListener('click',e=>{const b=e.target.closest('[data-menu]');if(!b||b.disabled)return;e.stopPropagation();menuAction(b.dataset.menu)});
 const panel=$('#lamp-panel');
+// The backup picker lives outside the panel, which repaints while the owner chooses.
+$('#ah-file').addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';appleHomeMove(file)});
 panel.addEventListener('click',e=>{
  if(e.target.closest('[data-close]')){e.stopPropagation();closePanel();return}
- if(hueClick(e)||homebridgeClick(e)||boxRoomClick(e))return;
+ if(hueClick(e)||appleHomeClick(e)||boxRoomClick(e))return;
  const rm=e.target.closest('[data-remove]');if(rm){e.stopPropagation();askRemove(rm.dataset.remove);return}
  const furnish=e.target.closest('[data-furniture-add]');if(furnish){e.stopPropagation();addFurniture(furnish.dataset.furnitureAdd);return}
  if(e.target.closest('[data-remove-cancel]')){e.stopPropagation();const id=confirmRemove;confirmRemove=null;paintPanel();panel.querySelector('[data-list-lamp="'+id+'"]')?.focus();return}
@@ -2736,6 +2737,6 @@ $('#room-switch').addEventListener('click',e=>{e.stopPropagation();roomsOpen?clo
 store.remove('light-studio-view-v1');store.remove('light-studio-dark-scene-v1');
 applyMode(mode);render();annotateTooltips();
 connectLayout();
-// The Disconnect warning names Apple Home when the Homebridge plugin is paired.
-refreshHomebridge();
+// The Disconnect warning names Apple Home when the lamps are there.
+refreshAppleHome();
 if(!document.hidden){watchLive();refreshLive();refreshBox();}

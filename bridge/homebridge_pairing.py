@@ -31,6 +31,7 @@ STUDIO_PORT = 19881
 # the host that runs both.
 CORE_NETWORK = ipaddress.IPv4Network("172.30.250.0/29")
 RECORD = "homebridge-pairing.json"
+SEEN = "homebridge-seen.json"
 _KEY = re.compile(r"[0-9a-f]{32,128}")
 
 
@@ -55,6 +56,53 @@ def _write_private(path, text):
         except FileNotFoundError:
             pass
         raise
+
+
+def _read(path):
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def external_paired(state_dir):
+    """Whether a Homebridge plugin outside the core was paired with this core.
+
+    Light Studio pairs the plugin (``RECORD``); the container saw a plugin that
+    was set up by hand sign a request (``SEEN``). A later revocation wins.
+    """
+    record = _read(Path(state_dir) / RECORD) or {}
+    if record.get("pairedAt") is not None:
+        return True
+    seen = (_read(Path(state_dir) / SEEN) or {}).get("seen")
+    revoked = record.get("revokedAt")
+    if not isinstance(seen, (int, float)):
+        return False
+    return not isinstance(revoked, (int, float)) or seen > revoked
+
+
+def external_active(state_dir, seen, now):
+    """Whether the external plugin runs: a signed request within the quiet time,
+    after the last revocation."""
+    from homekit_bridge import QUIET
+
+    if not isinstance(seen, (int, float)) or now - seen >= QUIET:
+        return False
+    revoked = (_read(Path(state_dir) / RECORD) or {}).get("revokedAt")
+    return not isinstance(revoked, (int, float)) or seen > revoked
+
+
+def record_external(state_dir, seen):
+    """Remember the last signed request of an external plugin, also one set up by hand.
+
+    Only the container writes this file; Light Studio's pairing record stays its own.
+    """
+    path = Path(state_dir) / SEEN
+    last = (_read(path) or {}).get("seen")
+    if isinstance(last, (int, float)) and last >= seen:
+        return
+    _write_private(path, json.dumps({"version": 1, "seen": seen}) + "\n")
 
 
 def pairable(host):

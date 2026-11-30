@@ -4,8 +4,11 @@ import argparse
 import itertools
 import json
 import math
+import os
 import re
+import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -16,8 +19,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import homekit_bridge  # noqa: E402
 from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
-from homebridge_pairing import HomebridgePairing, PairingRefused  # noqa: E402
+from homebridge_pairing import HomebridgePairing, PairingRefused, external_active, external_paired  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
     BridgeError,
     Configured,
@@ -66,6 +70,22 @@ HUE_BRIDGE_ROUTES = ("/api/hue-bridge/find", "/api/hue-bridge/pair",
                      "/api/hue-bridge/cancel")
 HOMEBRIDGE_ROUTES = ("/api/homebridge/code", "/api/homebridge/pair",
                      "/api/homebridge/revoke")
+APPLE_HOME_ROUTES = ("/api/homekit/move", "/api/homekit/new")
+# A Homebridge backup without plugin folders is small; plugin data can make it larger.
+BACKUP_LIMIT = 256 * 1024 * 1024
+# A backup upload that stops sending for this long ends, and any upload at the deadline.
+UPLOAD_TIMEOUT = 60.0
+UPLOAD_DEADLINE = 600.0
+BACKUP_TYPES = ("application/gzip", "application/x-gzip", "application/octet-stream")
+
+
+def hap_reachable(address):
+    """Whether the built-in bridge accepts connections on its HAP port."""
+    try:
+        socket.create_connection((address, homekit_bridge.HAP_PORT), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
 SYNC_BOX_ROUTES = ("/api/sync-box/find", "/api/sync-box/pair", "/api/sync-box/cancel",
                    "/api/sync-box/sync", "/api/sync-box/forget")
 CANONICAL_FIELDS = ("name", "model", "shape", "zones")
@@ -433,8 +453,22 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 source_fetch=None, adapter_url="http://127.0.0.1:19880",
                 bridge_url="http://127.0.0.1", identify_post=None, calibration_post=None,
                 sync_box=None, hosts=(), lights_post=None, hue_bridge=None,
-                hue_config=None, power_post=None, pairing=None):
+                hue_config=None, power_post=None, pairing=None, homekit=None,
+                homekit_reachable=hap_reachable):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
+
+    # One staging at a time: the pending check and the staged files go together.
+    staging = threading.Lock()
+    # One backup upload at a time: at most one temporary file on the data volume.
+    uploading = threading.Lock()
+
+    def apple_home():
+        """What Light Studio shows about Apple Home, from the built-in bridge."""
+        return homekit_bridge.apple_home(
+            homekit["directory"], authority=homekit["authority"],
+            external=external_paired(state_dir),
+            active=lambda: external_active(state_dir, power_owner_status()[1], time.time()),
+            reachable=lambda: homekit_reachable(homekit["address"]))
 
     def power_owner_status():
         """(authority, last signed HomeKit request) from the adapter, or (None, None)."""
@@ -864,6 +898,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, box_status())
             if path == "/api/hue-bridge":
                 return self.respond(200, bridge.status())
+            if path == "/api/homekit" and homekit is not None:
+                return self.respond(200, apple_home())
             if path == "/api/homebridge" and pairing is not None:
                 authority, seen = power_owner_status()
                 return self.respond(200, pairing.status(seen, authority))
@@ -873,10 +909,12 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             path = urlsplit(self.path).path
             if path not in ("/api/layout", "/api/identify", "/api/power", *CALIBRATION_ROUTES,
                             *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *LIGHT_ROUTES,
-                            *ROOM_ROUTES, *HOMEBRIDGE_ROUTES):
+                            *ROOM_ROUTES, *HOMEBRIDGE_ROUTES, *APPLE_HOME_ROUTES):
                 return self.respond(405, {"error": "unsupported write route"})
             if not self.local_request():
                 return self.respond(403, {"error": "local origin required"})
+            if path == "/api/homekit/move":
+                return self.move_bridge()
             if self.headers.get_content_type() != "application/json":
                 return self.respond(415, {"error": "JSON required"})
             if path == "/api/identify":
@@ -895,6 +933,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.rooms(path.rsplit("/", 1)[1])
             if path in HOMEBRIDGE_ROUTES:
                 return self.homebridge(path.rsplit("/", 1)[1])
+            if path == "/api/homekit/new":
+                return self.new_bridge()
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 16384:
@@ -1092,6 +1132,93 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except OSError:
                 return self.respond(503, {"error": "Hue bridge unavailable"})
 
+        def move_bridge(self):
+            """Stage the plugin's bridge identity from an uploaded Homebridge backup."""
+            if homekit is None:
+                return self.respond(404, {"error": "not found"})
+            if self.headers.get_content_type() not in BACKUP_TYPES:
+                return self.respond(415, {"error": "Homebridge backup required"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                size = 0
+            if size > BACKUP_LIMIT:
+                return self.respond(413, {"error": "too-large"})
+            if size <= 0:
+                return self.respond(400, {"error": "not-a-backup"})
+            if homekit["authority"] != "homekit":
+                return self.respond(409, {"error": "off"})
+            if not uploading.acquire(blocking=False):
+                self.close_connection = True  # the body stays unread
+                return self.respond(409, {"error": "busy"})
+            try:
+                return self.receive_backup(size)
+            finally:
+                uploading.release()
+
+        def receive_backup(self, size):
+            try:
+                with staging:
+                    homekit_bridge.refuse_move(homekit["directory"])
+            except homekit_bridge.ImportRefused as refused:
+                self.close_connection = True
+                return self.respond(409, {"error": refused.code})
+            descriptor, name = tempfile.mkstemp(prefix="tmp-homebridge-backup-",
+                                                dir=state_dir)
+            previous = self.connection.gettimeout()
+            deadline = time.monotonic() + UPLOAD_DEADLINE
+            try:
+                with os.fdopen(descriptor, "wb") as upload:
+                    left = size
+                    while left:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("upload deadline")
+                        self.connection.settimeout(min(UPLOAD_TIMEOUT, remaining))
+                        chunk = self.rfile.read1(min(left, 1 << 20))
+                        if not chunk:
+                            self.close_connection = True
+                            return self.respond(400, {"error": "not-a-backup"})
+                        upload.write(chunk)
+                        left -= len(chunk)
+                self.connection.settimeout(previous)
+                with staging:
+                    homekit_bridge.stage_import(homekit["directory"], Path(name),
+                                                homekit["address"])
+            except TimeoutError:
+                self.close_connection = True
+                return self.respond(400, {"error": "not-a-backup"})
+            except homekit_bridge.ImportRefused as refused:
+                return self.respond(409, {"error": refused.code})
+            except OSError:
+                return self.respond(503, {"error": "unavailable"})
+            finally:
+                Path(name).unlink(missing_ok=True)
+            return self.respond(200, apple_home())
+
+        def new_bridge(self):
+            """Add the lamps to Apple Home as new instead of moving the plugin's bridge."""
+            if homekit is None:
+                return self.respond(404, {"error": "not found"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 256:
+                    return self.respond(413, {"error": "payload too large"})
+                if json.loads(self.rfile.read(size)) != {}:
+                    raise ValueError("Unexpected fields")
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid request"})
+            try:
+                with staging:
+                    if apple_home()["state"] != "external":
+                        return self.respond(409, {"error": "state"})
+                    homekit_bridge.stage_new(homekit["directory"], homekit["address"])
+            except homekit_bridge.ImportRefused as refused:
+                return self.respond(409, {"error": refused.code})
+            except OSError:
+                return self.respond(503, {"error": "unavailable"})
+            return self.respond(200, apple_home())
+
         def homebridge(self, action):
             if pairing is None:
                 return self.respond(404, {"error": "not found"})
@@ -1149,8 +1276,12 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
 def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
           adapter_url="http://127.0.0.1:19880", bridge_url="http://127.0.0.1",
-          hosts=(), hue_config=None, power_key_file=None):
-    """Serve until interrupted; SIGTERM handling belongs to the caller."""
+          hosts=(), hue_config=None, power_key_file=None, homekit=None):
+    """Serve until interrupted; SIGTERM handling belongs to the caller.
+
+    ``homekit`` describes the built-in HomeKit bridge: ``directory``, ``authority``
+    and ``address`` (the LAN address it advertises on).
+    """
     pairing = None
     if power_key_file is not None:
         # The plugin reaches the adapter at the same origin Light Studio uses.
@@ -1158,7 +1289,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
                                     forbidden_file=token_file, studio_port=port)
     handler = handler_for(
         Path(token_file), Path(state_dir), adapter_url=adapter_url, bridge_url=bridge_url,
-        hosts=hosts, hue_config=hue_config, pairing=pairing)
+        hosts=hosts, hue_config=hue_config, pairing=pairing, homekit=homekit)
     server = ThreadingHTTPServer((bind, port), handler)
     stop = threading.Event()
     threading.Thread(target=handler.guard.run, args=(stop,), daemon=True).start()

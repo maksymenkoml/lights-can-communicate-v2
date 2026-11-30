@@ -748,10 +748,36 @@ def registry_lights(registry, controller):
     return result
 
 
+LOOPBACK = "127.0.0.1"
+WILDCARD = ("", "0.0.0.0")
+
+
+def by_destination(bind):
+    """Whether a listener on ``bind`` also takes loopback callers (the built-in plugin)."""
+    return bind == LOOPBACK or bind in WILDCARD
+
+
+def loopback_server(bind, port, handler, homekit):
+    """A loopback listener for the built-in plugin; it serves only ``/homekit``.
+
+    A listener on loopback or on every address already holds the port on
+    loopback: it tells the built-in plugin by the destination address instead
+    (``server.by_destination``).
+    """
+    if homekit is None or by_destination(bind):
+        return None
+    server = ThreadingHTTPServer((LOOPBACK, port), handler)
+    server.local = True
+    return server
+
+
 def handler_for(controller, token, hue_proxies=None, video_output=None,
                 power_owner=None, power_token=None, service_info=None, catalog=None, preview=None,
                 power_requests=None, homekit=None, identify=None, sync_off=None,
                 calibration=None, lights=None, lan_address=None):
+    # Names this adapter process in /status: a restart that lands between two
+    # polls of the container still shows as a new process.
+    instance = secrets.token_hex(8)
     if power_owner is not None and (
         not isinstance(current_key(power_token), str) or not current_key(power_token)
         or hmac.compare_digest(current_key(power_token).encode(), token.encode())
@@ -794,11 +820,30 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 self.headers.get("X-Power-Owner-Token", "").encode(),
                 current_key(power_token).encode())
 
+        def local(self):
+            server = getattr(self, "server", None)
+            if getattr(server, "local", False):
+                return True
+            if not getattr(server, "by_destination", False):
+                return False
+            try:
+                return self.connection.getsockname()[0] == LOOPBACK
+            except (AttributeError, OSError):
+                return False
+
+        def local_only(self):
+            # The loopback listener serves only the built-in plugin.
+            return (getattr(getattr(self, "server", None), "local", False)
+                    and self.path != "/homekit")
+
         def do_GET(self):
             self.stream_keep_alive = False
             self.signed_nonce = None
+            if self.local_only():
+                return self.respond(404, {"error": "not found"})
             if self.path == "/homekit" and homekit is not None:
-                self.signed_key = signatures.verify("GET", self.path, self.headers, b"")
+                self.signed_key = signatures.verify("GET", self.path, self.headers, b"",
+                                                    local=self.local())
                 if self.signed_key is None:
                     return self.respond(403, {"error": "unauthorized"})
                 self.signed_nonce = self.headers["X-LCC-Nonce"]
@@ -832,6 +877,7 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                 result["lights"] = registry_lights(lights.registry, controller)
             if video_output is not None:
                 result["video"] = video_output.snapshot()
+            result["instance"] = instance
             if power_owner is not None:
                 result["power_owner"] = power_owner.snapshot()
                 if signatures is not None:
@@ -856,6 +902,8 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
         def do_POST(self):
             self.stream_keep_alive = False
             self.signed_nonce = None
+            if self.local_only():
+                return self.respond(404, {"error": "not found"})
             if self.path in ("/power-owner", "/homekit"):
                 # The local HomeKit authority fences the legacy remote owner.
                 if (power_owner is None or power_token is None
@@ -881,7 +929,9 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                     raise ValueError("Invalid request size")
                 raw = self.rfile.read(size)
                 if self.path == "/homekit":
-                    self.signed_key = signatures.verify("POST", self.path, self.headers, raw)
+                    self.signed_key = signatures.verify(
+                        "POST", self.path, self.headers, raw,
+                        local=self.local())
                     if self.signed_key is None:
                         return self.respond(403, {"error": "unauthorized"})
                     self.signed_nonce = self.headers["X-LCC-Nonce"]
@@ -1235,28 +1285,28 @@ def main(argv=None, service_info=None):
         restart=restart_with_new_lights,
         area=area,
         rooms=layout_store)
-    server = ThreadingHTTPServer(
-        (args.bind, args.port),
-        handler_for(
-            controller,
-            token,
-            hue_proxies,
-            video_output=video,
-            power_owner=power_owner,
-            power_token=power_token,
-            service_info=service_info,
-            catalog=catalog,
-            preview=preview,
-            power_requests=power_requests,
-            homekit=homekit,
-            identify=identify,
-            sync_off=sync_off,
-            calibration=calibration_session,
-            lights=enrollment,
-            lan_address=args.lan_address,
-        ),
+    handler = handler_for(
+        controller,
+        token,
+        hue_proxies,
+        video_output=video,
+        power_owner=power_owner,
+        power_token=power_token,
+        service_info=service_info,
+        catalog=catalog,
+        preview=preview,
+        power_requests=power_requests,
+        homekit=homekit,
+        identify=identify,
+        sync_off=sync_off,
+        calibration=calibration_session,
+        lights=enrollment,
+        lan_address=args.lan_address,
     )
-    video_thread = http_thread = None
+    server = ThreadingHTTPServer((args.bind, args.port), handler)
+    server.by_destination = by_destination(args.bind)
+    local_server = loopback_server(args.bind, args.port, handler, homekit)
+    video_thread = http_thread = local_thread = None
     video_stop = threading.Event()
 
     def publish_statuses(statuses):
@@ -1306,6 +1356,10 @@ def main(argv=None, service_info=None):
             target=server.serve_forever, daemon=True, name="adapter-http"
         )
         http_thread.start()
+        if local_server is not None:
+            local_thread = threading.Thread(target=local_server.serve_forever, daemon=True,
+                                            name="adapter-http-local")
+            local_thread.start()
         print(
             f"Live adapter on port {args.port}; {len(controller.targets)} pinned Govee; "
             + ("HomeKit power authority." if homekit is not None else "no power commands."),
@@ -1335,6 +1389,10 @@ def main(argv=None, service_info=None):
         if http_thread is not None and http_thread.is_alive():
             server.shutdown()
         server.server_close()
+        if local_server is not None:
+            if local_thread is not None and local_thread.is_alive():
+                local_server.shutdown()
+            local_server.server_close()
         if video_thread is not None and video_thread.ident is not None:
             video.lease.close()
             video_stop.set()

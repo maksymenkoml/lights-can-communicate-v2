@@ -1,5 +1,10 @@
 # homebridge-lights-can-communicate-v2
 
+The core image runs this plugin in its built-in HomeKit bridge (see
+`../docs/design/2026-11-29-built-in-homekit-bridge.md`). A separate Homebridge
+install is needed only until an existing install moves to the built-in bridge;
+the pairing below is for that install.
+
 Homebridge platform `LightsCanCommunicateV2` for the Govee lamps that the core
 drives.
 It replaces the version-specific overlay of `@homebridge-plugins/homebridge-govee`

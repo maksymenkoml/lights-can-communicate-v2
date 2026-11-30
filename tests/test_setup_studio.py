@@ -2,7 +2,9 @@ import importlib.util
 import io
 import json
 import threading
+import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -355,6 +357,202 @@ class StudioTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+
+class AppleHomeRouteTests(unittest.TestCase):
+    def setUp(self):
+        # Light Studio put bridge/ on the import path when it was loaded above.
+        import homekit_bridge
+
+        self.bridge = homekit_bridge
+        temp = TemporaryDirectory(prefix="tmp_studio_apple_home_")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.state = root / "state"
+        self.state.mkdir()
+        (self.state / "adapter-token").write_text("a" * 48 + "\n")
+        self.dir = root / "homekit"
+        self.reachable = True
+        self.homekit = {"directory": self.dir, "authority": "homekit",
+                        "address": "192.168.1.40"}
+        handler = studio.handler_for(self.state / "adapter-token", self.state,
+                                     hosts=("nas.local",), homekit=self.homekit,
+                                     homekit_reachable=lambda address: self.reachable)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.archive = root / "backup.tar.gz"
+
+    def call(self, path, body=None, data=None, content_type="application/json",
+             host="127.0.0.1", origin=None):
+        if body is not None:
+            data = json.dumps(body).encode()
+        headers = {"Content-Type": content_type, "Host": f"{host}:{self.port}"}
+        if origin:
+            headers["Origin"] = origin
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data,
+                                         method="GET" if data is None else "POST",
+                                         headers=headers)
+        try:
+            with self.opener.open(request, timeout=5) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def identity(self, paired):
+        self.bridge.create_identity(self.dir, "192.168.1.40")
+        name = json.loads((self.dir / "config.json").read_text())["bridge"]["username"]
+        (self.dir / "persist").mkdir()
+        (self.dir / "persist" / f"AccessoryInfo.{name.replace(':', '')}.json").write_text(
+            json.dumps({"pincode": "031-45-154", "setupID": "ABCD", "signSk": "cd" * 64,
+                        "pairedClients": {"x": "ab" * 32} if paired else {}}))
+
+    def external(self):
+        (self.state / "homebridge-pairing.json").write_text(
+            json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+
+    def backup(self):
+        from test_homekit_bridge import build_backup
+        build_backup(self.archive)
+        return self.archive.read_bytes()
+
+    def test_each_state(self):
+        self.assertEqual(self.call("/api/homekit"),
+                         (200, {"state": "not-running", "reason": "Starting."}))
+        self.external()
+        self.assertEqual(self.call("/api/homekit"), (200, {"state": "external"}))
+        self.identity(paired=False)
+        status, body = self.call("/api/homekit")
+        self.assertEqual((status, body["state"], body["setupCode"]),
+                         (200, "not-added", "031-45-154"))
+        self.assertEqual(len(body["qr"]), len(body["qr"][0]))
+        self.assertNotIn("setupUri", body)
+        self.reachable = False
+        self.assertEqual(self.call("/api/homekit")[1]["state"], "not-running")
+        self.homekit["authority"] = "owner"
+        self.assertEqual(self.call("/api/homekit"), (200, {"state": "off"}))
+
+    def test_homekit_never_returns_keys(self):
+        self.identity(paired=False)
+        _, body = self.call("/api/homekit")
+        self.assertNotIn("cd" * 64, json.dumps(body))
+
+    def test_move_stages_the_backup(self):
+        self.external()
+        status, body = self.call("/api/homekit/move", data=self.backup(),
+                                 content_type="application/gzip")
+        self.assertEqual((status, body), (200, {"state": "waiting"}))
+        self.assertTrue((self.dir / "staged" / "config.json").exists())
+        self.assertEqual(list(self.state.glob("tmp*")), [])  # the upload is removed
+
+    def test_move_accepts_octet_stream(self):
+        self.external()
+        status, _ = self.call("/api/homekit/move", data=self.backup(),
+                              content_type="application/octet-stream")
+        self.assertEqual(status, 200)
+
+    def test_move_refusals(self):
+        self.external()
+        self.assertEqual(self.call("/api/homekit/move", data=b"not a backup",
+                                   content_type="application/gzip"),
+                         (409, {"error": "not-a-backup"}))
+        self.identity(paired=True)
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip"),
+                         (409, {"error": "paired"}))
+        self.assertEqual(list(self.state.glob("tmp*")), [])
+
+    def test_move_too_large(self):
+        self.external()
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/homekit/move", data=b"x", method="POST",
+            headers={"Content-Type": "application/gzip", "Host": f"127.0.0.1:{self.port}",
+                     "Content-Length": str(studio.BACKUP_LIMIT + 1)})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.opener.open(request, timeout=5)
+        with caught.exception as error:
+            self.assertEqual((error.code, json.load(error)), (413, {"error": "too-large"}))
+
+    def test_move_needs_local_origin_and_a_gzip_type(self):
+        self.external()
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip",
+                                   host="evil.example")[0], 403)
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="text/plain")[0], 415)
+
+    def test_move_refused_when_homekit_is_off(self):
+        self.homekit["authority"] = "owner"
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip"),
+                         (409, {"error": "off"}))
+
+    def test_add_as_new_only_from_the_external_plugin(self):
+        self.assertEqual(self.call("/api/homekit/new", {}), (409, {"error": "state"}))
+        self.external()
+        self.assertEqual(self.call("/api/homekit/new", {}), (200, {"state": "waiting"}))
+        self.assertTrue((self.dir / "staged" / "config.json").exists())
+        self.assertEqual(self.call("/api/homekit/new", {"x": 1})[0], 400)
+
+    def raw_upload(self, length, body=b""):
+        import socket
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        connection.sendall((f"POST /api/homekit/move HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                            f"Content-Type: application/gzip\r\nContent-Length: {length}\r\n"
+                            "\r\n").encode() + body)
+        return connection
+
+    def answer(self, connection):
+        data = b""
+        while b"\r\n\r\n" not in data or not data.rstrip().endswith(b"}"):
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        connection.close()
+        head, _, body = data.partition(b"\r\n\r\n")
+        return int(head.split()[1]), json.loads(body)
+
+    def test_eligibility_is_checked_before_the_body(self):
+        self.external()
+        self.bridge.stage_new(self.dir, "192.168.1.40")
+        connection = self.raw_upload(studio.BACKUP_LIMIT)  # announced, never sent
+        self.assertEqual(self.answer(connection), (409, {"error": "pending"}))
+
+    def test_a_trickling_upload_ends_at_the_deadline(self):
+        self.external()
+        with unittest.mock.patch.object(studio, "UPLOAD_DEADLINE", 1.0):
+            connection = self.raw_upload(1000, b"x")
+            for _ in range(8):
+                time.sleep(0.25)
+                try:
+                    connection.sendall(b"x")
+                except OSError:
+                    break
+            self.assertEqual(self.answer(connection), (400, {"error": "not-a-backup"}))
+        self.assertEqual(list(self.state.glob("tmp*")), [])
+
+    def test_one_upload_at_a_time_and_a_stalled_one_ends(self):
+        self.external()
+        with unittest.mock.patch.object(studio, "UPLOAD_TIMEOUT", 1.0):
+            first = self.raw_upload(1000, b"x" * 10)
+            time.sleep(0.2)
+            second = self.raw_upload(1000, b"x" * 10)
+            self.assertEqual(self.answer(second), (409, {"error": "busy"}))
+            self.assertEqual(self.answer(first), (400, {"error": "not-a-backup"}))
+        self.assertEqual(list(self.state.glob("tmp*")), [])
+
+    def test_no_second_upload_while_a_move_waits(self):
+        self.external()
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip")[0], 200)
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip"),
+                         (409, {"error": "pending"}))
 
 
 class HomebridgeRouteTests(unittest.TestCase):

@@ -20,6 +20,10 @@ from unittest import mock
 from unittest.mock import patch
 
 from lights_can_communicate_v2_core import __version__, cli, container
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import homekit_bridge  # noqa: E402
+
 from lights_can_communicate_v2_core.config import ConfigError, load_config
 
 ENV = {"CORE_ADDRESS": "192.168.10.40", "TZ": "America/Toronto",
@@ -310,6 +314,16 @@ class BackupTests(DataFolderCase):
             self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
             self.assertEqual(
                 stat.S_IMODE((folder / "state" / "adapter-token").stat().st_mode), 0o600)
+
+    def test_a_version_change_keeps_the_homekit_bridge(self):
+        (self.data / "version").write_text("0.0.9\n")
+        (self.data / "homekit" / "persist").mkdir()
+        (self.data / "homekit" / "persist" / "AccessoryInfo.X.json").write_text("{}")
+        (self.data / "homekit" / "staged").mkdir()
+        folder = container.version_change(self.data, "0.1.0", self.stamp(1))
+        self.assertTrue((folder / "homekit" / "config.json").is_file())
+        self.assertTrue((folder / "homekit" / "persist" / "AccessoryInfo.X.json").is_file())
+        self.assertFalse((folder / "homekit" / "staged").exists())
 
     def test_tokens_outside_the_state_folder_are_copied(self):
         value = self.values()
@@ -607,7 +621,7 @@ class ChildCommandTests(DataFolderCase):
         specs = {spec.name: spec for spec in container.children(
             config, self.config_path, archive="/app/core.pyz", probe="/probe",
             gateway_dir=self.data / "missing")}
-        self.assertEqual(list(specs), ["gateway", "adapter", "studio"])
+        self.assertEqual(list(specs), ["gateway", "adapter", "studio", "homekit"])
         gateway = specs["gateway"]
         self.assertEqual(gateway.argv, ("python3", "-u", "/probe/bootstrap.py", "--docker"))
         # diyHue keeps its state in the data folder: the image has no mount to share.
@@ -626,6 +640,460 @@ class ChildCommandTests(DataFolderCase):
         for spec in specs.values():
             self.assertNotIn(cli._credential(config.token_file).decode(),
                              " ".join(spec.argv))
+
+
+
+class GatedSupervisorTests(unittest.TestCase):
+    advance = SupervisorTests.advance
+
+    def gated(self, ready):
+        clock = FakeTime()
+        started, calls = [], []
+
+        def popen(argv, env=None, cwd=None):
+            process = FakeProcess(clock)
+            started.append(process)
+            return process
+
+        def gate(running):
+            calls.append((clock(), running))
+            return ready()
+
+        spec = container.ChildSpec("homekit", ("node",), {}, ready=gate)
+        supervisor = container.Supervisor([spec], popen=popen, clock=clock, sleep=clock.sleep,
+                                          log=lambda message: None)
+        return supervisor, clock, started, calls
+
+    def test_a_closed_gate_keeps_the_child_stopped(self):
+        open_ = [False]
+        supervisor, clock, started, calls = self.gated(lambda: open_[0])
+        self.advance(supervisor, clock, 12)
+        self.assertEqual(started, [])
+        # The gate is asked at most every GATE_POLL seconds.
+        self.assertLessEqual(len(calls), 12 / container.GATE_POLL + 1)
+        open_[0] = True
+        self.advance(supervisor, clock, container.GATE_POLL + 1)
+        self.assertEqual(len(started), 1)
+
+    def test_supervisor_terminates_child_when_gate_closes(self):
+        open_ = [True]
+        supervisor, clock, started, calls = self.gated(lambda: open_[0])
+        self.advance(supervisor, clock, 1)
+        self.assertEqual(len(started), 1)
+        open_[0] = False
+        self.advance(supervisor, clock, container.GATE_POLL + 1)
+        self.assertEqual(started[0].signals, ["TERM"])
+        self.assertEqual(len(started), 1)
+        self.assertIn((calls[-1][0], False), calls)  # asked again once stopped
+        open_[0] = True
+        self.advance(supervisor, clock, container.GATE_POLL + 1)
+        self.assertEqual(len(started), 2)
+
+    def test_a_child_ignoring_terminate_is_killed_after_the_grace(self):
+        open_ = [True]
+        clock = FakeTime()
+        started = []
+
+        def popen(argv, env=None, cwd=None):
+            started.append(FakeProcess(clock, ignores_terminate=True))
+            return started[-1]
+
+        spec = container.ChildSpec("homekit", ("node",), {}, ready=lambda running: open_[0])
+        supervisor = container.Supervisor([spec], popen=popen, clock=clock, sleep=clock.sleep,
+                                          log=lambda message: None)
+        self.advance(supervisor, clock, 1)
+        open_[0] = False
+        self.advance(supervisor, clock, container.GATE_POLL + container.SHUTDOWN_GRACE + 1)
+        self.assertEqual(started[0].signals, ["TERM", "KILL"])
+
+
+class Status:
+    """The adapter's (last external request, process instance) as the gate reads it."""
+
+    def __init__(self, value=None):
+        self.value, self.instance = value, "first"
+
+    def __call__(self):
+        if isinstance(self.value, Exception):
+            raise self.value
+        return self.value, self.instance
+
+
+class BridgeTests(DataFolderCase):
+    def homekit(self):
+        return self.data / "homekit"
+
+    def state_dir(self):
+        return load_config(self.config_path).state_dir
+
+    def bridge(self):
+        return json.loads((self.homekit() / "config.json").read_text())["bridge"]
+
+    def test_children_include_homekit_only_with_homekit_authority(self):
+        config = self.prepare()
+        spec = container.children(config, self.config_path, archive="/app/core.pyz")[-1]
+        self.assertEqual(spec.name, "homekit")
+        self.assertEqual(spec.argv, (
+            "/usr/local/bin/node", "/opt/homekit/node_modules/homebridge/bin/homebridge",
+            "-Q", "--strict-plugin-resolution", "-U", str(self.homekit()),
+            "-P", "/opt/homekit/plugins"))
+        self.assertEqual(spec.cwd, str(self.homekit()))
+        self.assertIsNotNone(spec.ready)
+        value = self.values()
+        value["adapter"]["power_authority"] = "owner"
+        self.config_path.write_text(json.dumps(value))
+        config = self.prepare()
+        names = [s.name for s in container.children(config, self.config_path, archive="x")]
+        self.assertNotIn("homekit", names)
+
+    def test_light_studio_gets_the_bridge_folder(self):
+        config = self.prepare()
+        seen = {}
+
+        class Studio:
+            @staticmethod
+            def serve(*args, **kwargs):
+                seen.update(kwargs)
+
+        with patch.object(cli, "_setup_module", return_value=Studio):
+            cli._setup(config)
+        self.assertEqual(seen["homekit"], {"directory": self.homekit(),
+                                           "authority": "homekit",
+                                           "address": "192.168.10.40"})
+
+    def test_fresh_install_creates_identity(self):
+        config = self.prepare()
+        bridge = self.bridge()
+        self.assertEqual(bridge["bind"], ["192.168.10.40"])
+        credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
+        self.assertEqual(credentials["endpoint"], f"http://127.0.0.1:{config.port}")
+        self.assertEqual(credentials["token"],
+                         config.power_owner_token_file.read_text().strip())
+        # A restart keeps the identity.
+        self.prepare()
+        self.assertEqual(self.bridge(), bridge)
+
+    def test_upgrade_with_paired_plugin_waits(self):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        config = load_config(self.config_path)
+        (config.state_dir / "homebridge-pairing.json").write_text(
+            json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+        self.prepare()
+        self.assertFalse((self.homekit() / "config.json").exists())
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: 5000.0)
+        self.assertFalse(gate(False))
+
+    def test_upgrade_with_owner_authority_creates_nothing(self):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        value = self.values()
+        value["adapter"]["power_authority"] = "owner"
+        self.config_path.write_text(json.dumps(value))
+        self.prepare()
+        self.assertFalse(self.homekit().exists())
+
+    def test_address_change_updates_bind(self):
+        self.prepare()
+        before = self.bridge()
+        self.prepare(CORE_ADDRESS="192.168.10.41")
+        after = self.bridge()
+        self.assertEqual(after["bind"], ["192.168.10.41"])
+        self.assertEqual(after["username"], before["username"])
+
+    def test_gate_open_without_move(self):
+        self.prepare()
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(Exception("down")),
+                                    clock=lambda: 5000.0)
+        self.assertTrue(gate(False))
+        self.assertTrue(gate(True))
+
+    def staged_move(self, since):
+        self.prepare()
+        old = self.bridge()
+        (self.homekit() / "persist").mkdir()
+        (self.homekit() / "persist" / "AccessoryInfo.OLD.json").write_text("{}")
+        homekit_bridge.stage_new(self.homekit(), "192.168.10.40")
+        (self.homekit() / homekit_bridge.PENDING).write_text(json.dumps({"since": since}))
+        return old
+
+    def test_gate_stops_running_child_when_pending(self):
+        old = self.staged_move(1000.0)
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: 5000.0)
+        self.assertFalse(gate(True))
+        self.assertEqual(self.bridge(), old)  # nothing swapped while it runs
+
+    def test_gate_swaps_staged_only_when_stopped(self):
+        old = self.staged_move(1000.0)
+        now = [5000.0]
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: now[0])
+        self.assertFalse(gate(False))  # swapped; the adapter must stay up for QUIET first
+        now[0] += homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+        self.assertNotEqual(self.bridge()["username"], old["username"])
+        self.assertFalse((self.homekit() / "persist" / "AccessoryInfo.OLD.json").exists())
+        self.assertFalse((self.homekit() / homekit_bridge.STAGED).exists())
+        self.assertFalse((self.homekit() / homekit_bridge.PENDING).exists())
+        kept = list((self.data / "homekit-backups").iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(json.loads((kept[0] / "config.json").read_text())["bridge"], old)
+        self.assertTrue((kept[0] / "persist" / "AccessoryInfo.OLD.json").exists())
+        self.assertTrue((self.homekit() / homekit_bridge.CREDENTIALS).exists())
+
+    def test_gate_waits_for_quiet_external(self):
+        self.staged_move(1000.0)
+        now = [1030.0]
+        status = Status(1020.0)
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=status, clock=lambda: now[0])
+        self.assertFalse(gate(False))  # the move itself is younger than QUIET
+        now[0] = 1065.0
+        self.assertFalse(gate(False))  # the external plugin was seen 45 s ago
+        status.value = 1000.0
+        now[0] = 1090.0  # the adapter has answered since 1030
+        self.assertTrue(gate(False))
+        self.assertFalse((self.homekit() / homekit_bridge.PENDING).exists())
+
+    def test_gate_closed_when_adapter_unreachable(self):
+        self.staged_move(1000.0)
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(OSError("down")),
+                                    clock=lambda: 5000.0)
+        self.assertFalse(gate(False))
+        self.assertTrue((self.homekit() / homekit_bridge.PENDING).exists())
+
+
+
+class GateReviewTests(DataFolderCase):
+    """Final review: adapter restarts, credentials, a returning plugin, an interrupted swap."""
+
+    def homekit(self):
+        return self.data / "homekit"
+
+    def state_dir(self):
+        return load_config(self.config_path).state_dir
+
+    def pairing(self):
+        return container._bridge_modules()[1]
+
+    def gate(self, status, now, external=True, address="192.168.10.40"):
+        """A gate; ``external`` True writes a paired plugin, False removes any, None keeps."""
+        config = load_config(self.config_path)
+        record = config.state_dir / "homebridge-pairing.json"
+        if external is True and not record.exists():
+            record.write_text(json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+        elif external is False:
+            record.unlink(missing_ok=True)
+            (config.state_dir / "homebridge-seen.json").unlink(missing_ok=True)
+        return container.BridgeGate(
+            self.homekit(), state_dir=config.state_dir, status=status, clock=lambda: now[0],
+            credentials=container.bridge_credentials(config), address=address)
+
+    def upgrade_and_stage(self, since=1000.0):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        config = load_config(self.config_path)
+        (config.state_dir / "homebridge-pairing.json").write_text(
+            json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+        self.prepare()
+        homekit_bridge.stage_new(self.homekit(), "192.168.10.40")
+        (self.homekit() / homekit_bridge.PENDING).write_text(json.dumps({"since": since}))
+        return config
+
+    def test_gate_waits_after_an_adapter_restart(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(OSError("restarting"))
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        status.value = None  # the adapter is back and has seen nothing yet
+        now[0] = 5005.0
+        self.assertFalse(gate(False))
+        now[0] = 5005.0 + homekit_bridge.QUIET - 1
+        self.assertFalse(gate(False))
+        now[0] = 5005.0 + homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+
+    def test_an_adapter_restart_between_polls_restarts_the_quiet_time(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(4990.0)  # the old plugin calls
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        now[0] = 5100.0
+        status.value, status.instance = None, "second"  # a new adapter has seen nothing
+        self.assertFalse(gate(False))
+        now[0] = 5100.0 + homekit_bridge.QUIET - 1
+        self.assertFalse(gate(False))
+        now[0] = 5100.0 + homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+
+    def test_a_status_failure_restarts_the_quiet_time(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        now[0] = 5040.0
+        status.value = OSError("restarting")
+        self.assertFalse(gate(False))
+        status.value = None
+        now[0] = 5045.0
+        self.assertFalse(gate(False))
+        now[0] = 5045.0 + homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+
+    def test_gate_writes_credentials_before_start(self):
+        config = self.upgrade_and_stage()
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now)
+        gate(False)
+        now[0] += homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+        credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
+        self.assertEqual(credentials["token"], config.power_owner_token_file.read_text().strip())
+
+    def test_each_start_follows_a_new_power_key(self):
+        config = self.prepare()
+        now = [5000.0]
+        gate = self.gate(Status(None), now, external=False)
+        config.power_owner_token_file.write_text("c" * 64 + "\n")
+        self.assertTrue(gate(False))
+        credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
+        self.assertEqual(credentials["token"], "c" * 64)
+
+    def test_gate_closes_when_the_external_plugin_returns(self):
+        self.prepare()
+        now, status = [5000.0], Status(4995.0)
+        gate = self.gate(status, now)
+        self.assertFalse(gate(True))
+        status.value = 4995.0 - homekit_bridge.QUIET
+        now[0] += homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+        status.value = OSError("restarting")  # no evidence of the plugin: keep running
+        self.assertTrue(gate(True))
+        fresh = self.gate(Status(4999.0), now, external=False)
+        self.assertTrue(fresh(True))
+
+    def test_a_stopped_bridge_waits_for_a_steady_adapter_without_a_move(self):
+        self.prepare()
+        now, status = [5000.0], Status(OSError("starting"))
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))  # adapter not up: no start
+        status.value = None
+        now[0] = 5001.0
+        self.assertFalse(gate(False))  # just up: the old plugin may not have called yet
+        now[0] = 5001.0 + homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+
+    def test_signed_requests_record_an_external_plugin(self):
+        config = self.prepare()
+        record = config.state_dir / "homebridge-pairing.json"
+        self.assertFalse(record.exists())
+        gate = self.gate(Status(4990.0), [5000.0], external=None)
+        self.assertFalse(gate(True))
+        self.assertFalse(record.exists())  # Light Studio alone writes the pairing record
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
+
+    def test_a_paired_live_bridge_cancels_a_staged_replacement(self):
+        self.prepare()  # a new install: a fresh, unpaired identity
+        before = (self.homekit() / "config.json").read_text()
+        homekit_bridge.stage_new(self.homekit(), "192.168.10.40")
+        name = json.loads(before)["bridge"]["username"].replace(":", "")
+        (self.homekit() / "persist").mkdir(exist_ok=True)
+        (self.homekit() / "persist" / f"AccessoryInfo.{name}.json").write_text(
+            json.dumps({"pairedClients": {"x": "ab" * 32}}))  # Apple Home finished pairing
+        gate = self.gate(Status(None), [5000.0], external=False)
+        self.assertTrue(gate(False))  # the paired identity starts again
+        self.assertEqual((self.homekit() / "config.json").read_text(), before)
+        self.assertFalse((self.homekit() / homekit_bridge.STAGED).exists())
+        self.assertFalse((self.homekit() / homekit_bridge.PENDING).exists())
+
+    def test_a_recent_request_before_a_revocation_is_not_active(self):
+        config = self.prepare()
+        (config.state_dir / "homebridge-pairing.json").write_text(
+            json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
+        pairing = container._bridge_modules()[1]
+        self.assertFalse(pairing.external_active(config.state_dir, 4990.0, 5000.0))
+        self.assertTrue(pairing.external_active(config.state_dir, 4999.0, 5000.0))
+        self.assertFalse(pairing.external_active(
+            config.state_dir, 4999.0, 4999.0 + homekit_bridge.QUIET))
+        self.assertFalse(pairing.external_active(config.state_dir, None, 5000.0))
+
+    def test_a_request_before_a_revocation_does_not_count(self):
+        config = self.prepare()
+        record = config.state_dir / "homebridge-pairing.json"
+        self.pairing().record_external(config.state_dir, 4990.0)
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
+        # A revocation that lands after the observation wins.
+        record.write_text(json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
+        self.assertFalse(self.pairing().external_paired(config.state_dir))
+        self.pairing().record_external(config.state_dir, 4999.0)
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
+        self.assertEqual(json.loads(record.read_text())["revokedAt"], 4995.0)
+
+    def test_an_upgrade_without_a_record_waits_before_a_new_identity(self):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        self.prepare()  # an upgrade: the old plugin may have been set up by hand
+        self.assertFalse((self.homekit() / "config.json").exists())
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now, external=None)
+        self.assertFalse(gate(False))
+        now[0] += homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+        bridge = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        self.assertEqual(bridge["bind"], ["192.168.10.40"])
+
+    def test_an_upgrade_with_a_hand_configured_plugin_creates_no_identity(self):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        self.prepare()
+        now, status = [5000.0], Status(4999.0)
+        gate = self.gate(status, now, external=None)
+        for _ in range(3):
+            self.assertFalse(gate(False))
+            now[0] += homekit_bridge.QUIET
+            status.value = now[0] - 1
+        self.assertFalse((self.homekit() / "config.json").exists())
+
+    def test_a_swap_applies_the_current_address(self):
+        self.upgrade_and_stage()
+        now = [5000.0]
+        gate = self.gate(Status(None), now, address="192.168.10.41")
+        gate(False)
+        bridge = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        self.assertEqual(bridge["bind"], ["192.168.10.41"])
+
+    def test_an_empty_staging_folder_is_a_finished_swap(self):
+        self.upgrade_and_stage()
+        now = [5000.0]
+        gate = self.gate(Status(None), now)
+        gate(False)  # swapped
+        new = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        # Stopped after the files moved in, before the staging folder was removed.
+        (self.homekit() / homekit_bridge.STAGED).mkdir()
+        (self.homekit() / homekit_bridge.PENDING).write_text(json.dumps({"since": 1000.0}))
+        gate = self.gate(Status(None), now)
+        gate(False)
+        self.assertEqual(json.loads((self.homekit() / "config.json").read_text())["bridge"], new)
+        self.assertFalse((self.data / "homekit-backups").exists())  # nothing moved out
+
+    def test_an_interrupted_swap_finishes_without_mixing(self):
+        self.upgrade_and_stage()
+        staged = self.homekit() / homekit_bridge.STAGED
+        new = json.loads((staged / "config.json").read_text())["bridge"]
+        # The previous run moved the live files away and the staged config in, then stopped.
+        (staged / container.SWAPPING).write_text("")
+        os.replace(staged / "config.json", self.homekit() / "config.json")
+        now = [5000.0 + 10 * homekit_bridge.QUIET]
+        gate = self.gate(Status(None), now)
+        gate(False)
+        now[0] += homekit_bridge.QUIET
+        self.assertTrue(gate(False))
+        self.assertEqual(json.loads((self.homekit() / "config.json").read_text())["bridge"], new)
+        self.assertFalse(staged.exists())
 
 
 if __name__ == "__main__":

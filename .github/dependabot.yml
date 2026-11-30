@@ -18,3 +18,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+  # The Homebridge runtime and the Node image of the built-in HomeKit bridge.
+  - package-ecosystem: npm
+    directory: /homekit
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
