@@ -119,11 +119,12 @@ the first start on an existing install creates it. When a rewrite fails, the gat
 removes the old snapshot rather than keep a revoked key in it; the next save writes
 a current one.
 
-At start, when diyHue's `config.yaml` (users) is missing or empty, or diyHue renamed
+At start, when diyHue's `config.yaml` (users) is missing or blank, or diyHue renamed
 it to `.corrupt`, the gateway rebuilds the users from the snapshot through diyHue's
-own classes, and the groups get their owner back. Scenes come back when
-`scenes.yaml` is lost, and also when diyHue's loader dropped a scene of
-`scenes.yaml` because its owner, room group or lights file was lost. The gateway
+own classes, and the groups get their owner back. A lost `scenes.yaml` comes back
+from the snapshot. A scene that diyHue's loader dropped because its owner, room
+group or lights file was lost comes back from its own record in `scenes.yaml`; an
+empty `scenes.yaml` (`{}`) means no scenes. The gateway
 never merges into a file diyHue still has, and it ignores a snapshot of another
 bridge id. The first room keeps its recorded id; the bridge id, the other room
 groups, the Entertainment area and the light ids already come from project state.

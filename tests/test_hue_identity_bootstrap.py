@@ -189,6 +189,24 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.assertEqual(previous.read_text(), before)
         self.assertEqual(stat.S_IMODE(previous.stat().st_mode), 0o600)
 
+    def test_a_scene_dropped_by_the_loader_comes_back_from_its_own_file(self):
+        # The scenes file is diyHue's record; the snapshot may lack the scene (a
+        # snapshot written for a primary save that then failed).
+        seeded = self.start("seed")
+        snapshot = self.state / "hue-identity.json"
+        data = json.loads(snapshot.read_text())
+        data["scenes"] = {}
+        snapshot.write_text(json.dumps(data))
+        (self.state / "groups.yaml").unlink()
+        self.assertEqual(self.start("restored"), seeded)
+
+    def test_an_empty_scenes_file_is_not_a_lost_file(self):
+        self.start("seed")
+        (self.state / "scenes.yaml").write_text("{}\n")
+        restored = self.start("restored")
+        self.assertNotIn("Snapshot fixture", [scene[1] for scene in restored["scenes"].values()])
+        self.assertFalse((self.state / "hue-identity.prev.json").exists())
+
     def test_pairing_scenes_and_ids_survive_lost_diyhue_files(self):
         seeded = self.start("seed")
         self.assertIn("Snapshot fixture", [scene[1] for scene in seeded["scenes"].values()])

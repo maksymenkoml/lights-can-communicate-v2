@@ -94,8 +94,7 @@ config = configManager.bridgeConfig.yaml_config
 settings = config["config"]
 # Hue clients keep their pairing and scenes when diyHue's files are lost: the users
 # (config.yaml) and the scenes are rebuilt from the identity snapshot, but only from
-# a snapshot of this bridge, and never merged into a file diyHue has. diyHue's loader
-# drops a scene whose owner, group or file is gone; the scenes file says which ones.
+# a snapshot of this bridge, and never merged into a file diyHue has.
 identity = hue_identity.read(state)
 identity_files = configManager.bridgeConfig.CONFIG_FILES
 identity_lost = {resource for resource in ("config", "groups", "lights", "scenes")
@@ -378,13 +377,17 @@ room_group_ids, room_deleted = room_groups.plan(room_index["rooms"], room_owned,
 room_slots = {slot: light for slot, light in
               {**govee_slots, **hue_slots, **migrated_hue}.items() if slot in selected_slots}
 room_scene_states = room_groups.load_kept(state)
-if identity is not None:
-    # Scenes go back into their room groups before the rooms trim scene states.
+# diyHue's loader drops a scene whose owner, room group or lights it lost. The scenes
+# file still has its record, so it comes back from there; a lost scenes file comes
+# back from the snapshot. Scenes go back into their room groups before the rooms
+# trim scene states.
+scene_records = hue_identity.saved_scenes(state / identity_files["scenes"])
+if scene_records is None and identity is not None:
+    scene_records = identity["scenes"]
+if scene_records:
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
                                room_groups.room_names(layout_store))
-    restored = hue_identity.restore_scenes(
-        config, identity, Scene.Scene,
-        only=hue_identity.saved_scene_ids(state / identity_files["scenes"]))
+    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene)
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
 room_groups.apply(

@@ -162,29 +162,23 @@ def keep_previous(state):
 def _parse_yaml(path):
     """A diyHue resource file parsed once; None when it is missing, blank or unreadable."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
-        if not text.strip():
-            return None
         import yaml  # diyHue's own dependency, present in its image.
 
-        return yaml.safe_load(text)
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return None
 
 
-def saved_scene_ids(path):
-    """The scene ids in diyHue's scenes file, or None when it is lost or unreadable.
+def saved_scenes(path):
+    """The scene records in diyHue's scenes file, or None when it is lost or unreadable.
 
-    An empty mapping is diyHue's record of no scenes, not a lost file.
+    An empty mapping is diyHue's record of no scenes, not a lost file. The records have
+    the form diyHue saves and the snapshot keeps.
     """
     data = _parse_yaml(path)
-    return {str(key) for key in data} if isinstance(data, dict) else None
-
-
-def _load_yaml(path):
-    """A diyHue resource file as a mapping, or {} when it is lost or unreadable."""
-    data = _parse_yaml(path)
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return None
+    return {str(key): record for key, record in data.items() if isinstance(record, dict)}
 
 
 def restore_group_owners(config, groups_path):
@@ -194,7 +188,9 @@ def restore_group_owners(config, groups_path):
     group fails. With users it takes the recorded owner, else the first user; this
     does the same once the users are back, and without users drops the owner.
     """
-    recorded = _load_yaml(groups_path)
+    recorded = _parse_yaml(groups_path)
+    if not isinstance(recorded, dict):
+        recorded = {}
     users = config["apiUsers"]
     for key, group in list(config["groups"].items()):
         if getattr(group, "owner", False) is not None:
@@ -215,9 +211,10 @@ def group_id(snapshot, id_v1):
 
 
 def lost(path):
-    """True when a diyHue resource file is missing or holds nothing.
+    """True when a diyHue resource file is missing or blank.
 
     diyHue renames a file it cannot parse to ``.corrupt``, so that one counts as missing.
+    An empty mapping (``{}``) is what diyHue writes for no records, so it is not lost.
     """
     try:
         content = Path(path).read_text(encoding="utf-8", errors="replace").strip()
@@ -225,7 +222,7 @@ def lost(path):
         return True
     except OSError:
         return False
-    return content in ("", "{}")
+    return not content
 
 
 def restore_users(config, snapshot, api_user):
@@ -243,15 +240,15 @@ def restore_users(config, snapshot, api_user):
     return added
 
 
-def restore_scenes(config, snapshot, scene, only=None):
-    """Add the snapshot's scenes the way diyHue's loader does; return how many were added.
+def restore_scenes(config, records, scene):
+    """Add the scenes of ``records`` (``{id: record}``) that diyHue lacks, the way its
+    loader does; return how many were added.
 
-    ``only`` limits the restore to these scene ids. A scene whose group or owner is
-    gone is skipped, as diyHue skips it.
+    A scene whose group or owner is gone is skipped, as diyHue skips it.
     """
     added = 0
-    for scene_id, record in snapshot["scenes"].items():
-        if scene_id in config["scenes"] or (only is not None and scene_id not in only):
+    for scene_id, record in records.items():
+        if scene_id in config["scenes"]:
             continue
         try:
             data = copy.deepcopy(record)

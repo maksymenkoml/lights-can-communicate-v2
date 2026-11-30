@@ -25,7 +25,7 @@ from hue_identity import (  # noqa: E402
     restore_group_owners,
     restore_scenes,
     restore_users,
-    saved_scene_ids,
+    saved_scenes,
     write,
 )
 
@@ -219,23 +219,26 @@ class FileTests(unittest.TestCase):
         self.assertFalse((self.state / "hue-identity.prev.json").exists())
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
-    def test_saved_scene_ids_reads_the_scenes_file(self):
+    def test_saved_scenes_reads_the_scenes_file(self):
         resource = self.state / "scenes.yaml"
-        self.assertIsNone(saved_scene_ids(resource))
+        self.assertIsNone(saved_scenes(resource))
         resource.write_text("  \n")
-        self.assertIsNone(saved_scene_ids(resource))
+        self.assertIsNone(saved_scenes(resource))
         # diyHue writes {} after the last scene is deleted: that is the truth.
         resource.write_text("{}\n")
-        self.assertEqual(saved_scene_ids(resource), set())
-        resource.write_text("'5':\n  name: x\n'12':\n  name: y\n")
-        self.assertEqual(saved_scene_ids(resource), {"5", "12"})
+        self.assertEqual(saved_scenes(resource), {})
+        resource.write_text("'5':\n  name: x\n12:\n  name: y\n'7': bad\n")
+        self.assertEqual(saved_scenes(resource), {"5": {"name": "x"}, "12": {"name": "y"}})
         resource.write_text("- not a mapping\n")
-        self.assertIsNone(saved_scene_ids(resource))
+        self.assertIsNone(saved_scenes(resource))
+        resource.write_text("'5': [\n")
+        self.assertIsNone(saved_scenes(resource))
 
     def test_lost_means_missing_or_blank(self):
         resource = self.state / "scenes.yaml"
         self.assertTrue(lost(resource))
-        for content, expected in (("", True), ("  \n", True), ("{}\n", True),
+        # An empty mapping is what diyHue writes for no records: not lost.
+        for content, expected in (("", True), ("  \n", True), ("{}\n", False),
                                   ("'5':\n  name: x\n", False)):
             with self.subTest(content=content):
                 resource.write_text(content)
@@ -260,7 +263,7 @@ class RestoreTests(unittest.TestCase):
 
     def test_restore_group_scene_links_group_lights_owner_and_states(self):
         config = diyhue(users=[User("app-user", **USER)])
-        added = restore_scenes(config, snapshot(scenes={"5": GROUP_SCENE}), Scene)
+        added = restore_scenes(config, {"5": GROUP_SCENE}, Scene)
         self.assertEqual(added, 1)
         scene = config["scenes"]["5"]
         self.assertEqual(scene.data["id_v1"], "5")
@@ -275,7 +278,7 @@ class RestoreTests(unittest.TestCase):
         config = diyhue(users=[User("app-user", **USER)])
         record = {**GROUP_SCENE, "type": "LightScene", "lights": ["2", "9"]}
         del record["group"]
-        restore_scenes(config, snapshot(scenes={"7": record}), Scene)
+        restore_scenes(config, {"7": record}, Scene)
         lights = config["scenes"]["7"].data["lights"]
         self.assertEqual([light() for light in lights], [config["lights"]["2"]])
 
@@ -283,13 +286,13 @@ class RestoreTests(unittest.TestCase):
         config = diyhue(users=[User("app-user", **USER)],
                         scenes={"5": Scene({"id_v1": "5", "record": None})})
         kept = config["scenes"]["5"]
-        added = restore_scenes(config, snapshot(scenes={
+        added = restore_scenes(config, {
             "5": GROUP_SCENE,
             "6": {**GROUP_SCENE, "group": "42"},
             "7": {**GROUP_SCENE, "owner": "gone"},
             "8": {**GROUP_SCENE, "type": "GroupScene", "lights": "bad"},
             "9": GROUP_SCENE,
-        }), Scene)
+        }, Scene)
         self.assertEqual(added, 2)
         self.assertIs(config["scenes"]["5"], kept)
         self.assertEqual(sorted(config["scenes"]), ["5", "8", "9"])
@@ -321,16 +324,6 @@ class RestoreTests(unittest.TestCase):
         restore_group_owners(config, Path("missing-groups.yaml"))
         self.assertFalse(hasattr(config["groups"]["1"], "owner"))
 
-    def test_restore_can_be_limited_to_listed_scenes(self):
-        config = diyhue(users=[User("app-user", **USER)])
-        added = restore_scenes(config, snapshot(scenes={"5": GROUP_SCENE, "6": GROUP_SCENE}),
-                               Scene, only={"6", "8"})
-        self.assertEqual(added, 1)
-        self.assertEqual(sorted(config["scenes"]), ["6"])
-        # An empty scenes file lists no scene, so none comes back.
-        self.assertEqual(restore_scenes(config, snapshot(scenes={"7": GROUP_SCENE}), Scene,
-                                        only=set()), 0)
-
     def test_a_broken_record_skips_only_that_scene(self):
         config = diyhue(users=[User("app-user", **USER)])
 
@@ -342,9 +335,9 @@ class RestoreTests(unittest.TestCase):
                     raise IndexError("palette")
                 super().__init__(data)
 
-        added = restore_scenes(config, snapshot(scenes={
+        added = restore_scenes(config, {
             "5": {**GROUP_SCENE, "name": "broken"}, "6": GROUP_SCENE,
-            "7": {**GROUP_SCENE, "name": "odd"}}), Picky)
+            "7": {**GROUP_SCENE, "name": "odd"}}, Picky)
         self.assertEqual(added, 1)
         self.assertEqual(sorted(config["scenes"]), ["6"])
 
