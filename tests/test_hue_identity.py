@@ -28,7 +28,6 @@ from hue_identity import (  # noqa: E402
     restore_users,
     saved_scenes,
     set_aside_unloadable_settings,
-    unloadable_settings,
     write,
 )
 
@@ -238,9 +237,9 @@ class FileTests(unittest.TestCase):
         self.assertIsNone(saved_scenes(resource))
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
-    def test_unloadable_settings_are_what_diyhue_cannot_start_with(self):
+    def test_only_settings_diyhue_cannot_start_with_are_set_aside(self):
         resource = self.state / "config.yaml"
-        self.assertFalse(unloadable_settings(resource))  # A missing file starts defaults.
+        moved = self.state / "config.yaml.lost"
         # diyHue reads swversion and apiversion at start and walks a whitelist it finds.
         good = "swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n"
         for content, expected in (("{}\n", True), ("  \n", True), ("- a\n", True),
@@ -252,8 +251,11 @@ class FileTests(unittest.TestCase):
                                   ("swversion: 1978545030\napiversion: 1.78.0\n", False),
                                   (good, False)):
             with self.subTest(content=content):
+                moved.unlink(missing_ok=True)
                 resource.write_text(content)
-                self.assertEqual(unloadable_settings(resource), expected)
+                set_aside_unloadable_settings(resource)
+                self.assertEqual(moved.exists(), expected)
+                self.assertEqual(resource.exists(), not expected)
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
     def test_users_are_lost_without_a_loadable_whitelist(self):
@@ -270,19 +272,6 @@ class FileTests(unittest.TestCase):
     def test_set_aside_ignores_a_missing_settings_file(self):
         set_aside_unloadable_settings(self.state / "config.yaml")
         self.assertEqual(list(self.state.iterdir()), [])
-
-    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
-    def test_set_aside_moves_only_an_unloadable_settings_file(self):
-        resource = self.state / "config.yaml"
-        for kept in ("swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n",
-                     "swversion: '1978545030'\napiversion: 1.78.0\nname: Office\n"):
-            resource.write_text(kept)
-            set_aside_unloadable_settings(resource)
-            self.assertEqual(resource.read_text(), kept)
-        resource.write_text("{}\n")
-        set_aside_unloadable_settings(resource)
-        self.assertFalse(resource.exists())
-        self.assertEqual((self.state / "config.yaml.lost").read_text(), "{}\n")
 
     def test_lost_means_missing_or_blank(self):
         resource = self.state / "scenes.yaml"

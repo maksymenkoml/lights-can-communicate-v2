@@ -241,28 +241,23 @@ def _loadable(data):
     return True
 
 
-def unloadable_settings(path):
-    """True when diyHue's settings file (``config.yaml``) exists but diyHue cannot start
-    with it: blank, unparsable, ``{}`` or without the settings its loader reads."""
-    return os.path.lexists(path) and not _loadable(_parse_yaml(path))
-
-
 def lost_users(path):
     """True when the users in diyHue's settings file are lost: the file is missing,
     unloadable, or has no whitelist (diyHue always writes one, even empty)."""
     data = _parse_yaml(path)
-    return not (_loadable(data) and isinstance(data.get("whitelist"), dict))
+    return not (_loadable(data) and "whitelist" in data)
 
 
 def set_aside_unloadable_settings(path):
-    """Rename an unloadable settings file to ``<name>.lost``.
+    """Rename a settings file (``config.yaml``) that diyHue cannot load to ``<name>.lost``.
 
-    diyHue cannot start with it; without the file it starts with its defaults, and
+    diyHue cannot start with a blank, unparsable or ``{}`` file, or one without the
+    settings its loader reads; without the file it starts with its defaults, and
     the users come back from the snapshot. A loadable file stays, even without its
     whitelist, so its other settings are kept. Call it before diyHue loads its config.
     """
     path = Path(path)
-    if not unloadable_settings(path):
+    if not os.path.lexists(path) or _loadable(_parse_yaml(path)):
         return
     try:
         os.replace(path, path.with_name(path.name + ".lost"))
