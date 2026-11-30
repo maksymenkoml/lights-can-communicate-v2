@@ -16,6 +16,18 @@ from types import FunctionType
 logging.disable(logging.CRITICAL)
 sys.path.insert(0, "/opt/hue-emulator")
 
+from hue_contract import CONTRACT  # noqa: E402
+from hue_runtime_guard import GUARD_EXIT, check, report  # noqa: E402
+
+# Stop before any diyHue import when the runtime no longer has every name the
+# bridge modules patch (see hue_contract); Light Studio reads the reason.
+runtime_problems = check(CONTRACT["patch_points"], "/opt/hue-emulator")
+report(os.environ.get("CONFIG_PATH") or None, runtime_problems)
+if runtime_problems:
+    for problem in runtime_problems:
+        print(f"Hue runtime changed: {problem}", file=sys.stderr)
+    sys.exit(GUARD_EXIT)
+
 from hue_events import install_event_journal, install_event_route  # noqa: E402
 
 # Capture publication before configManager loads Hue object modules and their

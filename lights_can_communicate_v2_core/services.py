@@ -26,6 +26,7 @@ GATEWAY_MODULES = (
     "govee_models",
     "virtual_lights",
     "hue_contract",
+    "hue_runtime_guard",
 )
 
 
