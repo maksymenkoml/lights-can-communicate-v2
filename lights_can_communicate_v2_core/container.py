@@ -600,7 +600,7 @@ class BridgeGate:
         self.credentials = credentials or (lambda: None)
         self.address = address
         self.state_dir = state_dir
-        self.bridge = _bridge_modules()[0]
+        self.bridge, self.pairing = _bridge_modules()
         # Since when the adapter answers without a break: its memory of the
         # external plugin starts empty at each adapter start.
         self.up_since = None
@@ -681,10 +681,9 @@ class BridgeGate:
             seen, self.up_since = None, None  # no evidence either way
         else:
             self.up_since = now if self.up_since is None else self.up_since
-        pairing = _bridge_modules()[1]
         if seen is not None:
-            pairing.record_external(self.state_dir, seen)
-        recent = pairing.external_active(self.state_dir, seen, now)
+            self.pairing.record_external(self.state_dir, seen)
+        recent = self.pairing.external_active(self.state_dir, seen, now)
         # The adapter forgets the external plugin at each start: only a steady
         # adapter shows that the old bridge is silent.
         quiet = (self.up_since is not None and now - self.up_since >= self.bridge.QUIET
@@ -695,7 +694,7 @@ class BridgeGate:
             (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
             _log("the HomeKit bridge move is complete")
             return self._open()
-        external = pairing.external_paired(self.state_dir)
+        external = self.pairing.external_paired(self.state_dir)
         if running:
             if external and recent:
                 _log("the Homebridge plugin answers again; stopping the HomeKit bridge")
