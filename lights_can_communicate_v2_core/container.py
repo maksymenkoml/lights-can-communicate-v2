@@ -74,7 +74,6 @@ NODE = "/usr/local/bin/node"
 HOMEBRIDGE = "/opt/homekit/node_modules/homebridge/bin/homebridge"
 PLUGINS = "/opt/homekit/plugins"
 # A move finishes once the external plugin has been silent this long.
-QUIET = 60.0
 SWAPPING = ".swapping"
 POLL = 0.2
 
@@ -595,13 +594,15 @@ class BridgeGate:
     """
 
     def __init__(self, directory, status, clock=time.time, backups=None,
-                 credentials=None, external=None, address=None, seen=None):
+                 credentials=None, external=None, address=None, seen=None, active=None):
         self.directory, self.status, self.clock = Path(directory), status, clock
         self.backups = Path(backups) if backups else self.directory.parent / HOMEKIT_BACKUPS
         self.credentials = credentials or (lambda: None)
         self.external = external or (lambda: False)
         self.address = address
         self.seen = seen or (lambda when: None)
+        self.active = active or (lambda seen, now: seen is not None
+                                 and now - seen < self.bridge.QUIET)
         self.bridge = _bridge_modules()[0]
         # Since when the adapter answers without a break: its memory of the
         # external plugin starts empty at each adapter start.
@@ -626,6 +627,12 @@ class BridgeGate:
         if not any(staged.iterdir()):
             # Stopped after the files moved in, before the folder was removed.
             staged.rmdir()
+            return
+        if not marker.exists() and self.bridge.bridge_state(self.directory)["paired"]:
+            # Apple Home finished pairing the live identity after the move was staged.
+            shutil.rmtree(staged)
+            (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
+            _log("the HomeKit bridge was added to Apple Home; the staged identity is dropped")
             return
         if not marker.exists():
             names = ("config.json", "persist", "accessories")
@@ -670,6 +677,7 @@ class BridgeGate:
             return False
         if since is not None:
             self._swap()
+            since = self._pending_since()  # None when the move was dropped
         try:
             seen = self.status()
         except Exception:
@@ -678,13 +686,13 @@ class BridgeGate:
             self.up_since = now if self.up_since is None else self.up_since
         if seen is not None:
             self.seen(seen)
-        recent = seen is not None and now - seen < QUIET
+        recent = self.active(seen, now)
         # The adapter forgets the external plugin at each start: only a steady
         # adapter shows that the old bridge is silent.
-        quiet = (self.up_since is not None and now - self.up_since >= QUIET
+        quiet = (self.up_since is not None and now - self.up_since >= self.bridge.QUIET
                  and not recent)
         if since is not None:
-            if now - since < QUIET or not quiet:
+            if now - since < self.bridge.QUIET or not quiet:
                 return False
             (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
             _log("the HomeKit bridge move is complete")
@@ -718,6 +726,13 @@ def bridge_external(config):
     def external():
         return _bridge_modules()[1].external_paired(config.state_dir)
     return external
+
+
+def bridge_active(config):
+    """Whether a signed external request is recent and newer than the last revocation."""
+    def active(seen, now):
+        return _bridge_modules()[1].external_active(config.state_dir, seen, now)
+    return active
 
 
 def bridge_seen(config):
@@ -768,7 +783,8 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
             ready=BridgeGate(homekit, adapter_seen(config),
                              credentials=bridge_credentials(config),
                              external=bridge_external(config),
-                             address=config.gateway.lan_ip, seen=bridge_seen(config))))
+                             address=config.gateway.lan_ip, seen=bridge_seen(config),
+                             active=bridge_active(config))))
     return specs
 
 

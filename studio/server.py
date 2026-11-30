@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import homekit_bridge  # noqa: E402
 from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
-from homebridge_pairing import HomebridgePairing, PairingRefused, external_paired  # noqa: E402
+from homebridge_pairing import HomebridgePairing, PairingRefused, external_active, external_paired  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
     BridgeError,
     Configured,
@@ -76,8 +76,6 @@ BACKUP_LIMIT = 256 * 1024 * 1024
 # A backup upload that stops sending for this long ends, and any upload at the deadline.
 UPLOAD_TIMEOUT = 60.0
 UPLOAD_DEADLINE = 600.0
-# An external plugin that signed a request this recently runs (the gate's quiet time).
-EXTERNAL_ACTIVE = 60.0
 BACKUP_TYPES = ("application/gzip", "application/x-gzip", "application/octet-stream")
 
 
@@ -466,11 +464,10 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
     def apple_home():
         """What Light Studio shows about Apple Home, from the built-in bridge."""
-        seen = power_owner_status()[1]
         return homekit_bridge.apple_home(
             homekit["directory"], authority=homekit["authority"],
             external=external_paired(state_dir),
-            active=seen is not None and time.time() - seen < EXTERNAL_ACTIVE,
+            active=lambda: external_active(state_dir, power_owner_status()[1], time.time()),
             reachable=lambda: homekit_reachable(homekit["address"]))
 
     def power_owner_status():

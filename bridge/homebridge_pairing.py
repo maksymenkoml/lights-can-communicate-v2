@@ -82,6 +82,17 @@ def external_paired(state_dir):
     return not isinstance(revoked, (int, float)) or seen > revoked
 
 
+def external_active(state_dir, seen, now):
+    """Whether the external plugin runs: a signed request within the quiet time,
+    after the last revocation."""
+    from homekit_bridge import QUIET
+
+    if not isinstance(seen, (int, float)) or now - seen >= QUIET:
+        return False
+    revoked = (_read(Path(state_dir) / RECORD) or {}).get("revokedAt")
+    return not isinstance(revoked, (int, float)) or seen > revoked
+
+
 def record_external(state_dir, seen):
     """Remember the last signed request of an external plugin, also one set up by hand.
 

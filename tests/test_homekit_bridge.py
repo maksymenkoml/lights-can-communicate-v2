@@ -360,9 +360,14 @@ class ImportTests(unittest.TestCase):
         self.identity_backup(accessories='{"not": "a list"}')
         self.refused("no-identity")
 
-    def test_import_bounds_decoded_objects(self):
-        many = "[" + ",".join(["{}"] * (homekit_bridge.OBJECT_LIMIT + 1)) + "]"
-        self.identity_backup(accessories=many)
+    def test_import_bounds_decoded_containers(self):
+        for item in ("{}", "[]"):
+            with self.subTest(item=item):
+                many = "[" + ",".join([item] * (homekit_bridge.OBJECT_LIMIT + 1)) + "]"
+                self.identity_backup(accessories=many)
+                self.refused("too-large")
+        duplicates = "{" + ",".join(['"a": [[]]'] * homekit_bridge.OBJECT_LIMIT) + "}"
+        self.identity_backup(cache=duplicates)
         self.refused("too-large")
 
     def test_tar_metadata_counts_against_the_limits(self):
@@ -412,8 +417,24 @@ class AppleHomeTests(unittest.TestCase):
     accessory_info = BridgeFolderTests.accessory_info
 
     def state(self, authority="homekit", external=False, reachable=True, active=False):
-        return homekit_bridge.apple_home(self.dir, authority=authority, external=external,
-                                         reachable=lambda: reachable, active=active)
+        asked = []
+
+        def is_active():
+            asked.append(True)
+            return active
+
+        state = homekit_bridge.apple_home(self.dir, authority=authority, external=external,
+                                          reachable=lambda: reachable, active=is_active)
+        self.asked_active = bool(asked)
+        return state
+
+    def test_activity_is_checked_only_for_an_unpaired_bridge(self):
+        homekit_bridge.create_identity(self.dir, ADDRESS)
+        self.accessory_info(paired=True)
+        self.state(active=True)
+        self.assertFalse(self.asked_active)
+        self.state(authority="owner")
+        self.assertFalse(self.asked_active)
 
     def test_a_running_external_plugin_offers_the_move_over_an_unpaired_bridge(self):
         homekit_bridge.create_identity(self.dir, ADDRESS)

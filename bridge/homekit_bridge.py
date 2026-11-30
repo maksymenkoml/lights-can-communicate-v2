@@ -29,14 +29,17 @@ BRIDGE_NAME = "Lights Can Communicate"
 PLATFORM_NAME = "Lights Can Communicate v2"
 TRIVIAL_PINS = ("12345678", "87654321")
 BACKUP_ROOT = "storage/"
-MEMBER_LIMIT = 4 * 1024 * 1024
+MEMBER_LIMIT = 1024 * 1024
 USERNAME = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 PIN = re.compile(r"\d{3}-\d{2}-\d{3}")
 ARCHIVE_LIMIT = 2 * 1024 * 1024 * 1024
 # Tar metadata of one member (long names, PAX records); Homebridge writes little.
 METADATA_LIMIT = 64 * 1024
-# JSON objects in one identity file: a child bridge of lamps has a few hundred.
+# JSON objects and arrays in one identity file: a child bridge of lamps has a few hundred.
 OBJECT_LIMIT = 100_000
+# An external plugin that signed a request this recently still runs; the
+# built-in bridge waits this long after the adapter starts and after a move.
+QUIET = 60.0
 SIGN_SK = re.compile(r"[0-9a-f]{128}")
 SIGN_PK = re.compile(r"[0-9a-f]{64}")
 
@@ -312,17 +315,14 @@ def stage_import(directory, archive, core_address):
 
 
 def _bounded_json(text):
-    """Decode JSON, refusing a file with more than ``OBJECT_LIMIT`` objects."""
-    count = 0
+    """Decode JSON, refusing a file with more than ``OBJECT_LIMIT`` objects and arrays.
 
-    def counted(pairs):
-        nonlocal count
-        count += 1
-        if count > OBJECT_LIMIT:
-            raise ImportRefused("too-large")
-        return dict(pairs)
-
-    return json.loads(text, object_pairs_hook=counted)
+    The count runs before decoding (brackets inside strings count too), so the
+    decoder never builds more containers than that, duplicate keys included.
+    """
+    if text.count("{") + text.count("[") > OBJECT_LIMIT:
+        raise ImportRefused("too-large")
+    return json.loads(text)
 
 
 def _identifiers(cache):
@@ -349,12 +349,12 @@ def stage_new(directory, core_address):
 NOT_RUNNING = "See the container log."
 
 
-def apple_home(directory, *, authority, external, reachable, active=False):
+def apple_home(directory, *, authority, external, reachable, active=lambda: False):
     """The Apple Home state Light Studio shows, from the bridge's own files.
 
     ``external`` tells whether a Homebridge plugin outside the core was paired;
-    ``active`` whether it signed a request recently (it keeps the built-in
-    bridge stopped); ``reachable`` checks that the bridge answers on its HAP port.
+    ``active()`` whether it signed a request recently (it keeps the built-in
+    bridge stopped); ``reachable()`` checks that the bridge answers on its HAP port.
     """
     if authority != "homekit":
         return {"state": "off"}
@@ -366,7 +366,7 @@ def apple_home(directory, *, authority, external, reachable, active=False):
         # the adapter has been up for a while.
         return {"state": "external"} if external else {"state": "not-running",
                                                        "reason": "Starting."}
-    if active and not state["paired"]:
+    if not state["paired"] and active():
         # The plugin runs and was found after the container made a fresh identity.
         return {"state": "external"}
     if not reachable():
