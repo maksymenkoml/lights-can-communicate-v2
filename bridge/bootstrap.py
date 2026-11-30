@@ -36,6 +36,7 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 import hue_parity  # noqa: E402
+from hue_refusals import Refusals, refusal  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
 # with its defaults and the users come back from the snapshot.
@@ -751,6 +752,36 @@ def scene_power_request():
                  or request.remote_addr == "127.0.0.1"))
 
 
+# Requests outside the contract are logged as unsupported; with enforcement on, an
+# unsupported write from a Hue client gets a Hue error and never reaches diyHue.
+hue_refusals = Refusals(CONTRACT)
+hue_enforce = os.environ.get("PROBE_HUE_ENFORCE") == "true"
+
+
+def request_key():
+    parts = request.path.split("/")
+    if len(parts) > 2 and parts[1] == "api":
+        return parts[2]
+    return request.headers.get("hue-application-key")
+
+
+# Registered first: a refused write runs no other hook.
+@app.before_request
+def refuse_unsupported():
+    rule = request.url_rule.rule if request.url_rule is not None else None
+    arguments = request.view_args or {}
+    g.hue_unsupported = not hue_refusals.supported(rule, request.method, arguments)
+    # The bridge's own user is project traffic, not a Hue client.
+    if (not hue_enforce or not hue_refusals.refused(rule, request.method, arguments)
+            or request_key() == api_key):
+        return None
+    g.hue_refused = True
+    body, status = refusal(request.path, request.method)
+    response = jsonify(body)
+    response.status_code = status
+    return response
+
+
 @app.before_request
 def record_revocation():
     """Record a pairing removal before diyHue acknowledges it (see hue_identity.revoke).
@@ -858,9 +889,11 @@ def record_request(response):
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
         parts[2] = "<key>"
     payload = request.get_json(silent=True)
+    # A refused write never reached diyHue: no power or feedback bookkeeping.
+    refused = g.get("hue_refused", False)
     if getattr(g, "scene_edited", False) and response.status_code == 200:
         configManager.bridgeConfig.save_config(backup=False, resource="scenes")
-    if power_requests is not None:
+    if power_requests is not None and not refused:
         try:
             power_requests.after_request(request.method, request.path, response.status_code,
                                          payload, response.get_json(silent=True),
@@ -871,7 +904,7 @@ def record_request(response):
                         if request.path.startswith("/api/")
                         else jsonify({"errors": [error], "data": []}))
             response.status_code = 503
-    if power_feedback is not None:
+    if power_feedback is not None and not refused:
         power_feedback.after_request(request.method, request.path, response.status_code, payload)
     event = {
         "time": time.time(),
@@ -881,6 +914,10 @@ def record_request(response):
         "fields": sorted(payload) if isinstance(payload, dict) else [],
         "user_agent": request.headers.get("User-Agent", ""),
     }
+    if g.get("hue_unsupported", False):
+        event["unsupported"] = True
+    if refused:
+        event["refused"] = True
     with (state / "requests.jsonl").open("a") as stream:
         stream.write(json.dumps(event) + "\n")
     if hue_capture is not None:

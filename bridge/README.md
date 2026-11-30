@@ -98,6 +98,12 @@ Routes that a tested client uses:
 | POST | `/probe/link` | project | `tests/test_restart_recovery_bootstrap.py` |
 | GET | `/probe/status` | project | `tests/test_restart_recovery_bootstrap.py` |
 
+Requests supported on a route that is otherwise not:
+
+| Method | Request | Owner | Evidence |
+| --- | --- | --- | --- |
+| DELETE | `/api/<key>/config/whitelist/<user>` | diyhue, recorded by the project | `tests/test_hue_identity_bootstrap.py` |
+
 Other served routes pass to diyHue unchanged and are not part of the support
 claim. A served route that is missing from the contract, or a contract route that
 is no longer served, fails the isolated diyHue tests. Rows are the methods a view
@@ -138,7 +144,30 @@ kept as `state/hue-identity.prev.json`. The TLS certificate is not part of the s
 
 To remove a pairing, delete the API user through the bridge (v1
 `DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
-the pairings back from the snapshot.
+the pairings back from the snapshot. diyHue answers that delete before its
+debounced save, so the gateway first records the removed user in
+`state/hue-revoked.json` (mode 0600, SHA-256 digests of the user names, never the
+keys). At every start it removes a recorded user that `config.yaml` or the snapshot
+still holds, and that user's rooms and scenes pass to the bridge's own user, as
+diyHue's delete passes them on. When the record cannot be written (or an existing
+record cannot be read), the delete gets a Hue error 901 with status 503, diyHue does
+not run it and the key stays valid; an unreadable record is kept for the owner to
+inspect.
+
+### Refusals
+
+Every request that the contract does not support (no supported route and no
+supported request above) is logged in `state/requests.jsonl` with
+`"unsupported": true` and, by default, passes to diyHue as before. With
+`gateway.hue_enforce` on in `core.json`, an unsupported write (`PUT`, `POST`,
+`DELETE`) from a Hue client gets a Hue error instead and never reaches diyHue: on
+v1 an error list with type 4 and the address without the key, on v2 status 405
+with `errors`. The log marks it `"refused": true`. Reads always pass. Requests with
+the bridge's own key are project traffic and are never refused.
+
+Keep enforcement off until an owner capture session and a period of observe logs
+show which writes the Hue app and the Sync Box send; those become supported (with
+evidence) first.
 
 ### Parity suite
 

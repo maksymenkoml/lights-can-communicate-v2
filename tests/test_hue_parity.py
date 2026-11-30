@@ -45,12 +45,14 @@ def first_difference(expected, actual, path="$"):
     return None if expected == actual else (path, expected, actual)
 
 
-def replay(fixture, capture=None):
+def replay(fixture, capture=None, enforce=None):
     """The normalized result of a flow.
 
     With ``capture`` True or False the gateway runs with that capture setting, and the
     result comes with the capture file (None when absent), the bridge's keys, tokens
-    and id at the end of the flow, and the file mode.
+    and id at the end of the flow, and the file mode. With ``enforce`` True or False
+    the gateway runs with that refusal setting, and the result comes with the request
+    log.
     """
     with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
         state = Path(directory) / "state"
@@ -61,9 +63,14 @@ def replay(fixture, capture=None):
              str(fixture), str(result)],
             capture_output=True, text=True, timeout=120, cwd=state,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
-                 "PROBE_HUE_CAPTURE": "true" if capture else "false"})
+                 "PROBE_HUE_CAPTURE": "true" if capture else "false",
+                 "PROBE_HUE_ENFORCE": "true" if enforce else "false"})
         if process.returncode != 0:
             raise AssertionError(f"{fixture.name}: replay failed\n{process.stderr[-2500:]}")
+        if enforce is not None:
+            log = [json.loads(line) for line in
+                   (state / "requests.jsonl").read_text().splitlines()]
+            return json.loads(result.read_text()), log
         if capture is None:
             return json.loads(result.read_text())
         path = state / "hue-capture.jsonl"
@@ -272,3 +279,65 @@ class CaptureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
+                     "Requires the pinned public diyHue image")
+class RefusalTests(unittest.TestCase):
+    LIGHT = "/clip/v2/resource/light/<light:/lights/1>"
+    # diyHue deletes a light that a running Entertainment area still lists, then
+    # cannot list its resources; a missing scene shows the refusal without that.
+    SCENE = "/clip/v2/resource/scene/00000000-0000-4000-8000-000000000000"
+
+    def flow(self, enforce):
+        app = {"hue-application-key": "<key:1>"}
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "unsupported-writes.json"
+            fixture.write_text(json.dumps({
+                "flow": "unsupported-writes", "source": "synthetic",
+                "keys": {"<key:3>": "probe"}, "steps": [
+                    {"request": {"method": "POST", "path": "/probe/link",
+                                 "headers": {"X-Probe-Token": "<probe-token>"}}},
+                    {"request": {"method": "POST", "path": "/api/",
+                                 "body": {"devicetype": "<client>"}}},
+                    {"request": {"method": "PUT", "path": self.LIGHT, "headers": app,
+                                 "body": {"on": {"on": True}}}},
+                    {"request": {"method": "PUT", "path": "/api/<key:1>/lights/1/state",
+                                 "body": {"on": False}}},
+                    {"request": {"method": "GET", "path": self.LIGHT, "headers": app}},
+                    {"request": {"method": "DELETE", "path": self.SCENE, "headers": app}},
+                    # The bridge's own user is project traffic, never refused.
+                    {"request": {"method": "PUT", "path": "/api/<key:3>/lights/2/state",
+                                 "body": {"on": False}}}]}))
+            result, log = replay(fixture, enforce=enforce)
+        steps = [step["response"] for step in result["steps"]]
+        return steps, [event for event in log if event["path"] != "/clip/v2/resource"]
+
+    def test_with_enforcement_unsupported_writes_are_refused_and_change_nothing(self):
+        steps, log = self.flow(enforce=True)
+        self.assertEqual(steps[3]["body"][0]["error"]["type"], 4)
+        self.assertEqual(steps[3]["body"][0]["error"]["address"], "/lights/1/state")
+        self.assertTrue(steps[4]["body"]["data"][0]["on"]["on"])
+        self.assertEqual(steps[5]["status"], 405)
+        # The replay records the unknown id in the answer as a new one.
+        self.assertEqual(steps[5]["body"]["errors"][0]["description"],
+                         "method, DELETE, not available for resource, "
+                         "/clip/v2/resource/scene/<new:1>")
+        self.assertIn("success", json.dumps(steps[6]["body"]))
+        refused = [(event["method"], event["path"]) for event in log if event.get("refused")]
+        self.assertEqual(refused, [("PUT", "/api/<key>/lights/1/state"), ("DELETE", self.SCENE)])
+
+    def test_without_enforcement_unsupported_requests_are_only_logged(self):
+        steps, log = self.flow(enforce=False)
+        self.assertIn("success", json.dumps(steps[3]["body"]))
+        self.assertFalse(steps[4]["body"]["data"][0]["on"]["on"])
+        self.assertFalse(any(event.get("refused") for event in log))
+        unsupported = [(event["method"], event["path"].split("/")[1])
+                       for event in log if event.get("unsupported")]
+        self.assertIn(("PUT", "api"), unsupported)
+        self.assertIn(("DELETE", "clip"), unsupported)
+        self.assertNotEqual(steps[5]["status"], 405)
+        supported = [event for event in log if event["method"] == "POST"
+                     and event["path"] == "/api/"]
+        self.assertTrue(supported)
+        self.assertNotIn("unsupported", supported[0])

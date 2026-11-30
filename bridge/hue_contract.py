@@ -546,3 +546,13 @@ CONTRACT["patch_points"] += [
      "params": None, "why": "Replaced to refuse physical output."}
     for name in PROTOCOLS
 ]
+
+# Requests that are supported although their generic route is not: they match the
+# route and these view arguments (see hue_refusals).
+CONTRACT["supported_requests"] = [
+    {"method": "DELETE",
+     "rule": "/api/<string:username>/<string:resource>/<string:resourceid>/<string:param>/",
+     "view_args": {"resource": "config", "resourceid": "whitelist"},
+     "path": "/api/<key>/config/whitelist/<user>",
+     "evidence": "tests/test_hue_identity_bootstrap.py"},
+]
