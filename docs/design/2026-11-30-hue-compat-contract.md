@@ -89,17 +89,19 @@ this work; the checks built here are what a later replacement must pass.
 
 ### 1. Contract
 
-`bridge/hue-contract.json` (machine-readable) and a "Supported clients and
+`bridge/hue_contract.py`, a plain JSON-compatible dict shipped with the gateway
+modules (machine-readable; the release copies only Python gateway modules), and a "Supported clients and
 API" section in `bridge/README.md` (human-readable), kept in step by a test.
 
 - `runtime`: image digest (single source; a test checks that `Dockerfile`,
-  `config.py`, `bridge/compose.yaml` and the evidence name the same digest),
+  `config.py` and `bridge/compose.yaml` name the same digest; evidence files keep
+  the image they were taken with),
   Python version, image creation date, diyHue commit if it can be
   established, else `"unknown"`.
 - `declared`: `apiversion`, `swversion`, `modelid` as set by the bootstrap.
 - `clients`: tested Hue app version and platform, Sync Box model and firmware,
   each with the date and the evidence file of the live check.
-- `routes`: method and path pattern for each served v1/v2 route, `owner`
+- `routes`: one row per served Flask rule and method, `owner`
   (`diyhue` or `project`), `write` (true for state-changing methods) and
   `supported` (true only for routes that a tested client uses, with the
   evidence: a fixture or a recorded request log). Served and supported are
