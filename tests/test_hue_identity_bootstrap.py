@@ -87,6 +87,14 @@ def fixture_request(g):
         result = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}").get_json()
         assert "success" in json.dumps(result), result
         persist(g)
+    elif phase in ("revoke", "revoke-refused"):
+        # The owner removes the app's pairing; the bridge stops before diyHue's
+        # debounced save, so config.yaml and the snapshot still hold the key.
+        user = next(name for name, user in config["apiUsers"].items()
+                    if user.name == "Hue#iPhone")
+        response = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}")
+        (state / f"response-{phase}.json").write_text(json.dumps(
+            {"status": response.status_code, "body": response.get_json()}))
     (state / f"facts-{phase}.json").write_text(json.dumps(facts(g)))
 
 def fixture_main(g):
@@ -168,6 +176,46 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
                 (self.state / name).unlink()
                 self.assertEqual(self.start("restored"), seeded)
                 self.assertEqual(self.start("again"), seeded)
+
+    def app_user(self, facts):
+        return next(name for name, user in facts["users"].items() if user["name"] == "Hue#iPhone")
+
+    def test_an_acknowledged_revocation_holds_after_a_stop_before_the_save(self):
+        for lost in (None, "config.yaml"):
+            with self.subTest(lost=lost):
+                self.state = Path(tempfile.mkdtemp(prefix="state-", dir=self.folder.name))
+                seeded = self.start("seed")
+                user = self.app_user(seeded)
+                self.start("revoke")
+                response = json.loads((self.state / "response-revoke.json").read_text())
+                self.assertIn("success", json.dumps(response["body"]))
+                # Nothing saved the delete: diyHue's files and the snapshot keep the key.
+                self.assertIn(user, (self.state / "config.yaml").read_text())
+                self.assertIn(user, (self.state / "hue-identity.json").read_text())
+                if lost:
+                    (self.state / lost).unlink()
+                again = self.start("again")
+                self.assertNotIn(user, again["users"])
+                self.assertNotIn(user, (self.state / "config.yaml").read_text())
+                self.assertNotIn(user, (self.state / "hue-identity.json").read_text())
+                self.assertNotIn(user, (self.state / "hue-revoked.json").read_text())
+                # The user's scene stays, owned by the bridge's own user.
+                scene = [value for value in again["scenes"].values()
+                         if value[1] == "Snapshot fixture"]
+                self.assertEqual(len(scene), 1)
+                self.assertNotEqual(scene[0][2], user)
+
+    def test_a_revocation_that_cannot_be_recorded_is_refused(self):
+        seeded = self.start("seed")
+        user = self.app_user(seeded)
+        (self.state / "hue-revoked.json").write_text("not json")
+        refused = self.start("revoke-refused")
+        response = json.loads((self.state / "response-revoke-refused.json").read_text())
+        self.assertEqual(response["status"], 503)
+        self.assertEqual(response["body"][0]["error"]["type"], 901)
+        self.assertNotIn(user, json.dumps(response["body"]))
+        self.assertIn(user, refused["users"])
+        self.assertIn(user, self.start("again")["users"])
 
     def test_a_lost_scenes_file_keeps_the_room_scene_states(self):
         seeded = self.start("seed")

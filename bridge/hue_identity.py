@@ -11,6 +11,7 @@ groups, the Entertainment area and the light ids already come from project state
 """
 
 import copy
+import hashlib
 import json
 import os
 import stat
@@ -23,6 +24,12 @@ from pathlib import Path
 SNAPSHOT_FILE = "hue-identity.json"
 # The snapshot as it was before a start that found lost diyHue files.
 PREVIOUS_FILE = "hue-identity.prev.json"
+# Revoked API users, as SHA-256 digests of their user names: the record of a whitelist
+# delete that holds even when diyHue's config.yaml or the snapshot still has the user.
+REVOKED_FILE = "hue-revoked.json"
+REVOKED_LIMIT = 10000
+# diyHue's own list of resources whose objects a deleted user's ownership passes from.
+OWNED = ("lights", "groups", "scenes", "rules", "resourcelinks", "schedules", "sensors")
 VERSION = 1
 LIMIT = 4 * 1024 * 1024
 # The saves that can change users ("config") or scenes.
@@ -286,11 +293,12 @@ def restore_users(config, snapshot, api_user):
     return added
 
 
-def restore_scenes(config, records, scene):
+def restore_scenes(config, records, scene, revoked=(), heir=None):
     """Add the scenes of ``records`` (``{id: record}``) that diyHue lacks, the way its
     loader does; return how many were added.
 
-    A scene whose group or owner is gone is skipped, as diyHue skips it.
+    A scene whose group or owner is gone is skipped, as diyHue skips it; one whose
+    owner was revoked (its digest is in ``revoked``) passes to ``heir``.
     """
     added = 0
     for scene_id, record in records.items():
@@ -308,9 +316,12 @@ def restore_scenes(config, records, scene):
             else:
                 data["lights"] = [weakref.ref(config["lights"][light])
                                   for light in data["lights"] if light in config["lights"]]
-            if data["owner"] not in config["apiUsers"]:
+            if heir is not None and _digest(data["owner"]) in revoked:
+                data["owner"] = heir
+            elif data["owner"] in config["apiUsers"]:
+                data["owner"] = config["apiUsers"][data["owner"]]
+            else:
                 continue
-            data["owner"] = config["apiUsers"][data["owner"]]
             restored = scene(data)
             for light, light_state in data["lightstates"].items():
                 if light in config["lights"]:
@@ -378,3 +389,63 @@ def install(bridge_config, state):
         return original(backup=backup, resource=resource, blocking=blocking)
 
     bridge_config.save_config = save_config
+
+
+_revocations = threading.Lock()
+
+
+def _digest(username):
+    return hashlib.sha256(username.encode()).hexdigest()
+
+
+def revoked(state):
+    """The digests of revoked API users; an empty set without a record, None when the
+    record exists but cannot be read (it is kept for the owner to inspect)."""
+    path = Path(state) / REVOKED_FILE
+    if not os.path.lexists(path):
+        return set()
+    content = _read_bytes(path)
+    try:
+        data = json.loads(content) if content is not None else None
+    except (ValueError, RecursionError):
+        data = None
+    if (not isinstance(data, dict) or data.get("version") != VERSION
+            or not isinstance(data.get("revoked"), list)
+            or not all(isinstance(item, str) and len(item) == 64 for item in data["revoked"])):
+        _note("revocation record unreadable")
+        return None
+    return set(data["revoked"])
+
+
+def revoke(state, username):
+    """Record ``username`` as revoked before diyHue deletes it; False when the record
+    could not be written (or an existing record cannot be read)."""
+    with _revocations:
+        digests = revoked(state)
+        if digests is None:
+            return False
+        digests.add(_digest(username))
+        if len(digests) > REVOKED_LIMIT:
+            _note("revocation not recorded: over the record limit")
+            return False
+        content = (json.dumps({"version": VERSION, "revoked": sorted(digests)}) + "\n").encode()
+        try:
+            _replace(Path(state) / REVOKED_FILE, content)
+        except OSError as error:
+            _note(f"revocation not recorded: {type(error).__name__}")
+            return False
+        return True
+
+
+def drop_revoked(config, digests, heir):
+    """Remove the API users whose digest is in ``digests``; like diyHue's whitelist
+    delete, their objects pass to ``heir``. Return the removed user names."""
+    dropped = [name for name in config["apiUsers"] if _digest(name) in digests]
+    users = {id(config["apiUsers"][name]) for name in dropped}
+    for resource in OWNED:
+        for item in config.get(resource, {}).values():
+            if id(getattr(item, "owner", None)) in users:
+                item.owner = heir
+    for name in dropped:
+        del config["apiUsers"][name]
+    return dropped

@@ -359,6 +359,15 @@ if include_entertainment:
 if api_key not in config["apiUsers"]:
     config["apiUsers"][api_key] = ApiUser.ApiUser(
         api_key, "LightsCanCommunicateV2Probe#selftest", None)
+# A removed pairing stays removed: diyHue acknowledges a whitelist delete before its
+# debounced save, so config.yaml or the snapshot may still hold a revoked key. Its
+# objects pass to the bridge's own user, as diyHue's delete passes them on; the start
+# save below writes the files without it.
+revoked_users = hue_identity.revoked(state)
+if revoked_users:
+    dropped = hue_identity.drop_revoked(config, revoked_users, config["apiUsers"][api_key])
+    if dropped:
+        print(f"Hue identity: removed {len(dropped)} revoked API users", file=sys.stderr)
 # With its users file lost, diyHue loaded the groups without an owner.
 if "config" in identity_lost:
     hue_identity.restore_group_owners(config, state / identity_files["groups"])
@@ -398,7 +407,9 @@ room_names = room_groups.room_names(layout_store)
 if scene_records:
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
                                room_names)
-    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene)
+    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene,
+                                           revoked=revoked_users or (),
+                                           heir=config["apiUsers"][api_key])
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
 room_groups.apply(
@@ -738,6 +749,32 @@ def scene_power_request():
             and arguments.get("resource") == "groups" and arguments.get("param") == "action"
             and (arguments.get("username") in config["apiUsers"]
                  or request.remote_addr == "127.0.0.1"))
+
+
+@app.before_request
+def record_revocation():
+    """Record a pairing removal before diyHue acknowledges it (see hue_identity.revoke).
+
+    diyHue answers a v1 whitelist delete before it saves; the record makes the removal
+    hold after a stop before that save, and after a restore from the snapshot. When
+    it cannot be written, the delete is refused and the key stays valid.
+    """
+    arguments = request.view_args or {}
+    if not (request.method == "DELETE" and arguments.get("resource") == "config"
+            and arguments.get("resourceid") == "whitelist"):
+        return None
+    users = config["apiUsers"]
+    # Only a delete diyHue would carry out; any other gets diyHue's own answer.
+    if arguments.get("param") not in users or (arguments.get("username") not in users
+                                               and request.remote_addr != "127.0.0.1"):
+        return None
+    if hue_identity.revoke(state, arguments["param"]):
+        return None
+    response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
+                                   "description": "The pairing removal could not be "
+                                                  "recorded; try again"}}])
+    response.status_code = 503
+    return response
 
 
 # Registered before remember_power_state, so that the snapshot follows the wait.

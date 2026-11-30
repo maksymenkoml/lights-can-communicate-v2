@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import weakref
 from pathlib import Path
 
@@ -15,8 +16,10 @@ sys.path.insert(0, str(ROOT / "bridge"))
 
 import hue_identity  # noqa: E402
 from hue_identity import (  # noqa: E402
+    REVOKED_FILE,
     SNAPSHOT_FILE,
     capture,
+    drop_revoked,
     group_id,
     install,
     keep_previous,
@@ -26,6 +29,8 @@ from hue_identity import (  # noqa: E402
     restore_group_owners,
     restore_scenes,
     restore_users,
+    revoke,
+    revoked,
     saved_scenes,
     set_aside_unloadable_settings,
     write,
@@ -336,6 +341,16 @@ class RestoreTests(unittest.TestCase):
         self.assertIs(config["scenes"]["5"], kept)
         self.assertEqual(sorted(config["scenes"]), ["5", "8", "9"])
 
+    def test_a_scene_of_a_revoked_user_comes_back_owned_by_the_heir(self):
+        heir = User("probe", "selftest", None)
+        config = diyhue(users=[heir])
+        with tempfile.TemporaryDirectory(prefix="tmp_revoked-") as folder:
+            revoke(folder, "app-user")
+            added = restore_scenes(config, {"5": GROUP_SCENE}, Scene,
+                                   revoked=revoked(folder), heir=heir)
+        self.assertEqual(added, 1)
+        self.assertIs(config["scenes"]["5"].data["owner"], heir)
+
     def test_group_owners_lost_with_the_users_file_get_a_user_again(self):
         # diyHue loads groups with owner None when it has no users; saving them fails.
         config = diyhue(users=[User("probe", "selftest", None), User("app-user", **USER)])
@@ -379,6 +394,61 @@ class RestoreTests(unittest.TestCase):
             "7": {**GROUP_SCENE, "name": "odd"}}, Picky)
         self.assertEqual(added, 1)
         self.assertEqual(sorted(config["scenes"]), ["6"])
+
+
+class Owned:
+    def __init__(self, owner):
+        self.owner = owner
+
+
+class RevocationTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="tmp_revoked-")
+        self.state = Path(self.folder.name)
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_a_revocation_is_recorded_as_a_digest_only(self):
+        self.assertEqual(revoked(self.state), set())
+        self.assertTrue(revoke(self.state, "a" * 32))
+        self.assertTrue(revoke(self.state, "hueess-key"))
+        path = self.state / REVOKED_FILE
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertNotIn("a" * 32, path.read_text())
+        self.assertNotIn("hueess-key", path.read_text())
+        self.assertEqual(len(revoked(self.state)), 2)
+        self.assertTrue(revoke(self.state, "a" * 32))
+        self.assertEqual(len(revoked(self.state)), 2)
+
+    def test_a_failed_write_reports_the_revocation_as_not_recorded(self):
+        with unittest.mock.patch("hue_identity._replace", side_effect=OSError(28, "No space")):
+            self.assertFalse(revoke(self.state, "a" * 32))
+        self.assertEqual(revoked(self.state), set())
+
+    def test_an_unreadable_record_is_kept_and_refuses_new_revocations(self):
+        path = self.state / REVOKED_FILE
+        path.write_text("not json")
+        self.assertIsNone(revoked(self.state))
+        self.assertFalse(revoke(self.state, "a" * 32))
+        self.assertEqual(path.read_text(), "not json")
+
+    def test_revoked_users_leave_and_their_objects_pass_to_the_heir(self):
+        app, kept, heir = User("a" * 32, "Hue#iPhone", "AB" * 16), User("b" * 32, "Sync", None), \
+            User("c" * 32, "probe", None)
+        config = diyhue(users=[app, kept, heir])
+        scene, other = Owned(app), Owned(kept)
+        config["scenes"] = {"s1": scene, "s2": other}
+        config["groups"]["1"].owner = app
+        config["groups"]["0"].owner = kept
+        self.assertTrue(revoke(self.state, app.username))
+        dropped = drop_revoked(config, revoked(self.state), heir)
+        self.assertEqual(dropped, [app.username])
+        self.assertEqual(sorted(config["apiUsers"]), [kept.username, heir.username])
+        self.assertIs(scene.owner, heir)
+        self.assertIs(config["groups"]["1"].owner, heir)
+        self.assertIs(other.owner, kept)
+        self.assertIs(config["groups"]["0"].owner, kept)
 
 
 class Bridge:
