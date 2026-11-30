@@ -10,6 +10,7 @@ group it creates again the id the Hue clients know. The bridge id, the other roo
 groups, the Entertainment area and the light ids already come from project state.
 """
 
+import copy
 import json
 import os
 import stat
@@ -55,25 +56,38 @@ def capture(config):
     }
 
 
-def write(state, snapshot):
-    """Replace the snapshot atomically, owner-only; a failure is reported, not raised."""
-    path = Path(state) / SNAPSHOT_FILE
+def _replace(path, content):
+    """Write ``content`` to ``path`` atomically and owner-only."""
+    # A new, exclusive file: a link planted in the state folder is never followed.
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
-        # A new, exclusive file: a link planted in the state folder is never followed.
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + SNAPSHOT_FILE + ".")
-        try:
-            with os.fdopen(handle, "w") as stream:
-                os.fchmod(stream.fileno(), 0o600)
-                json.dump(snapshot, stream, sort_keys=True)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        with os.fdopen(handle, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def write(state, snapshot):
+    """Replace the snapshot; return False after a reported failure.
+
+    A snapshot that ``read`` would reject (over ``LIMIT``) is not written.
+    """
+    path = Path(state) / SNAPSHOT_FILE
+    content = (json.dumps(snapshot, sort_keys=True) + "\n").encode()
+    if len(content) > LIMIT:
+        _note("snapshot not written: over the size limit")
+        return False
+    try:
+        _replace(path, content)
     except OSError as error:
         _note(f"snapshot not written: {type(error).__name__}")
+        return False
+    return True
 
 
 def _valid_user(user):
@@ -97,11 +111,10 @@ def _valid(data):
                     for name, record in data["scenes"].items()))
 
 
-def read(state):
-    """The snapshot, or None when it is missing, not a regular file, too large or invalid."""
+def _read_bytes(path):
+    """The bytes of a regular file up to ``LIMIT`` + 1, or None."""
     try:
-        handle = os.open(Path(state) / SNAPSHOT_FILE,
-                         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
@@ -115,7 +128,13 @@ def read(state):
     finally:
         if handle is not None:
             os.close(handle)
-    if len(content) > LIMIT:
+    return content
+
+
+def read(state):
+    """The snapshot, or None when it is missing, not a regular file, too large or invalid."""
+    content = _read_bytes(Path(state) / SNAPSHOT_FILE)
+    if content is None or len(content) > LIMIT:
         return None
     try:
         data = json.loads(content)
@@ -125,37 +144,46 @@ def read(state):
 
 
 def keep_previous(state):
-    """Move the snapshot aside before a start with lost files rewrites it.
+    """Copy the snapshot aside before a start with lost files rewrites it.
 
     The restore may skip a record (a scene of a gone group, a snapshot of another
-    bridge); the previous snapshot keeps it for a manual recovery.
+    bridge); the copy keeps it for a manual recovery. The snapshot itself stays, so
+    an interrupted start still finds it.
     """
-    path = Path(state) / SNAPSHOT_FILE
+    content = _read_bytes(Path(state) / SNAPSHOT_FILE)
+    if content is None:
+        return
     try:
-        if stat.S_ISREG(os.lstat(path).st_mode):
-            os.replace(path, Path(state) / PREVIOUS_FILE)
-    except OSError:
-        pass
+        _replace(Path(state) / PREVIOUS_FILE, content)
+    except OSError as error:
+        _note(f"previous snapshot not kept: {type(error).__name__}")
+
+
+def _parse_yaml(path):
+    """A diyHue resource file parsed once; None when it is missing, blank or unreadable."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        if not text.strip():
+            return None
+        import yaml  # diyHue's own dependency, present in its image.
+
+        return yaml.safe_load(text)
+    except Exception:
+        return None
 
 
 def saved_scene_ids(path):
-    """The scene ids in diyHue's scenes file, or None when it is lost or unreadable."""
-    if lost(path):
-        return None
-    data = _load_yaml(path)
-    return {str(key) for key in data} if data else None
+    """The scene ids in diyHue's scenes file, or None when it is lost or unreadable.
+
+    An empty mapping is diyHue's record of no scenes, not a lost file.
+    """
+    data = _parse_yaml(path)
+    return {str(key) for key in data} if isinstance(data, dict) else None
 
 
 def _load_yaml(path):
     """A diyHue resource file as a mapping, or {} when it is lost or unreadable."""
-    if lost(path):
-        return {}
-    try:
-        import yaml  # diyHue's own dependency, present in its image.
-
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    data = _parse_yaml(path)
     return data if isinstance(data, dict) else {}
 
 
@@ -226,7 +254,7 @@ def restore_scenes(config, snapshot, scene, only=None):
         if scene_id in config["scenes"] or (only is not None and scene_id not in only):
             continue
         try:
-            data = json.loads(json.dumps(record))
+            data = copy.deepcopy(record)
             data["id_v1"] = scene_id
             if data["type"] == "GroupScene":
                 if data["group"] not in config["groups"]:
@@ -261,13 +289,22 @@ def install(bridge_config, state):
     original = bridge_config.save_config
 
     def save_config(backup=False, resource="all", blocking=False):
-        result = original(backup=backup, resource=resource, blocking=blocking)
+        # The snapshot goes first: a stop between the two writes then leaves it ahead
+        # of diyHue's files, never behind with a revoked key or a deleted scene.
         if not backup and resource in SAVED:
-            try:
-                with _lock:
-                    write(state, capture(bridge_config.yaml_config))
-            except Exception as error:  # The save itself already succeeded.
-                _note(f"snapshot not captured: {type(error).__name__}")
-        return result
+            with _lock:
+                try:
+                    written = write(state, capture(bridge_config.yaml_config))
+                except Exception as error:  # Never fail diyHue's own save.
+                    _note(f"snapshot not captured: {type(error).__name__}")
+                    written = False
+                if not written:
+                    # A stale snapshot could bring a revoked key back; the next save
+                    # writes a current one.
+                    try:
+                        (Path(state) / SNAPSHOT_FILE).unlink(missing_ok=True)
+                    except OSError as error:
+                        _note(f"stale snapshot not removed: {type(error).__name__}")
+        return original(backup=backup, resource=resource, blocking=blocking)
 
     bridge_config.save_config = save_config

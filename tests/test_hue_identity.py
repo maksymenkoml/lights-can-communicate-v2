@@ -144,6 +144,14 @@ class FileTests(unittest.TestCase):
         self.assertEqual(target.read_text(), "keep")
         self.assertFalse(self.path.is_symlink())
 
+    def test_an_oversized_snapshot_is_not_written(self):
+        write(self.state, snapshot())
+        before = self.path.read_text()
+        record = {**GROUP_SCENE, "appdata": {"data": "x" * hue_identity.LIMIT}}
+        write(self.state, snapshot(scenes={"5": record}))
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(sorted(item.name for item in self.state.iterdir()), [SNAPSHOT_FILE])
+
     def test_write_to_an_unwritable_folder_reports_and_returns(self):
         missing = self.state / "gone"
         write(missing, snapshot())  # must not raise
@@ -187,16 +195,20 @@ class FileTests(unittest.TestCase):
         self.path.write_text(json.dumps(data))
         self.assertEqual(read(self.state), data)
 
-    def test_keep_previous_moves_the_snapshot_aside(self):
+    def test_keep_previous_copies_the_snapshot_and_keeps_it(self):
+        # An interrupted start must still find the snapshot for the next attempt.
         write(self.state, snapshot())
         before = self.path.read_text()
         keep_previous(self.state)
         previous = self.state / "hue-identity.prev.json"
         self.assertEqual(previous.read_text(), before)
+        self.assertEqual(self.path.read_text(), before)
         self.assertEqual(stat.S_IMODE(previous.stat().st_mode), 0o600)
-        self.assertFalse(self.path.exists())
+        self.path.unlink()
         keep_previous(self.state)  # Nothing to keep: the earlier one stays.
         self.assertEqual(previous.read_text(), before)
+        self.assertEqual(sorted(item.name for item in self.state.iterdir()),
+                         ["hue-identity.prev.json"])
 
     def test_keep_previous_leaves_a_link_alone(self):
         target = self.state / "elsewhere"
@@ -210,8 +222,11 @@ class FileTests(unittest.TestCase):
     def test_saved_scene_ids_reads_the_scenes_file(self):
         resource = self.state / "scenes.yaml"
         self.assertIsNone(saved_scene_ids(resource))
-        resource.write_text("{}\n")
+        resource.write_text("  \n")
         self.assertIsNone(saved_scene_ids(resource))
+        # diyHue writes {} after the last scene is deleted: that is the truth.
+        resource.write_text("{}\n")
+        self.assertEqual(saved_scene_ids(resource), set())
         resource.write_text("'5':\n  name: x\n'12':\n  name: y\n")
         self.assertEqual(saved_scene_ids(resource), {"5", "12"})
         resource.write_text("- not a mapping\n")
@@ -312,6 +327,9 @@ class RestoreTests(unittest.TestCase):
                                Scene, only={"6", "8"})
         self.assertEqual(added, 1)
         self.assertEqual(sorted(config["scenes"]), ["6"])
+        # An empty scenes file lists no scene, so none comes back.
+        self.assertEqual(restore_scenes(config, snapshot(scenes={"7": GROUP_SCENE}), Scene,
+                                        only=set()), 0)
 
     def test_a_broken_record_skips_only_that_scene(self):
         config = diyhue(users=[User("app-user", **USER)])
@@ -387,15 +405,38 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(bridge.save_config(), "saved")
         self.assertFalse(self.path.exists())
 
-    def test_a_failing_save_writes_nothing(self):
-        bridge = Bridge(diyhue())
+    def test_the_snapshot_is_written_before_diyhue_saves(self):
+        # A stop between the two writes then never leaves a revoked key or a deleted
+        # scene in the snapshot while diyHue's file has dropped it.
+        config = diyhue(users=[User("app-user", **USER)])
+        bridge = Bridge(config)
+        seen = []
 
-        def broken(**kwargs):
+        def save(**kwargs):
+            seen.append(read(self.state))
             raise OSError("disk")
-        bridge.save_config = broken
+        bridge.save_config = save
         install(bridge, self.state)
         with self.assertRaises(OSError):
-            bridge.save_config()
+            bridge.save_config(resource="config")
+        self.assertEqual(seen[0]["users"], {"app-user": USER})
+
+    def test_a_failed_snapshot_write_removes_the_stale_snapshot(self):
+        config = diyhue(users=[User("app-user", **USER), User("probe", "selftest", None)])
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        bridge.save_config()
+        self.assertIn("app-user", read(self.state)["users"])
+        del config["apiUsers"]["app-user"]  # Revoked.
+        original = hue_identity.tempfile.mkstemp
+
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+        hue_identity.tempfile.mkstemp = full
+        try:
+            self.assertEqual(bridge.save_config(resource="config"), "saved")
+        finally:
+            hue_identity.tempfile.mkstemp = original
         self.assertFalse(self.path.exists())
 
     def test_concurrent_saves_leave_one_complete_file(self):

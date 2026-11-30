@@ -100,7 +100,6 @@ identity = hue_identity.read(state)
 identity_files = configManager.bridgeConfig.CONFIG_FILES
 identity_lost = {resource for resource in ("config", "groups", "lights", "scenes")
                  if hue_identity.lost(state / identity_files[resource])}
-saved_scenes = hue_identity.saved_scene_ids(state / identity_files["scenes"])
 if identity_lost:
     hue_identity.keep_previous(state)
 if identity is not None and identity["bridgeid"] != settings["bridgeid"]:
@@ -383,7 +382,9 @@ if identity is not None:
     # Scenes go back into their room groups before the rooms trim scene states.
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
                                room_groups.room_names(layout_store))
-    restored = hue_identity.restore_scenes(config, identity, Scene.Scene, only=saved_scenes)
+    restored = hue_identity.restore_scenes(
+        config, identity, Scene.Scene,
+        only=hue_identity.saved_scene_ids(state / identity_files["scenes"]))
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
 room_groups.apply(

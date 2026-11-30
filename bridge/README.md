@@ -113,9 +113,11 @@ supervisor keeps it stopped until the container starts again. Light Studio shows
 
 The Hue app and the Sync Box keep their pairing and scenes when diyHue's files are
 lost. `state/hue-identity.json` (mode 0600, it holds the client keys) mirrors the
-API users, the saved scenes and each group's id. The gateway rewrites it after every
-diyHue save of users or scenes, so a deleted user or scene leaves it too, and the
-first start on an existing install creates it.
+API users, the saved scenes and each group's id. The gateway rewrites it just before
+every diyHue save of users or scenes, so a deleted user or scene leaves it too, and
+the first start on an existing install creates it. When a rewrite fails, the gateway
+removes the old snapshot rather than keep a revoked key in it; the next save writes
+a current one.
 
 At start, when diyHue's `config.yaml` (users) is missing or empty, or diyHue renamed
 it to `.corrupt`, the gateway rebuilds the users from the snapshot through diyHue's
@@ -125,8 +127,8 @@ own classes, and the groups get their owner back. Scenes come back when
 never merges into a file diyHue still has, and it ignores a snapshot of another
 bridge id. The first room keeps its recorded id; the bridge id, the other room
 groups, the Entertainment area and the light ids already come from project state.
-Before a start with lost files rewrites the snapshot, the earlier one is kept as
-`state/hue-identity.prev.json`. The TLS certificate is not part of the snapshot.
+Before a start with lost files rewrites the snapshot, a copy of the earlier one is
+kept as `state/hue-identity.prev.json`. The TLS certificate is not part of the snapshot.
 
 To remove a pairing, delete the API user through the bridge (v1
 `DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
