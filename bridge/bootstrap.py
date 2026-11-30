@@ -893,8 +893,6 @@ def capture_exchange(response, payload):
         if masked is None or size + len(answer or b"") > hue_parity.EXCHANGE_LIMIT:
             return
         sent, echoes = masked
-        if payload is not None:
-            sent["body"] = payload
         received = {"status": response.status_code, "mimetype": response.mimetype}
         if answer is not None:
             text = answer.decode("utf-8", "replace")
@@ -904,10 +902,12 @@ def capture_exchange(response, payload):
                 received["body"] = text
         normalizer.add_secrets(secrets)
         normalizer.add_private(capture_clients())
-        capture.record({"kind": "exchange", "time": time.time(),
-                        # Echoes are masked in the answer only: the request's route and
-                        # body stay as sent (its keys are masked above).
-                        "request": normalizer.normalize(sent),
+        # Echoes of a rejected key are masked in the bodies, never in the route (its
+        # key segment and header are masked above).
+        recorded = normalizer.normalize(sent)
+        if payload is not None:
+            recorded["body"] = normalizer.normalize(payload, local=echoes)
+        capture.record({"kind": "exchange", "time": time.time(), "request": recorded,
                         "response": normalizer.normalize(received, local=echoes)})
     except OverflowError:
         # A session that names too many ids ends its capture; requests go on.

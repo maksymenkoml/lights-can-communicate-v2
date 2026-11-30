@@ -221,6 +221,20 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(exchange["request"]["path"], f"/clip/v2/resource/{segment}")
         self.assertEqual(exchange["request"]["headers"]["hue-application-key"], "<key:unknown>")
 
+    def test_a_rejected_key_repeated_in_the_body_is_masked_there_too(self):
+        foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "body-key.json"
+            fixture.write_text(json.dumps({"flow": "body-key", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "headers": {"hue-application-key": foreign},
+                             "body": {"devicetype": "x", "username": foreign}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        self.assertNotIn(foreign, recorded)
+        exchange = [json.loads(line) for line in recorded.splitlines()][2]
+        self.assertEqual(exchange["request"]["body"]["username"], "<key:unknown>")
+        self.assertEqual(exchange["request"]["path"], "/api/")
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)
