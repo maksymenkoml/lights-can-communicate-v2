@@ -732,8 +732,7 @@ def adapter_seen(config):
         with opener.open(request, timeout=2) as response:
             data = json.load(response)
         seen = (data.get("power_owner") or {}).get("last_seen")
-        return (float(seen) if isinstance(seen, (int, float)) else None,
-                data.get("instance"))
+        return seen if isinstance(seen, (int, float)) else None, data.get("instance")
     return status
 
 
