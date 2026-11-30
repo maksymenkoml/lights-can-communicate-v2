@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 import threading
 import time
 import unittest
@@ -700,3 +701,11 @@ class HueRuntimeStatusTests(unittest.TestCase):
         (self.state / "hue-runtime.json").unlink()
         self.write(record[:-1] + " " * 70000 + "}")
         self.assertEqual(self.live(), normal)
+
+    def test_a_folder_in_place_of_the_record_leaks_nothing(self):
+        normal = self.live()
+        (self.state / "hue-runtime.json").mkdir()
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(20):
+            self.assertEqual(self.live(), normal)
+        self.assertLess(len(os.listdir("/dev/fd")) - before, 5)
