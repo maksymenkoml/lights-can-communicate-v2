@@ -8,6 +8,7 @@ parameters, stops the gateway with ``GUARD_EXIT`` instead of serving half-patche
 import ast
 import json
 import os
+import sys
 from pathlib import Path
 
 # EX_CONFIG: the supervisor keeps the gateway stopped after this exit.
@@ -37,10 +38,16 @@ def _bindings(body):
 
 
 def _parameters(function):
+    """Parameter names in order, with "/" and "*" where Python's markers stand."""
     arguments = function.args
-    names = [item.arg for item in arguments.posonlyargs + arguments.args]
+    names = [item.arg for item in arguments.posonlyargs]
+    if arguments.posonlyargs:
+        names.append("/")
+    names += [item.arg for item in arguments.args]
     if arguments.vararg:
         names.append("*" + arguments.vararg.arg)
+    elif arguments.kwonlyargs:
+        names.append("*")
     names += [item.arg for item in arguments.kwonlyargs]
     if arguments.kwarg:
         names.append("**" + arguments.kwarg.arg)
@@ -64,7 +71,8 @@ def check(points, root):
         label = f"{point['file']}:{point['name']}"
         if point["file"] not in trees:
             try:
-                trees[point["file"]] = ast.parse((root / point["file"]).read_text())
+                # Bytes: the parser honours a coding declaration, as the importer does.
+                trees[point["file"]] = ast.parse((root / point["file"]).read_bytes())
             except FileNotFoundError:
                 trees[point["file"]] = None
             except (OSError, SyntaxError, ValueError):
@@ -86,15 +94,22 @@ def check(points, root):
 
 
 def report(state, problems):
-    """Record the problems for Light Studio, or clear an earlier record after a pass."""
+    """Record the problems for Light Studio, or clear an earlier record after a pass.
+
+    A state folder that cannot be written never changes the outcome: the caller still
+    exits with GUARD_EXIT on problems and still starts without them.
+    """
     if state is None:
         return
     path = Path(state) / STATUS_FILE
-    if not problems:
-        path.unlink(missing_ok=True)
-        return
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps({"version": 1, "state": "incompatible",
-                                     "problems": list(problems)}) + "\n")
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, path)
+    try:
+        if not problems:
+            path.unlink(missing_ok=True)
+            return
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps({"version": 1, "state": "incompatible",
+                                         "problems": list(problems)}) + "\n")
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except OSError as error:
+        print(f"Hue runtime status not recorded: {type(error).__name__}", file=sys.stderr)

@@ -665,22 +665,24 @@ class HueRuntimeStatusTests(unittest.TestCase):
         self.write(json.dumps({"version": 1, "state": "incompatible", "problems": [
             "HueObjects/Light.py:Light._setV1State: parameters changed",
             "HueObjects/Scene.py:Scene.activate: missing"]}))
+        (self.state / "hue-runtime.json").rename(self.state / "hold.json")
+        normal = self.live()
+        (self.state / "hold.json").rename(self.state / "hue-runtime.json")
+        # The adapter still runs: its lamps and power stay; only Sync reports the stop.
         self.assertEqual(self.live(), {
-            "version": 1, "connected": False, "mode": "hue-runtime",
-            "sync": {"state": "hue-runtime", "reason": "Light._setV1State"},
-            "lamps": {}, "lights": []})
+            **normal, "sync": {"state": "hue-runtime", "reason": "Light._setV1State"}})
 
     def test_the_normal_status_returns_after_the_guard_passes(self):
         normal = self.live()
         self.write(json.dumps({"version": 1, "state": "incompatible",
                                "problems": ["HueObjects/Light.py:Light.getV2Api: missing"]}))
-        self.assertEqual(self.live()["mode"], "hue-runtime")
+        self.assertEqual(self.live()["sync"]["state"], "hue-runtime")
         (self.state / "hue-runtime.json").unlink()
         self.assertEqual(self.live(), normal)
 
     def test_an_unreadable_or_foreign_record_is_ignored(self):
         normal = self.live()
-        self.assertNotEqual(normal["mode"], "hue-runtime")
+        self.assertNotEqual(normal["sync"]["state"], "hue-runtime")
         for text in ("{not json", json.dumps({"version": 1, "state": "other"}),
                      json.dumps(["incompatible"]),
                      json.dumps({"version": 1, "state": "incompatible", "problems": [7]})):

@@ -89,6 +89,26 @@ class GuardCheckTests(unittest.TestCase):
         self.assertEqual(check([point("f", kind="function",
                                       params=["a", "*rest", "key", "**more"])], self.root), [])
 
+    def test_keyword_only_parameters_are_a_change(self):
+        source = ("class Light:\n"
+                  "    def _setV1State(self, state, *, advertise=True):\n        pass\n")
+        (self.root / "HueObjects/Light.py").write_text(source)
+        expected = point("Light._setV1State", params=["self", "state", "advertise"])
+        self.assertEqual(check([expected], self.root),
+                         ["HueObjects/Light.py:Light._setV1State: parameters changed"])
+
+    def test_positional_only_parameters_are_a_change(self):
+        source = "def save(self, backup, /, resource=None):\n    pass\n"
+        (self.root / "HueObjects/Light.py").write_text(source)
+        self.assertEqual(check([point("save", kind="function",
+                                      params=["self", "backup", "resource"])], self.root),
+                         ["HueObjects/Light.py:save: parameters changed"])
+
+    def test_a_declared_source_encoding_is_honored(self):
+        source = "# -*- coding: latin-1 -*-\n# caf\xe9\ndef f():\n    pass\n"
+        (self.root / "HueObjects/Light.py").write_bytes(source.encode("latin-1"))
+        self.assertEqual(check([point("f", kind="function", params=[])], self.root), [])
+
     def test_unparsable_file_is_a_problem(self):
         (self.root / "HueObjects/Light.py").write_text("def broken(:\n")
         self.assertEqual(check([point("broken", kind="function", params=[])], self.root),
@@ -107,6 +127,11 @@ class GuardReportTests(unittest.TestCase):
             report(state, [])
             self.assertFalse((state / STATUS_FILE).exists())
             report(state, [])
+
+    def test_an_unwritable_state_folder_does_not_raise(self):
+        missing = Path(tempfile.gettempdir()) / "tmp_guard-missing" / "state"
+        report(missing, ["HueObjects/Light.py:Light._setV1State: missing"])
+        report(missing, [])
 
     def test_no_state_folder_writes_nothing(self):
         report(None, ["HueObjects/Light.py:Light._setV1State: missing"])

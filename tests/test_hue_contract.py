@@ -114,6 +114,28 @@ class ContractTests(unittest.TestCase):
                 self.assertNotIn((point["file"], point["name"]), seen)
                 seen.add((point["file"], point["name"]))
 
+    def test_patch_points_cover_every_name_the_bridge_relies_on(self):
+        named = {(point["file"], point["name"]) for point in CONTRACT["patch_points"]}
+        required = {
+            ("services/entertainment.py", "_psk_value"),
+            ("HueObjects/Group.py", "Group.getV2Room"),
+            ("HueObjects/Group.py", "Group.getV2Zone"),
+            ("HueObjects/Group.py", "Group.add_light"),
+            ("HueObjects/EntertainmentConfiguration.py", "EntertainmentConfiguration.add_light"),
+            ("HueObjects/ApiUser.py", "ApiUser.__init__"),
+            ("configManager/__init__.py", "runtimeConfig"),
+            ("configManager/__init__.py", "bridgeConfig"),
+            ("HueEmulator3.py", "signal"),
+            ("services/eventStreamer.py", "stream"),
+        }
+        self.assertEqual(sorted(required - named), [])
+        # Physical output stays refused only while every protocol keeps set_light.
+        protocols = {name for file, name in named if file.startswith("lights/protocols/")
+                     and file != "lights/protocols/__init__.py"}
+        self.assertEqual(protocols, {"set_light"})
+        files = {file for file, name in named if name == "set_light"}
+        self.assertEqual(len(files), 22)
+
     def test_supported_routes_have_evidence(self):
         supported = [route for route in CONTRACT["routes"] if route["supported"]]
         self.assertTrue(supported)

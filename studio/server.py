@@ -208,7 +208,7 @@ HUE_RUNTIME_FILE = "hue-runtime.json"
 
 
 def hue_runtime_stop(state_dir):
-    """The live status of a gateway stopped by its runtime guard, or None."""
+    """The Sync status of a gateway stopped by its runtime guard, or None."""
     try:
         data = json.loads((Path(state_dir) / HUE_RUNTIME_FILE).read_text())
     except (OSError, ValueError):
@@ -221,9 +221,7 @@ def hue_runtime_stop(state_dir):
         return None
     # "<file>:<dotted name>: <problem>" -> the dotted name.
     name = problems[0].split(":")[1] if problems[0].count(":") >= 2 else problems[0]
-    result = _unavailable("hue-runtime")
-    result["sync"]["reason"] = name[:120]
-    return result
+    return {"state": "hue-runtime", "reason": name[:120]}
 
 
 def power_paths(data):
@@ -595,9 +593,13 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     source_cache = SourceActivityCache(source_fetch or default_source_fetch)
 
     def live():
+        # The adapter keeps running while the gateway is stopped: its lamps and power
+        # stay, only Sync reports why nothing comes through the Hue bridge.
+        result = adapter_live()
         stopped = hue_runtime_stop(state_dir)
-        if stopped is not None:
-            return stopped
+        return result if stopped is None else {**result, "sync": stopped}
+
+    def adapter_live():
         if (state_dir / "live-output-hold").exists():
             return _unavailable("paused")
         try:
