@@ -40,6 +40,16 @@ credential mounts, for both fourteen- and eighteen-channel modes.
 | Relay write and cleanup both fail | Hold scene fence until release succeeds | Output component tests |
 | Delayed Stop from retired source | Cannot stop replacement session | Lease tests |
 
+## Lost diyHue files
+
+`test_hue_identity_bootstrap.py` runs the real bootstrap in the pinned image: it pairs
+a client and saves a scene, deletes every diyHue YAML file and starts again. The
+bridge id, the API users, the scenes, the group ids and the light ids are unchanged.
+A user and a scene deleted before the loss do not come back, an older snapshot is
+never merged into files diyHue still has, and a snapshot of another bridge id is not
+restored. `test_hue_identity.py` covers the snapshot file itself (owner-only mode,
+links, size limit, malformed records, concurrent saves).
+
 ## Live observations
 
 Restarting the host adapter during the owner's real Sync Box stream resumed video

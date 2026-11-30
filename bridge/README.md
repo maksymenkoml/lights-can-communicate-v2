@@ -109,6 +109,21 @@ takes other parameters, it does not install anything: it writes
 supervisor keeps it stopped until the container starts again. Light Studio shows
 "Hue bridge can't start". A later start that passes the guard removes the file.
 
+### Identity snapshot
+
+The Hue app and the Sync Box keep their pairing and scenes when diyHue's files are
+lost. `state/hue-identity.json` (mode 0600, it holds the client keys) mirrors the
+API users, the saved scenes and each group's id. The gateway rewrites it after every
+diyHue save of users or scenes, so a deleted user or scene leaves it too, and the
+first start on an existing install creates it.
+
+At start, when diyHue's `config.yaml` (users) or `scenes.yaml` is missing or empty,
+or diyHue renamed it to `.corrupt`, the gateway rebuilds that resource from the
+snapshot through diyHue's own classes. It never merges into a file diyHue still has,
+and it ignores a snapshot of another bridge id. The first room keeps its recorded id;
+the bridge id, the other room groups, the Entertainment area and the light ids already
+come from project state. The TLS certificate is not part of the snapshot.
+
 ### Trying a new diyHue digest
 
 1. Change `runtime.image` in `hue_contract.py` and the same digest in
