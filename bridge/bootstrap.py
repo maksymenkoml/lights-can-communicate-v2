@@ -36,10 +36,11 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 
-# diyHue cannot start with an empty, blank or unparsable config.yaml; without it,
-# diyHue starts with its defaults and the users come back from the snapshot.
+# diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
+# with its defaults and the users come back from the snapshot.
 if os.environ.get("CONFIG_PATH"):
-    hue_identity.set_aside_lost_settings(Path(os.environ["CONFIG_PATH"]) / "config.yaml")
+    hue_identity.set_aside_unloadable_settings(
+        Path(os.environ["CONFIG_PATH"]) / "config.yaml")
 
 import configManager  # noqa: E402
 import room_groups  # noqa: E402
@@ -105,7 +106,7 @@ identity = hue_identity.read(state)
 identity_files = configManager.bridgeConfig.CONFIG_FILES
 identity_lost = {resource for resource in ("groups", "lights", "scenes")
                  if hue_identity.lost(state / identity_files[resource])}
-if hue_identity.lost_settings(state / identity_files["config"]):
+if hue_identity.lost_users(state / identity_files["config"]):
     identity_lost.add("config")
 if identity_lost:
     hue_identity.keep_previous(state)

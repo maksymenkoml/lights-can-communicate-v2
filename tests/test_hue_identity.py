@@ -21,13 +21,14 @@ from hue_identity import (  # noqa: E402
     install,
     keep_previous,
     lost,
-    lost_settings,
+    lost_users,
     read,
     restore_group_owners,
     restore_scenes,
     restore_users,
     saved_scenes,
-    set_aside_lost_settings,
+    set_aside_unloadable_settings,
+    unloadable_settings,
     write,
 )
 
@@ -237,10 +238,10 @@ class FileTests(unittest.TestCase):
         self.assertIsNone(saved_scenes(resource))
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
-    def test_a_settings_file_without_settings_is_lost(self):
+    def test_unloadable_settings_are_what_diyhue_cannot_start_with(self):
         resource = self.state / "config.yaml"
-        self.assertTrue(lost_settings(resource))
-        # diyHue reads swversion and apiversion at start and walks the whitelist.
+        self.assertFalse(unloadable_settings(resource))  # A missing file starts defaults.
+        # diyHue reads swversion and apiversion at start and walks a whitelist it finds.
         good = "swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n"
         for content, expected in (("{}\n", True), ("  \n", True), ("- a\n", True),
                                   ("'x': [\n", True), ("name: Office\n", True),
@@ -248,26 +249,38 @@ class FileTests(unittest.TestCase):
                                   ("swversion: '1'\napiversion: 7\n", True),
                                   (good + "whitelist: []\n", True),
                                   ("swversion: .inf\napiversion: 1.78.0\nwhitelist: {}\n", True),
-                                  # diyHue always writes the whitelist; without it the
-                                  # users are lost.
-                                  ("swversion: 1978545030\napiversion: 1.78.0\n", True),
+                                  ("swversion: 1978545030\napiversion: 1.78.0\n", False),
                                   (good, False)):
             with self.subTest(content=content):
                 resource.write_text(content)
-                self.assertEqual(lost_settings(resource), expected)
+                self.assertEqual(unloadable_settings(resource), expected)
+
+    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
+    def test_users_are_lost_without_a_loadable_whitelist(self):
+        resource = self.state / "config.yaml"
+        self.assertTrue(lost_users(resource))
+        for content, expected in (("{}\n", True),
+                                  # diyHue always writes the whitelist, even empty.
+                                  ("swversion: 1978545030\napiversion: 1.78.0\n", True),
+                                  ("swversion: 1\napiversion: 1.78.0\nwhitelist: {}\n", False)):
+            with self.subTest(content=content):
+                resource.write_text(content)
+                self.assertEqual(lost_users(resource), expected)
 
     def test_set_aside_ignores_a_missing_settings_file(self):
-        set_aside_lost_settings(self.state / "config.yaml")
+        set_aside_unloadable_settings(self.state / "config.yaml")
         self.assertEqual(list(self.state.iterdir()), [])
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
-    def test_set_aside_moves_only_a_lost_settings_file(self):
+    def test_set_aside_moves_only_an_unloadable_settings_file(self):
         resource = self.state / "config.yaml"
-        resource.write_text("swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n")
-        set_aside_lost_settings(resource)
-        self.assertTrue(resource.exists())
+        for kept in ("swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n",
+                     "swversion: '1978545030'\napiversion: 1.78.0\nname: Office\n"):
+            resource.write_text(kept)
+            set_aside_unloadable_settings(resource)
+            self.assertEqual(resource.read_text(), kept)
         resource.write_text("{}\n")
-        set_aside_lost_settings(resource)
+        set_aside_unloadable_settings(resource)
         self.assertFalse(resource.exists())
         self.assertEqual((self.state / "config.yaml.lost").read_text(), "{}\n")
 
