@@ -23,6 +23,7 @@ from lights_can_communicate_v2_core import __version__, cli, container
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import homekit_bridge  # noqa: E402
+import hue_runtime_guard  # noqa: E402
 
 from lights_can_communicate_v2_core.config import ConfigError, load_config
 
@@ -384,16 +385,16 @@ class BackupTests(DataFolderCase):
 
 
 class FakeProcess:
-    def __init__(self, clock, lifetime=None, ignores_terminate=False):
+    def __init__(self, clock, lifetime=None, ignores_terminate=False, code=1):
         self.clock, self.ended = clock, None
-        self.lifetime, self.ignores = lifetime, ignores_terminate
+        self.lifetime, self.ignores, self.code = lifetime, ignores_terminate, code
         self.started = clock()
         self.signals = []
 
     def poll(self):
         if self.ended is None and self.lifetime is not None and (
                 self.clock() - self.started >= self.lifetime):
-            self.ended = 1
+            self.ended = self.code
         return self.ended
 
     def terminate(self):
@@ -421,7 +422,8 @@ class FakeTime:
 
 
 class SupervisorTests(unittest.TestCase):
-    def build(self, lifetimes, names=("gateway",), **options):
+    def build(self, lifetimes, names=("gateway",), final=(), ready=None, logs=None,
+              **options):
         clock = FakeTime()
         started = []
 
@@ -431,9 +433,11 @@ class SupervisorTests(unittest.TestCase):
             started.append((argv[0], clock(), process))
             return process
 
-        specs = [container.ChildSpec(name, (name,), {}) for name in names]
+        specs = [container.ChildSpec(name, (name,), {}, ready=ready, final=final)
+                 for name in names]
+        log = (lambda message: None) if logs is None else logs.append
         supervisor = container.Supervisor(specs, popen=popen, clock=clock, sleep=clock.sleep,
-                                          log=lambda message: None, **options)
+                                          log=log, **options)
         return supervisor, clock, started
 
     def advance(self, supervisor, clock, seconds, step=0.1):
@@ -457,6 +461,25 @@ class SupervisorTests(unittest.TestCase):
         gaps = self.gaps(started)
         self.assertDelays(gaps, [1, 2, 4, 8, 16, 30, 30, 30])
         self.assertEqual(started[0][1], 0)
+
+    def test_a_final_exit_keeps_the_child_stopped(self):
+        logs = []
+        supervisor, clock, started = self.build(lambda name, n: (0.0, False, 78),
+                                                final=(78,), logs=logs)
+        self.advance(supervisor, clock, 120)
+        self.assertEqual(len(started), 1)
+        self.assertIn("gateway stopped: exit 78 is final", logs)
+
+    def test_another_exit_still_restarts_a_child_with_final_codes(self):
+        supervisor, clock, started = self.build(lambda name, n: (0.0, False, 1), final=(78,))
+        self.advance(supervisor, clock, 10)
+        self.assertGreater(len(started), 2)
+
+    def test_an_open_gate_does_not_restart_a_final_exit(self):
+        supervisor, clock, started = self.build(lambda name, n: (0.0, False, 78),
+                                                final=(78,), ready=lambda running: True)
+        self.advance(supervisor, clock, 120)
+        self.assertEqual(len(started), 1)
 
     def test_a_child_that_ran_long_enough_restarts_quickly_again(self):
         def lifetime(name, number):
@@ -632,6 +655,11 @@ class ChildCommandTests(DataFolderCase):
         self.assertEqual(gateway.env["PROBE_LIVE_OUTPUT"], "true")
         self.assertEqual(gateway.env["PROBE_HUE_STRIP"], "false")
         self.assertIsNone(gateway.cwd)
+        # A changed Hue runtime stops the gateway until the container starts again.
+        self.assertEqual(gateway.final, (container.GATEWAY_GUARD_EXIT,))
+        self.assertEqual([spec.final for name, spec in specs.items() if name != "gateway"],
+                         [(), (), ()])
+        self.assertEqual(container.GATEWAY_GUARD_EXIT, hue_runtime_guard.GUARD_EXIT)
         for name, command in (("adapter", "adapter"), ("studio", "setup")):
             self.assertEqual(specs[name].argv, (
                 "python3", "-I", "-B", "-u", "/app/core.pyz", command,

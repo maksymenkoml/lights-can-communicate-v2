@@ -7,6 +7,7 @@ import math
 import os
 import re
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -201,6 +202,52 @@ def _registry_lights(value):
 def _unavailable(mode="unknown"):
     return {"version": 1, "connected": False, "mode": mode, "sync": {"state": mode}, "lamps": {},
             "lights": []}
+
+
+# Written by the gateway's start-up guard (bridge/hue_runtime_guard.py).
+HUE_RUNTIME_FILE = "hue-runtime.json"
+
+
+HUE_RUNTIME_LIMIT = 64 * 1024
+
+
+def hue_runtime_stop(state_dir):
+    """The Sync status of a gateway stopped by its runtime guard, or None.
+
+    Only a small regular file counts: a link or a device in the state folder is ignored.
+    """
+    try:
+        handle = os.open(Path(state_dir) / HUE_RUNTIME_FILE,
+                         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        # Check before fdopen: it refuses a folder without closing the descriptor.
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        stream, handle = os.fdopen(handle, "rb"), None
+        with stream:
+            raw = stream.read(HUE_RUNTIME_LIMIT + 1)
+    except OSError:
+        return None
+    finally:
+        if handle is not None:
+            os.close(handle)
+    if len(raw) > HUE_RUNTIME_LIMIT:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("state") != "incompatible":
+        return None
+    problems = data.get("problems")
+    if not isinstance(problems, list) or not problems or not all(
+            isinstance(item, str) for item in problems):
+        return None
+    # "<file>:<dotted name>: <problem>" -> the dotted name.
+    name = problems[0].split(":")[1] if problems[0].count(":") >= 2 else problems[0]
+    return {"state": "hue-runtime", "reason": name[:120]}
 
 
 def power_paths(data):
@@ -572,6 +619,13 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     source_cache = SourceActivityCache(source_fetch or default_source_fetch)
 
     def live():
+        # The adapter keeps running while the gateway is stopped: its lamps and power
+        # stay, only Sync reports why nothing comes through the Hue bridge.
+        result = adapter_live()
+        stopped = hue_runtime_stop(state_dir)
+        return result if stopped is None else {**result, "sync": stopped}
+
+    def adapter_live():
         if (state_dir / "live-output-hold").exists():
             return _unavailable("paused")
         try:

@@ -294,8 +294,8 @@ function lampDark(l){return !liveColors(l)}
 function liveState(){
  if(!liveFresh())return 'unknown';
  const state=liveSnapshot.sync&&typeof liveSnapshot.sync==='object'?liveSnapshot.sync.state:undefined;
- if(liveSnapshot.connected!==true&&state!=='paused')return 'unknown';
- return ['active','waiting','foreign','off','paused'].includes(state)?state:'unknown';
+ if(liveSnapshot.connected!==true&&state!=='paused'&&state!=='hue-runtime')return 'unknown';
+ return ['active','waiting','foreign','off','paused','hue-runtime'].includes(state)?state:'unknown';
 }
 const BLOCKER_TEXT={owner_off:'off in HomeKit',color_fenced:'color still locked',native_off:'off',native_stale:'not responding',native_foreign:'another app in control'};
 const BLOCKER_HINT={owner_off:'HomeKit requests Off, so Sync keeps it off',color_fenced:'The lamp is turning on; color is allowed once power is confirmed',native_off:'The lamp reports that it is off',native_stale:'No recent response from the lamp',native_foreign:'Another app, such as Hue Sync, is streaming to Hue'};
@@ -312,6 +312,7 @@ function lampBlocker(l){
 const WAIT_LABEL={native_unavailable:'Hue not responding',starting:'Starting Sync'};
 function globalHealth(){
  const state=liveState(),reason=liveFresh()&&liveSnapshot.sync?liveSnapshot.sync.reason:undefined;
+ const stopped=hueRuntimeStatus();if(stopped)return stopped;
  if(state==='active')return {level:'ok',short:'running',label:'Syncing',detail:'Lamps take color from the screen'};
  if(state==='off'||state==='paused')return {level:'idle',short:'not syncing',label:'Not syncing',detail:'Lamps keep their own light'};
  if(state==='foreign'||state==='waiting'&&reason==='native_foreign')return {level:'bad',short:'busy',label:'Hue busy',detail:'Close the other Hue app'};
@@ -393,7 +394,15 @@ const SYNC_START_MS=20000;
 let syncStartedAt=null,syncStartTimer=null;
 // The status may change when the start time ends even if nothing else does.
 function markSyncStart(){syncStartedAt=performance.now();clearTimeout(syncStartTimer);syncStartTimer=setTimeout(paintStatus,SYNC_START_MS+50)}
+// The gateway stopped because diyHue no longer has a name the bridge patches
+// (bridge/hue_runtime_guard.py): nothing works through the Hue bridge until it is fixed.
+function hueRuntimeStatus(){
+ if(liveState()!=='hue-runtime')return null;
+ const name=typeof liveSnapshot.sync.reason==='string'?liveSnapshot.sync.reason:'';
+ return {level:'bad',short:"hue bridge can't start",label:"Hue bridge can't start",detail:'The Hue runtime changed'+(name?' ('+name+')':'')};
+}
 function cornerStatus(){
+ const stopped=hueRuntimeStatus();if(stopped)return stopped;
  const st=syncStatus(),s=box.state;
  // Without a box the adapter's view is news only once Sync is attempted (from the Hue app).
  if(s==='unknown'||s==='none')return st.level==='idle'||st.level==='unknown'?{...st,quiet:true}:st;

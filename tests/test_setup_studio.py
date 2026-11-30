@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 import threading
 import time
 import unittest
@@ -631,3 +632,80 @@ class HomebridgeRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/homebridge/pair", {"code": "x", "token": "y"})[0], 400)
         # Another Host (DNS rebinding) is refused like every other write.
         self.assertEqual(self.call("/api/homebridge/code", {}, host="evil.example")[0], 403)
+
+
+class HueRuntimeStatusTests(unittest.TestCase):
+    """A gateway stopped by the Hue runtime guard shows in the live status."""
+
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_studio_hue_runtime_")
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+        (self.state / "adapter-token").write_text("a" * 48 + "\n")
+        self.adapter = {"version": 1, "connected": True, "mode": "scene",
+                        "sync": {"state": "off", "reason": "explicit_stop"}, "lamps": {}}
+        handler = studio.handler_for(self.state / "adapter-token", self.state,
+                                     live_fetch=lambda: self.adapter, hosts=("127.0.0.1",))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def live(self):
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/live",
+                                         headers={"Host": f"127.0.0.1:{self.port}"})
+        with self.opener.open(request, timeout=5) as response:
+            return json.load(response)
+
+    def write(self, text):
+        (self.state / "hue-runtime.json").write_text(text)
+
+    def test_a_changed_runtime_replaces_the_live_status(self):
+        self.write(json.dumps({"version": 1, "state": "incompatible", "problems": [
+            "HueObjects/Light.py:Light._setV1State: parameters changed",
+            "HueObjects/Scene.py:Scene.activate: missing"]}))
+        (self.state / "hue-runtime.json").rename(self.state / "hold.json")
+        normal = self.live()
+        (self.state / "hold.json").rename(self.state / "hue-runtime.json")
+        # The adapter still runs: its lamps and power stay; only Sync reports the stop.
+        self.assertEqual(self.live(), {
+            **normal, "sync": {"state": "hue-runtime", "reason": "Light._setV1State"}})
+
+    def test_the_normal_status_returns_after_the_guard_passes(self):
+        normal = self.live()
+        self.write(json.dumps({"version": 1, "state": "incompatible",
+                               "problems": ["HueObjects/Light.py:Light.getV2Api: missing"]}))
+        self.assertEqual(self.live()["sync"]["state"], "hue-runtime")
+        (self.state / "hue-runtime.json").unlink()
+        self.assertEqual(self.live(), normal)
+
+    def test_an_unreadable_or_foreign_record_is_ignored(self):
+        normal = self.live()
+        self.assertNotEqual(normal["sync"]["state"], "hue-runtime")
+        for text in ("{not json", "[" * 100000, json.dumps({"version": 1, "state": "other"}),
+                     json.dumps(["incompatible"]),
+                     json.dumps({"version": 1, "state": "incompatible", "problems": [7]})):
+            with self.subTest(text=text):
+                self.write(text)
+                self.assertEqual(self.live(), normal)
+
+    def test_a_link_or_an_oversized_record_is_ignored(self):
+        normal = self.live()
+        record = json.dumps({"version": 1, "state": "incompatible",
+                             "problems": ["HueObjects/Light.py:Light.getV2Api: missing"]})
+        (self.state / "elsewhere.json").write_text(record)
+        (self.state / "hue-runtime.json").symlink_to(self.state / "elsewhere.json")
+        self.assertEqual(self.live(), normal)
+        (self.state / "hue-runtime.json").unlink()
+        self.write(record[:-1] + " " * 70000 + "}")
+        self.assertEqual(self.live(), normal)
+
+    def test_a_folder_in_place_of_the_record_leaks_nothing(self):
+        normal = self.live()
+        (self.state / "hue-runtime.json").mkdir()
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(20):
+            self.assertEqual(self.live(), normal)
+        self.assertLess(len(os.listdir("/dev/fd")) - before, 5)
