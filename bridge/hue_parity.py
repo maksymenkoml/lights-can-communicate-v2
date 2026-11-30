@@ -37,6 +37,8 @@ _LOCATION = frozenset(("lat", "long", "latitude", "longitude"))
 _CLIENT = frozenset(("devicetype",))
 # The name a replayed pairing gives its client in place of a recorded ``<client>``.
 REPLAY_CLIENT = "Hue#Parity replay"
+# The id a replay sends for an id in a client's User-Agent (``<uuid>``).
+REPLAY_UUID = "00000000-0000-4000-8000-000000000000"
 UNKNOWN_KEY = "<key:unknown>"
 # A rejected key this long is also masked where the answer echoes it.
 ECHO_LENGTH = 16
@@ -47,9 +49,10 @@ def mask_credentials(request, known):
     (a stale, foreign or mistyped key) masked as ``<key:unknown>``.
 
     Only the v1 path segment and the ``hue-application-key`` header change; the route
-    stays as it was. ``echoes`` are the masked keys long enough to be real ones, for
-    ``Normalizer.normalize(answer, local=echoes)``. Nothing is kept, so rejected
-    requests cannot grow the capture's state.
+    stays as it was. An id in the User-Agent becomes ``<uuid>``: client metadata
+    takes no session numbers. ``echoes`` are the masked keys long enough to be real
+    ones, for ``Normalizer.normalize(answer, local=echoes)``. Nothing is kept, so
+    rejected requests cannot grow the capture's state.
     """
     masked, unknown = dict(request), set()
     parts = request.get("path", "").split("/")
@@ -58,11 +61,15 @@ def mask_credentials(request, known):
         unknown.add(parts[2])
         parts[2] = UNKNOWN_KEY
         masked["path"] = "/".join(parts)
-    headers = request.get("headers") or {}
+    headers = dict(request.get("headers") or {})
     key = headers.get("hue-application-key")
     if key and key not in known:
         unknown.add(key)
-        masked["headers"] = {**headers, "hue-application-key": UNKNOWN_KEY}
+        headers["hue-application-key"] = UNKNOWN_KEY
+    if "User-Agent" in headers:
+        headers["User-Agent"] = _UUID.sub("<uuid>", headers["User-Agent"])
+    if headers:
+        masked["headers"] = headers
     return masked, {value for value in unknown if len(value) >= ECHO_LENGTH}
 
 
@@ -130,8 +137,7 @@ class Normalizer:
         self.reverse = {role: value for value, role in self.roles.items()}
         self.new = {}
         self.keys = {}
-        # Numbers taken (by allocation or binding) and the next one to try, per kind.
-        self.used = {"new": set(), "key": set()}
+        # The next number to try per kind; ``reverse`` holds the ones taken.
         self.next = {"new": 1, "key": 1}
         # Ids and keys one session may name; past it ``normalize`` raises OverflowError.
         self.table_limit = table_limit
@@ -147,13 +153,9 @@ class Normalizer:
     def bind(self, placeholder, value):
         """Let ``placeholder`` stand for ``value`` (a fixture's key binding)."""
         with self.lock:
-            prefix = "key" if placeholder.startswith("<key:") else "new"
-            table = self.keys if prefix == "key" else self.new
+            table = self.keys if placeholder.startswith("<key:") else self.new
             table[value] = placeholder
             self.reverse[placeholder] = value
-            number = placeholder[len(prefix) + 2:-1]
-            if number.isdigit():
-                self.used[prefix].add(int(number))
             # An answer that echoes the bound value shows its placeholder again.
             self.secrets.add(value)
             self.ordered = sorted(self.secrets, key=len, reverse=True)
@@ -168,10 +170,8 @@ class Normalizer:
             if len(self.new) + len(self.keys) >= self.table_limit:
                 raise OverflowError("Hue parity normalizer table is full")
             # The lowest number no allocation or binding took.
-            used = self.used[prefix]
-            while self.next[prefix] in used:
+            while f"<{prefix}:{self.next[prefix]}>" in self.reverse:
                 self.next[prefix] += 1
-            used.add(self.next[prefix])
             table[value] = f"<{prefix}:{self.next[prefix]}>"
             self.reverse[table[value]] = value
         return table[value]
@@ -180,9 +180,9 @@ class Normalizer:
         value = match.group(0)
         return self.roles.get(value) or self._numbered(self.new, "new", value.lower())
 
-    def _text(self, text, local=()):
-        for echo in local:
-            text = text.replace(echo, UNKNOWN_KEY)
+    def _text(self, text, local=None):
+        if local is not None:
+            text = local.sub(UNKNOWN_KEY, text)
         for secret in self.ordered:
             if secret in text:
                 text = text.replace(secret, self._numbered(self.keys, "key", secret))
@@ -197,8 +197,12 @@ class Normalizer:
 
     def normalize(self, value, local=()):
         """``value`` normalized; ``local`` are this exchange's rejected keys (echoes)."""
+        # One pass, longest first: an echo of a long key is never cut by its prefix.
+        echoes = (re.compile("|".join(re.escape(echo) for echo in
+                                      sorted(local, key=len, reverse=True)))
+                  if local else None)
         with self.lock:
-            return self._normalize(value, local)
+            return self._normalize(value, echoes)
 
     def _normalize(self, value, local):
         if isinstance(value, str):
@@ -228,6 +232,8 @@ class Normalizer:
                 return self.reverse[placeholder]
             if placeholder == "<client>":
                 return REPLAY_CLIENT
+            if placeholder == "<uuid>":
+                return REPLAY_UUID
             raise ValueError(f"No value for {placeholder}")
 
         with self.lock:
@@ -285,6 +291,28 @@ class Capture:
                 # A full disk ends the capture; the bridge goes on answering.
                 self.full = True
                 print(f"Hue capture: stopped: {type(error).__name__}", file=sys.stderr)
+            finally:
+                os.close(handle)
+
+    def stop(self, reason):
+        """End the capture early, with a record of why when it fits."""
+        with self.lock:
+            if self.full:
+                return
+            self.full = True
+            line = (json.dumps({"kind": "stopped", "reason": reason}) + "\n").encode()
+            try:
+                handle = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW
+                                 | os.O_NONBLOCK)
+            except OSError:
+                return
+            try:
+                info = os.fstat(handle)
+                if stat.S_ISREG(info.st_mode) and info.st_size + len(line) <= self.limit:
+                    self._write(handle, line, info.st_size)
+            except OSError as error:
+                print(f"Hue capture: stop not recorded: {type(error).__name__}",
+                      file=sys.stderr)
             finally:
                 os.close(handle)
 

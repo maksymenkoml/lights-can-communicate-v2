@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "bridge"))
 
 from hue_parity import (  # noqa: E402
     REPLAY_CLIENT,
+    REPLAY_UUID,
     Capture,
     Normalizer,
     mask_credentials,
@@ -169,6 +170,26 @@ class NormalizerTests(unittest.TestCase):
         # Only a key long enough to be a real one is looked for in the answer.
         self.assertEqual(echoes, set())
 
+    def test_overlapping_rejected_keys_mask_the_longest_echo_whole(self):
+        long_key = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        request = {"path": f"/api/{long_key}/lights",
+                   "headers": {"hue-application-key": long_key[:16]}}
+        _, echoes = mask_credentials(request, known=set())
+        self.assertEqual(echoes, {long_key, long_key[:16]})
+        for _ in range(20):
+            self.assertEqual(self.normalizer.normalize(f"user {long_key}", local=echoes),
+                             "user <key:unknown>")
+
+    def test_ids_in_the_user_agent_take_no_session_numbers(self):
+        agent = "HueSync/1.0 (9e9e9e9e-1111-4111-8111-111111111111)"
+        masked, _ = mask_credentials({"path": "/api/config", "headers": {"User-Agent": agent}},
+                                     known=set())
+        self.assertEqual(masked["headers"]["User-Agent"], "HueSync/1.0 (<uuid>)")
+        self.normalizer.normalize(masked)
+        self.assertEqual(self.normalizer.new, {})
+        self.assertEqual(self.normalizer.resolve(masked["headers"]["User-Agent"]),
+                         f"HueSync/1.0 ({REPLAY_UUID})")
+
     def test_new_placeholders_take_the_lowest_free_number(self):
         self.normalizer.bind("<key:3>", "ab" * 16)
         self.assertEqual(self.normalizer.normalize(["cd" * 16, "ef" * 16, "12" * 16]),
@@ -278,6 +299,18 @@ class CaptureTests(unittest.TestCase):
             capture.record({"kind": "seed"})
             self.assertTrue(capture.full)
             self.assertTrue(stat.S_ISFIFO(os.lstat(path).st_mode))
+
+    def test_a_stopped_capture_says_why_in_its_file(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            path = Path(folder) / "hue-capture.jsonl"
+            capture = Capture(path, limit=1000)
+            capture.record({"kind": "seed"})
+            capture.stop("too many ids")
+            capture.record({"kind": "exchange"})
+            lines = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(lines, [{"kind": "seed"},
+                                     {"kind": "stopped", "reason": "too many ids"}])
+            self.assertTrue(capture.full)
 
     def test_a_failed_write_stops_the_capture_without_raising(self):
         with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:

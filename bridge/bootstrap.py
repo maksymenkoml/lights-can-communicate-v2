@@ -852,9 +852,10 @@ def record_request(response):
 
 
 def capture_secrets():
-    values = [token, api_key]
+    values = {token, api_key}
     for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):
-        values += [name, user.client_key]
+        values |= {name, user.client_key}
+    values.discard(None)
     return values
 
 
@@ -892,13 +893,13 @@ def capture_exchange(response, payload):
         normalizer.add_private(capture_clients())
         # A key this bridge does not know (stale, foreign, mistyped) is masked in
         # this exchange only, so rejected requests leave no state behind.
-        sent, echoes = hue_parity.mask_credentials(sent, known=set(secrets))
+        sent, echoes = hue_parity.mask_credentials(sent, known=secrets)
         capture.record({"kind": "exchange", "time": time.time(),
                         "request": normalizer.normalize(sent, local=echoes),
                         "response": normalizer.normalize(received, local=echoes)})
     except OverflowError:
         # A session that names too many ids ends its capture; requests go on.
-        capture.full = True
+        capture.stop("too many ids")
         print("Hue capture: stopped: too many ids", file=sys.stderr)
     except Exception as error:
         print(f"Hue capture: exchange not recorded: {type(error).__name__}", file=sys.stderr)
