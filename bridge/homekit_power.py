@@ -557,9 +557,8 @@ class SignatureVerifier:
         self.lock = threading.Lock()
         self.seen = {}
         # Wall time of the last accepted request from the network: Light Studio shows the
-        # external plugin as seen. The built-in plugin calls on loopback (``last_local``).
+        # external plugin as seen. Requests of the built-in plugin (loopback) do not count.
         self.last = None
-        self.last_local = None
 
     def verify(self, method, path, headers, body, local=False):
         """Return the key that signed the request, or None."""
@@ -584,9 +583,7 @@ class SignatureVerifier:
             if nonce in self.seen or len(self.seen) >= 4096:
                 return None
             self.seen[nonce] = now
-            if local:
-                self.last_local = now
-            else:
+            if not local:
                 self.last = now
         return key
 

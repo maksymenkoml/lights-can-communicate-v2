@@ -863,11 +863,12 @@ class GateReviewTests(DataFolderCase):
     def homekit(self):
         return self.data / "homekit"
 
-    def gate(self, status, now, external=lambda: True):
+    def gate(self, status, now, external=lambda: True, address="192.168.10.40"):
         config = load_config(self.config_path)
         return container.BridgeGate(self.homekit(), status, clock=lambda: now[0],
                                     credentials=container.bridge_credentials(config),
-                                    external=external)
+                                    external=external, address=address,
+                                    seen=container.bridge_seen(config))
 
     def upgrade_and_stage(self, since=1000.0):
         self.prepare()
@@ -932,11 +933,89 @@ class GateReviewTests(DataFolderCase):
         gate = self.gate(status, now)
         self.assertFalse(gate(True))
         status.value = 4995.0 - container.QUIET
+        now[0] += container.QUIET
         self.assertTrue(gate(False))
         status.value = OSError("restarting")  # no evidence of the plugin: keep running
         self.assertTrue(gate(True))
         fresh = self.gate(Status(4999.0), now, external=lambda: False)
         self.assertTrue(fresh(True))
+
+    def test_a_stopped_bridge_waits_for_a_steady_adapter_without_a_move(self):
+        self.prepare()
+        now, status = [5000.0], Status(OSError("starting"))
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))  # adapter not up: no start
+        status.value = None
+        now[0] = 5001.0
+        self.assertFalse(gate(False))  # just up: the old plugin may not have called yet
+        now[0] = 5001.0 + container.QUIET
+        self.assertTrue(gate(False))
+
+    def test_signed_requests_record_an_external_plugin(self):
+        config = self.prepare()
+        record = config.state_dir / "homebridge-pairing.json"
+        self.assertFalse(record.exists())
+        gate = self.gate(Status(4990.0), [5000.0], external=container.bridge_external(config))
+        self.assertFalse(gate(True))
+        self.assertEqual(json.loads(record.read_text())["pairedAt"], 4990.0)
+        self.assertTrue(container.bridge_external(config)())
+
+    def test_a_request_before_a_revocation_is_not_recorded(self):
+        config = self.prepare()
+        record = config.state_dir / "homebridge-pairing.json"
+        record.write_text(json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
+        container.bridge_seen(config)(4990.0)
+        self.assertIsNone(json.loads(record.read_text())["pairedAt"])
+        container.bridge_seen(config)(4999.0)
+        self.assertEqual(json.loads(record.read_text()),
+                         {"version": 1, "pairedAt": 4999.0, "revokedAt": 4995.0})
+
+    def test_an_upgrade_without_a_record_waits_before_a_new_identity(self):
+        config = self.prepare()
+        shutil.rmtree(self.homekit())
+        self.prepare()  # an upgrade: the old plugin may have been set up by hand
+        self.assertFalse((self.homekit() / "config.json").exists())
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now, external=container.bridge_external(config))
+        self.assertFalse(gate(False))
+        now[0] += container.QUIET
+        self.assertTrue(gate(False))
+        bridge = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        self.assertEqual(bridge["bind"], ["192.168.10.40"])
+
+    def test_an_upgrade_with_a_hand_configured_plugin_creates_no_identity(self):
+        config = self.prepare()
+        shutil.rmtree(self.homekit())
+        self.prepare()
+        now, status = [5000.0], Status(4999.0)
+        gate = self.gate(status, now, external=container.bridge_external(config))
+        for _ in range(3):
+            self.assertFalse(gate(False))
+            now[0] += container.QUIET
+            status.value = now[0] - 1
+        self.assertFalse((self.homekit() / "config.json").exists())
+
+    def test_a_swap_applies_the_current_address(self):
+        self.upgrade_and_stage()
+        now = [5000.0]
+        gate = self.gate(Status(None), now, address="192.168.10.41")
+        gate(False)
+        bridge = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        self.assertEqual(bridge["bind"], ["192.168.10.41"])
+
+    def test_an_empty_staging_folder_is_a_finished_swap(self):
+        self.upgrade_and_stage()
+        now = [5000.0]
+        gate = self.gate(Status(None), now)
+        gate(False)  # swapped
+        new = json.loads((self.homekit() / "config.json").read_text())["bridge"]
+        # Stopped after the files moved in, before the staging folder was removed.
+        (self.homekit() / homekit_bridge.STAGED).mkdir()
+        (self.homekit() / homekit_bridge.PENDING).write_text(json.dumps({"since": 1000.0}))
+        gate = self.gate(Status(None), now)
+        gate(False)
+        self.assertEqual(json.loads((self.homekit() / "config.json").read_text())["bridge"], new)
+        self.assertFalse((self.data / "homekit-backups").exists())  # nothing moved out
 
     def test_an_interrupted_swap_finishes_without_mixing(self):
         self.upgrade_and_stage()

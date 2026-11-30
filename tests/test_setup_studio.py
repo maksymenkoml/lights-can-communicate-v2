@@ -2,7 +2,9 @@ import importlib.util
 import io
 import json
 import threading
+import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -420,7 +422,7 @@ class AppleHomeRouteTests(unittest.TestCase):
 
     def test_each_state(self):
         self.assertEqual(self.call("/api/homekit"),
-                         (200, {"state": "not-running", "reason": "See the container log."}))
+                         (200, {"state": "not-running", "reason": "Starting."}))
         self.external()
         self.assertEqual(self.call("/api/homekit"), (200, {"state": "external"}))
         self.identity(paired=False)
@@ -428,6 +430,7 @@ class AppleHomeRouteTests(unittest.TestCase):
         self.assertEqual((status, body["state"], body["setupCode"]),
                          (200, "not-added", "031-45-154"))
         self.assertEqual(len(body["qr"]), len(body["qr"][0]))
+        self.assertNotIn("setupUri", body)
         self.reachable = False
         self.assertEqual(self.call("/api/homekit")[1]["state"], "not-running")
         self.homekit["authority"] = "owner"
@@ -494,6 +497,41 @@ class AppleHomeRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/api/homekit/new", {}), (200, {"state": "waiting"}))
         self.assertTrue((self.dir / "staged" / "config.json").exists())
         self.assertEqual(self.call("/api/homekit/new", {"x": 1})[0], 400)
+
+    def raw_upload(self, length, body=b""):
+        import socket
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        connection.sendall((f"POST /api/homekit/move HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                            f"Content-Type: application/gzip\r\nContent-Length: {length}\r\n"
+                            "\r\n").encode() + body)
+        return connection
+
+    def answer(self, connection):
+        data = b""
+        while b"\r\n\r\n" not in data or not data.rstrip().endswith(b"}"):
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        connection.close()
+        head, _, body = data.partition(b"\r\n\r\n")
+        return int(head.split()[1]), json.loads(body)
+
+    def test_eligibility_is_checked_before_the_body(self):
+        self.external()
+        self.bridge.stage_new(self.dir, "192.168.1.40")
+        connection = self.raw_upload(studio.BACKUP_LIMIT)  # announced, never sent
+        self.assertEqual(self.answer(connection), (409, {"error": "pending"}))
+
+    def test_one_upload_at_a_time_and_a_stalled_one_ends(self):
+        self.external()
+        with unittest.mock.patch.object(studio, "UPLOAD_TIMEOUT", 1.0):
+            first = self.raw_upload(1000, b"x" * 10)
+            time.sleep(0.2)
+            second = self.raw_upload(1000, b"x" * 10)
+            self.assertEqual(self.answer(second), (409, {"error": "busy"}))
+            self.assertEqual(self.answer(first), (400, {"error": "not-a-backup"}))
+        self.assertEqual(list(self.state.glob("tmp*")), [])
 
     def test_no_second_upload_while_a_move_waits(self):
         self.external()

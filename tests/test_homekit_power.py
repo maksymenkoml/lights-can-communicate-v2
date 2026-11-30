@@ -445,6 +445,17 @@ class HomeKitRouteTests(unittest.TestCase):
         _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
         self.assertAlmostEqual(status["power_owner"]["last_seen"], time.time(), delta=5)
 
+    def test_a_wildcard_listener_treats_loopback_callers_as_local(self):
+        server = ThreadingHTTPServer(("0.0.0.0", 0), self.server.RequestHandlerClass)
+        server.wildcard = True
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_address[1]}"
+        self.assertEqual(self.call("/homekit")[0], 200)
+        _, status = self.call("/status", token=TOKEN, header="X-Adapter-Token")
+        self.assertIsNone(status["power_owner"]["last_seen"])  # still serves /status
+
     def test_loopback_serves_only_homekit(self):
         self.url = self.local_server()
         self.assertEqual(self.call("/status", token=TOKEN, header="X-Adapter-Token")[0], 404)
@@ -455,6 +466,8 @@ class HomeKitRouteTests(unittest.TestCase):
     def test_loopback_server_wiring(self):
         handler = self.server.RequestHandlerClass
         self.assertIsNone(loopback_server("127.0.0.1", 0, handler, homekit=self.power))
+        # A wildcard listener already holds the port on loopback.
+        self.assertIsNone(loopback_server("0.0.0.0", 0, handler, homekit=self.power))
         self.assertIsNone(loopback_server("172.30.250.3", 0, handler, homekit=None))
         server = loopback_server("172.30.250.3", 0, handler, homekit=self.power)
         self.addCleanup(server.server_close)

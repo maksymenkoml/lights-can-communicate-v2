@@ -66,6 +66,26 @@ def external_paired(state_dir):
     return isinstance(record, dict) and record.get("pairedAt") is not None
 
 
+def record_external(state_dir, seen):
+    """Remember a plugin that signed a request at ``seen``, even one set up by hand.
+
+    A request from before the last revocation does not count.
+    """
+    path = Path(state_dir) / RECORD
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        record = None
+    if not isinstance(record, dict) or record.get("version") != 1:
+        record = {"version": 1, "pairedAt": None, "revokedAt": None}
+    revoked = record.get("revokedAt")
+    if record.get("pairedAt") is not None or (
+            isinstance(revoked, (int, float)) and seen <= revoked):
+        return
+    _write_private(path, json.dumps(
+        {"version": 1, "pairedAt": seen, "revokedAt": revoked}) + "\n")
+
+
 def pairable(host):
     """Whether the plugin accepts ``host``: a core address in the core network."""
     try:

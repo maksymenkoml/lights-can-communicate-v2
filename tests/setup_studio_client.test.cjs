@@ -2613,7 +2613,7 @@ test('an undragged Sync Box follows the monitor strip when the monitor moves',as
 
 // ------------------------------------------------------------- apple home --
 const QR=['1111111','1000001','1011101','1011101','1011101','1000001','1111111'];
-const notAdded={state:'not-added',setupCode:'031-45-154',setupUri:'X-HM://0023ISYWYABCD',qr:QR};
+const notAdded={state:'not-added',setupCode:'031-45-154',qr:QR};
 async function appleHomePanel(state,more={}){
  let current=typeof state==='function'?state:()=>state;
  const app=await harness({appleHome:(url,body,type)=>more.post&&url!=='/api/homekit'?more.post(url,body,type):current(),...more.options});

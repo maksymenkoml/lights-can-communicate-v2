@@ -73,6 +73,8 @@ HOMEBRIDGE_ROUTES = ("/api/homebridge/code", "/api/homebridge/pair",
 APPLE_HOME_ROUTES = ("/api/homekit/move", "/api/homekit/new")
 # A Homebridge backup without plugin folders is small; plugin data can make it larger.
 BACKUP_LIMIT = 256 * 1024 * 1024
+# A backup upload that stops sending for this long ends.
+UPLOAD_TIMEOUT = 60.0
 BACKUP_TYPES = ("application/gzip", "application/x-gzip", "application/octet-stream")
 
 
@@ -456,6 +458,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
     # One staging at a time: the pending check and the staged files go together.
     staging = threading.Lock()
+    # One backup upload at a time: at most one temporary file on the data volume.
+    uploading = threading.Lock()
 
     def apple_home():
         """What Light Studio shows about Apple Home, from the built-in bridge."""
@@ -1142,20 +1146,42 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(400, {"error": "not-a-backup"})
             if homekit["authority"] != "homekit":
                 return self.respond(409, {"error": "off"})
+            if not uploading.acquire(blocking=False):
+                self.close_connection = True  # the body stays unread
+                return self.respond(409, {"error": "busy"})
+            try:
+                return self.receive_backup(size)
+            finally:
+                uploading.release()
+
+        def receive_backup(self, size):
+            try:
+                with staging:
+                    homekit_bridge.refuse_move(homekit["directory"])
+            except homekit_bridge.ImportRefused as refused:
+                self.close_connection = True
+                return self.respond(409, {"error": refused.code})
             descriptor, name = tempfile.mkstemp(prefix="tmp-homebridge-backup-",
                                                 dir=state_dir)
+            previous = self.connection.gettimeout()
             try:
+                self.connection.settimeout(UPLOAD_TIMEOUT)
                 with os.fdopen(descriptor, "wb") as upload:
                     left = size
                     while left:
                         chunk = self.rfile.read(min(left, 1 << 20))
                         if not chunk:
+                            self.close_connection = True
                             return self.respond(400, {"error": "not-a-backup"})
                         upload.write(chunk)
                         left -= len(chunk)
+                self.connection.settimeout(previous)
                 with staging:
                     homekit_bridge.stage_import(homekit["directory"], Path(name),
                                                 homekit["address"])
+            except TimeoutError:
+                self.close_connection = True
+                return self.respond(400, {"error": "not-a-backup"})
             except homekit_bridge.ImportRefused as refused:
                 return self.respond(409, {"error": refused.code})
             except OSError:

@@ -4,6 +4,7 @@ The bridge folder is ``/data/homekit``: Homebridge keeps its identity and
 pairings there, and the core writes its config and the plugin credentials.
 """
 
+import gzip
 import json
 import os
 import re
@@ -32,6 +33,10 @@ MEMBER_LIMIT = 16 * 1024 * 1024
 USERNAME = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 PIN = re.compile(r"\d{3}-\d{2}-\d{3}")
 ARCHIVE_LIMIT = 2 * 1024 * 1024 * 1024
+# Tar metadata of one member (long names, PAX records); Homebridge writes little.
+METADATA_LIMIT = 64 * 1024
+SIGN_SK = re.compile(r"[0-9a-f]{128}")
+SIGN_PK = re.compile(r"[0-9a-f]{64}")
 
 BRIDGE_CATEGORY = 2  # HAP accessory category of a bridge
 SETUP_PREFIX = "X-HM://"
@@ -100,11 +105,15 @@ def _config_text(bridge):
     }, indent=2) + "\n"
 
 
-def create_identity(directory, core_address, *, target=None):
-    """Write a new bridge config with a fresh identity into ``target`` or ``directory``."""
-    bridge = {"name": BRIDGE_NAME, "username": _new_username(), "pin": _new_pin(),
-              "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"}
-    _write_private(Path(target or directory) / CONFIG, _config_text(bridge))
+def _new_identity(core_address):
+    """The config text of a bridge with a fresh identity."""
+    return _config_text({"name": BRIDGE_NAME, "username": _new_username(), "pin": _new_pin(),
+                         "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"})
+
+
+def create_identity(directory, core_address):
+    """Write a new bridge config with a fresh identity."""
+    _write_private(Path(directory) / CONFIG, _new_identity(core_address))
 
 
 def apply_address(directory, core_address):
@@ -148,7 +157,7 @@ def bridge_state(directory):
     """What Light Studio shows; read from the bridge's own files, never the keys."""
     name = username(directory)
     state = {"configured": name is not None, "paired": False,
-             "setupCode": None, "setupUri": None}
+             "setupCode": None, "setupUri": None}  # the URI stays internal: QR rows
     info = accessory_info(directory, name) if name else None
     if not isinstance(info, dict):
         return state
@@ -168,14 +177,36 @@ class ImportRefused(Exception):
         self.code = code
 
 
+class _Bounded:
+    """A decompressed stream that refuses to give more than ``ARCHIVE_LIMIT`` bytes.
+
+    Tar metadata and padding count too: the parser reads them through this stream.
+    """
+
+    def __init__(self, stream):
+        self.stream, self.total = stream, 0
+
+    def read(self, size=-1):
+        data = self.stream.read(size if size is not None and size >= 0 else ARCHIVE_LIMIT + 1)
+        self.total += len(data)
+        if self.total > ARCHIVE_LIMIT:
+            raise ImportRefused("too-large")
+        return data
+
+
+def _metadata_size(member):
+    return len(member.name) + len(member.linkname) + sum(
+        len(key) + len(str(value)) for key, value in member.pax_headers.items())
+
+
 def _read_backup(archive, wanted):
     """Contents of the wanted regular members of a Homebridge backup, nothing extracted."""
-    found, total = {}, 0
+    found = {}
     try:
-        with tarfile.open(archive, mode="r|gz") as backup:
+        with gzip.open(archive, "rb") as stream, \
+                tarfile.open(fileobj=_Bounded(stream), mode="r|") as backup:
             for member in backup:
-                total += max(member.size, 0)
-                if total > ARCHIVE_LIMIT:
+                if _metadata_size(member) > METADATA_LIMIT:
                     raise ImportRefused("too-large")
                 name = member.name[2:] if member.name.startswith("./") else member.name
                 if name not in wanted or not member.isreg():
@@ -232,7 +263,8 @@ def _stage(directory, files):
     _write_private(directory / PENDING, json.dumps({"since": time.time()}) + "\n")
 
 
-def _refuse_paired(directory):
+def refuse_move(directory):
+    """Raise ``ImportRefused`` when the bridge cannot take another identity now."""
     if (Path(directory) / PENDING).exists():
         # The container may be swapping the staged files in.
         raise ImportRefused("pending")
@@ -242,7 +274,7 @@ def _refuse_paired(directory):
 
 def stage_import(directory, archive, core_address):
     """Stage the plugin's child bridge from a Homebridge backup (identity kept)."""
-    _refuse_paired(directory)
+    refuse_move(directory)
     config_name = BACKUP_ROOT + CONFIG
     try:
         config = json.loads(_read_backup(archive, {config_name})[config_name])
@@ -263,31 +295,32 @@ def stage_import(directory, archive, core_address):
                 files[target] = data.decode()
         compact = child["username"].replace(":", "").upper()
         info = json.loads(files["persist/AccessoryInfo." + compact + ".json"])
-        json.loads(files["persist/IdentifierCache." + compact + ".json"])
+        cache = json.loads(files["persist/IdentifierCache." + compact + ".json"])
+        accessories = json.loads(files.get("accessories/cachedAccessories", "[]"))
     except (KeyError, ValueError, UnicodeDecodeError) as error:
         raise ImportRefused("no-identity") from error
-    pin = info.get("pincode") if isinstance(info, dict) else None
-    if not isinstance(pin, str) or not PIN.fullmatch(pin) or not info.get("signSk"):
+    if not (isinstance(info, dict) and isinstance(cache, dict)
+            and isinstance(accessories, list) and _usable(info)):
         raise ImportRefused("no-identity")
+    pin = info["pincode"]
     bridge = {"name": child.get("name") or BRIDGE_NAME, "username": child["username"],
               "pin": pin, "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"}
     files[CONFIG] = _config_text(bridge)
     _stage(directory, files)
 
 
+def _usable(info):
+    """HAP-NodeJS can load this identity: a PIN and both signing keys in hex."""
+    pin, secret, public = info.get("pincode"), info.get("signSk"), info.get("signPk")
+    return (isinstance(pin, str) and PIN.fullmatch(pin) is not None
+            and isinstance(secret, str) and SIGN_SK.fullmatch(secret) is not None
+            and isinstance(public, str) and SIGN_PK.fullmatch(public) is not None)
+
+
 def stage_new(directory, core_address):
     """Stage a fresh bridge identity: Apple Home adds the lamps as new."""
-    _refuse_paired(directory)
-    directory = Path(directory)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(dir=directory, prefix=".staging-"))
-    try:
-        create_identity(directory, core_address, target=fresh)
-        files = {CONFIG: (fresh / CONFIG).read_text()}
-    finally:
-        shutil.rmtree(fresh, ignore_errors=True)
-    _stage(directory, files)
-
+    refuse_move(directory)
+    _stage(directory, {CONFIG: _new_identity(core_address)})
 
 
 NOT_RUNNING = "See the container log."
@@ -305,8 +338,10 @@ def apple_home(directory, *, authority, external, reachable):
         return {"state": "waiting"}
     state = bridge_state(directory)
     if not state["configured"]:
+        # Without an external plugin the container creates the identity once
+        # the adapter has been up for a while.
         return {"state": "external"} if external else {"state": "not-running",
-                                                       "reason": NOT_RUNNING}
+                                                       "reason": "Starting."}
     if not reachable():
         return {"state": "not-running", "reason": NOT_RUNNING}
     if state["paired"]:
@@ -315,4 +350,4 @@ def apple_home(directory, *, authority, external, reachable):
         # Homebridge writes its identity file when it first publishes the bridge.
         return {"state": "not-running", "reason": "Starting."}
     return {"state": "not-added", "setupCode": state["setupCode"],
-            "setupUri": state["setupUri"], "qr": qr_rows(state["setupUri"])}
+            "qr": qr_rows(state["setupUri"])}

@@ -5,6 +5,7 @@ import stat
 import sys
 import tarfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -332,6 +333,44 @@ class ImportTests(unittest.TestCase):
             "persist/IdentifierCache.0EC3E834659F.json": "{}"})
         self.refused("not-a-backup")
 
+    def identity_backup(self, info=None, cache="{}", accessories=None):
+        members = {
+            "config.json": json.dumps(backup_config()),
+            "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(info or ACCESSORY_INFO),
+            "persist/IdentifierCache.0EC3E834659F.json": cache,
+        }
+        if accessories is not None:
+            members["accessories/cachedAccessories.0EC3E834659F"] = accessories
+        build_backup(self.archive, members)
+
+    def test_import_refuses_unusable_signing_keys(self):
+        for change in ({"signSk": True}, {"signSk": "zz" * 64}, {"signSk": "cd" * 32},
+                       {"signPk": None}, {"signPk": "ef" * 31}):
+            with self.subTest(change=change):
+                self.identity_backup({**ACCESSORY_INFO, **change})
+                self.refused("no-identity")
+
+    def test_import_refuses_broken_caches(self):
+        self.identity_backup(cache="[]")
+        self.refused("no-identity")
+        self.identity_backup(accessories='{"not": "a list"}')
+        self.refused("no-identity")
+
+    def test_tar_metadata_counts_against_the_limits(self):
+        with tarfile.open(self.archive, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+            info = tarfile.TarInfo("storage/config.json")
+            data = json.dumps(backup_config()).encode()
+            info.size = len(data)
+            info.pax_headers = {"comment": "x" * (homekit_bridge.METADATA_LIMIT + 1)}
+            archive.addfile(info, io.BytesIO(data))
+        self.refused("too-large")
+
+    def test_decompressed_size_is_bounded(self):
+        build_backup(self.archive, {"config.json": json.dumps(backup_config()),
+                                    "other.bin": b"\0" * (2 * 1024 * 1024)})
+        with unittest.mock.patch.object(homekit_bridge, "ARCHIVE_LIMIT", 1024 * 1024):
+            self.refused("too-large")
+
     def test_staging_leaves_no_partial_folder(self):
         build_backup(self.archive)
         homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
@@ -384,17 +423,16 @@ class AppleHomeTests(unittest.TestCase):
         self.assertEqual(self.state(reachable=False),
                          {"state": "not-running", "reason": "See the container log."})
 
-    def test_not_running_without_identity_and_plugin(self):
-        self.assertEqual(self.state(), {"state": "not-running",
-                                        "reason": "See the container log."})
+    def test_starting_before_the_container_creates_the_identity(self):
+        self.assertEqual(self.state(), {"state": "not-running", "reason": "Starting."})
 
     def test_not_added_shows_code_and_qr(self):
         homekit_bridge.create_identity(self.dir, ADDRESS)
         self.accessory_info(paired=False)
         state = self.state()
+        self.assertEqual(sorted(state), ["qr", "setupCode", "state"])
         self.assertEqual(state["state"], "not-added")
         self.assertEqual(state["setupCode"], "031-45-154")
-        self.assertEqual(state["setupUri"], "X-HM://0023ISYWYABCD")
         self.assertEqual(state["qr"], homekit_bridge.qr_rows("X-HM://0023ISYWYABCD"))
 
     def test_starting_before_homebridge_wrote_its_identity(self):
