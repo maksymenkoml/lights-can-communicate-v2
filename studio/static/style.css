@@ -313,7 +313,10 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-row .lp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lp-hue-address{display:flex;gap:6px;padding:4px 10px 8px}
 .lp-hue-error{padding:0 10px 8px}
-.ah-actions{display:flex;gap:6px}
+.ah-row{align-items:start}
+.ah-row .lp-glyph{margin-top:2px}
+.ah-row .lp-name,.ah-row .lp-sub{white-space:normal}
+.ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 10px 8px 43px}
 /* The Apple Home setup code: a QR code on white (scanners need the contrast) and its digits. */
 .ah-setup{display:flex;align-items:center;gap:14px;padding:2px 10px 10px 43px}
 .ah-qr{width:112px;height:112px;flex:none;border-radius:4px}

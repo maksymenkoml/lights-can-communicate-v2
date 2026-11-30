@@ -1780,15 +1780,16 @@ function appleHomeSection(){
  const h=appleHome;if(!h)return '';
  const error=ahError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
  const head=state=>'<div class="lp-section"><span>Apple Home</span><span>'+state+'</span></div>';
- const row=(name,sub,actions)=>'<div class="lp-row found"><span class="lp-glyph">'+ahGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span>'+(actions||'<span></span>')+'</div>';
+ const row=(name,sub)=>'<div class="lp-row found ah-row"><span class="lp-glyph">'+ahGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span><span></span></div>';
  if(h.state==='off')return head('Off')+row('Apple Home is off for these lamps','HomeKit power is off in core.json');
  if(h.state==='added')return head('Added')+row('Govee lamps are in Apple Home','Rooms, scenes and automations live in the Home app');
  if(h.state==='not-running')return head('Not running')+row("Apple Home can't reach the lamps",esc(h.reason||''));
  if(h.state==='waiting')return head('Moving')+row('Remove the plugin from Homebridge to finish the move','The built-in bridge starts a minute after the plugin stops')+error;
  if(h.state==='external'){
   const picker='<input type="file" hidden data-ah-file accept=".tar.gz,.gz,application/gzip">';
-  const actions='<span class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</span>'+picker;
-  return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here',actions)+error;
+  // The actions get a line of their own: the panel is too narrow for them beside the text.
+  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+picker+'</div>';
+  return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here')+actions+error;
  }
  return head('Not added')+row('Add the Govee lamps to Apple Home','Scan it in the Home app')
   +'<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<span class="ah-code">'+esc(h.setupCode||'')+'</span></div>'+error;
