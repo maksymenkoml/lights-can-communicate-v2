@@ -34,8 +34,14 @@ from hue_events import install_event_journal, install_event_route  # noqa: E402
 # imported StreamEvent aliases. The original legacy queue remains intact.
 event_journal = install_event_journal()
 
-import configManager  # noqa: E402
 import hue_identity  # noqa: E402
+
+# diyHue cannot start with an empty, blank or unparsable config.yaml; without it,
+# diyHue starts with its defaults and the users come back from the snapshot.
+if os.environ.get("CONFIG_PATH"):
+    hue_identity.set_aside_lost_settings(Path(os.environ["CONFIG_PATH"]) / "config.yaml")
+
+import configManager  # noqa: E402
 import room_groups  # noqa: E402
 import scene_edits  # noqa: E402
 from entertainment_stream import (  # noqa: E402
@@ -97,8 +103,10 @@ settings = config["config"]
 # a snapshot of this bridge, and never merged into a file diyHue has.
 identity = hue_identity.read(state)
 identity_files = configManager.bridgeConfig.CONFIG_FILES
-identity_lost = {resource for resource in ("config", "groups", "lights", "scenes")
+identity_lost = {resource for resource in ("groups", "lights", "scenes")
                  if hue_identity.lost(state / identity_files[resource])}
+if hue_identity.lost_settings(state / identity_files["config"]):
+    identity_lost.add("config")
 if identity_lost:
     hue_identity.keep_previous(state)
 if identity is not None and identity["bridgeid"] != settings["bridgeid"]:
@@ -384,9 +392,10 @@ room_scene_states = room_groups.load_kept(state)
 scene_records = hue_identity.saved_scenes(state / identity_files["scenes"])
 if scene_records is None and identity is not None:
     scene_records = identity["scenes"]
+room_names = room_groups.room_names(layout_store)
 if scene_records:
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
-                               room_groups.room_names(layout_store))
+                               room_names)
     restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene)
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
@@ -394,7 +403,7 @@ room_groups.apply(
     config, Group.Group, IDENTITY_NAMESPACE, room_group_ids, room_deleted,
     room_groups.members(room_index["rooms"],
                         lambda light: layout_store.room_of(light, room_index), room_slots),
-    room_groups.room_names(layout_store), room_scene_states)
+    room_names, room_scene_states)
 room_groups.save_owned(state, room_group_ids)
 room_groups.save_kept(state, room_scene_states)
 # From here every primary save of users or scenes rewrites the snapshot; the start

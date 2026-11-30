@@ -200,6 +200,17 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         (self.state / "groups.yaml").unlink()
         self.assertEqual(self.start("restored"), seeded)
 
+    def test_an_empty_or_broken_settings_file_is_a_lost_file(self):
+        # diyHue itself cannot start with an empty, blank or unparsable config.yaml:
+        # the bootstrap sets it aside, then the users come back from the snapshot.
+        for content in ("{}\n", "", "whitelist: [\n"):
+            with self.subTest(content=content):
+                self.state = Path(tempfile.mkdtemp(prefix="state-", dir=self.folder.name))
+                seeded = self.start("seed")
+                (self.state / "config.yaml").write_text(content)
+                self.assertEqual(self.start("restored"), seeded)
+                self.assertEqual((self.state / "config.yaml.lost").read_text(), content)
+
     def test_an_empty_scenes_file_is_not_a_lost_file(self):
         self.start("seed")
         (self.state / "scenes.yaml").write_text("{}\n")

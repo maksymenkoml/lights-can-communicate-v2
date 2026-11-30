@@ -225,6 +225,35 @@ def lost(path):
     return not content
 
 
+def lost_settings(path):
+    """True when diyHue's settings file (``config.yaml``, which holds the users) is
+    lost: missing, blank, unreadable or without any setting.
+
+    Unlike a resource file, diyHue always writes settings there, so ``{}`` is a loss.
+    """
+    data = _parse_yaml(path)
+    return not (isinstance(data, dict) and data)
+
+
+def set_aside_lost_settings(path):
+    """Rename a lost settings file to ``<name>.lost``; return True when it did.
+
+    diyHue cannot start with an empty, blank or unparsable ``config.yaml`` (it reads
+    settings that are not there). Without the file it starts with its defaults, and
+    the users come back from the snapshot. Call it before diyHue loads its config.
+    """
+    path = Path(path)
+    if not os.path.lexists(path) or not lost_settings(path):
+        return False
+    try:
+        os.replace(path, path.with_name(path.name + ".lost"))
+    except OSError as error:
+        _note(f"lost settings file not set aside: {type(error).__name__}")
+        return False
+    _note(f"{path.name} had no settings; set aside as {path.name}.lost")
+    return True
+
+
 def restore_users(config, snapshot, api_user):
     """Add the snapshot's users that diyHue lacks; return how many were added."""
     added = 0

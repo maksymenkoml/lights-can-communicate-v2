@@ -21,11 +21,13 @@ from hue_identity import (  # noqa: E402
     install,
     keep_previous,
     lost,
+    lost_settings,
     read,
     restore_group_owners,
     restore_scenes,
     restore_users,
     saved_scenes,
+    set_aside_lost_settings,
     write,
 )
 
@@ -233,6 +235,31 @@ class FileTests(unittest.TestCase):
         self.assertIsNone(saved_scenes(resource))
         resource.write_text("'5': [\n")
         self.assertIsNone(saved_scenes(resource))
+
+    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
+    def test_a_settings_file_without_settings_is_lost(self):
+        resource = self.state / "config.yaml"
+        self.assertTrue(lost_settings(resource))
+        for content, expected in (("{}\n", True), ("  \n", True), ("- a\n", True),
+                                  ("'x': [\n", True), ("whitelist: {}\nname: x\n", False)):
+            with self.subTest(content=content):
+                resource.write_text(content)
+                self.assertEqual(lost_settings(resource), expected)
+
+    def test_set_aside_ignores_a_missing_settings_file(self):
+        self.assertFalse(set_aside_lost_settings(self.state / "config.yaml"))
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
+    def test_set_aside_moves_only_a_lost_settings_file(self):
+        resource = self.state / "config.yaml"
+        resource.write_text("whitelist: {}\nname: x\n")
+        self.assertFalse(set_aside_lost_settings(resource))
+        self.assertTrue(resource.exists())
+        resource.write_text("{}\n")
+        self.assertTrue(set_aside_lost_settings(resource))
+        self.assertFalse(resource.exists())
+        self.assertEqual((self.state / "config.yaml.lost").read_text(), "{}\n")
 
     def test_lost_means_missing_or_blank(self):
         resource = self.state / "scenes.yaml"
