@@ -1,5 +1,6 @@
 """The declared virtual Hue contract matches the code and the pinned runtime."""
 
+import inspect
 import json
 import os
 import platform
@@ -21,7 +22,7 @@ from lights_can_communicate_v2_core.services import GATEWAY_MODULES  # noqa: E40
 UPSTREAM = Path("/opt/hue-emulator/HueEmulator3.py")
 
 # Runs the real bootstrap without serving and prints the Flask URL map.
-ROUTES_DRIVER = r'''
+_ROUTES_DRIVER = r'''
 import ast
 import json
 import os
@@ -38,16 +39,7 @@ sys.path.insert(0, str(Path(source).parent))
 sys.argv = [source, "--docker"]
 
 
-def served(rule):
-    # Flask adds OPTIONS to every rule and Werkzeug adds HEAD to every GET rule; the
-    # contract lists the methods a view registers.
-    methods = set(rule.methods)
-    if getattr(rule, "provide_automatic_options", False):
-        methods.discard("OPTIONS")
-    if "GET" in methods:
-        methods.discard("HEAD")
-    return tuple(sorted(methods))
-
+{SERVED}
 
 def dump_routes(namespace):
     rows = sorted({(rule.rule, served(rule)) for rule in namespace["app"].url_map.iter_rules()})
@@ -70,6 +62,21 @@ namespace = {"__name__": "__main__", "__file__": source, "__dump_routes": dump_r
 exec(compile(tree, source, "exec"), namespace)
 os._exit(0)
 '''
+
+
+def served(rule):
+    """The methods a view registers: Flask adds OPTIONS to every rule and Werkzeug
+    adds HEAD to every GET rule, so those two count only when a view asks for them."""
+    methods = set(rule.methods)
+    if getattr(rule, "provide_automatic_options", False):
+        methods.discard("OPTIONS")
+    if "GET" in methods:
+        methods.discard("HEAD")
+    return tuple(sorted(methods))
+
+
+ROUTES_DRIVER = _ROUTES_DRIVER.replace("{SERVED}", inspect.getsource(served))
+WRITES = {"PUT", "POST", "DELETE", "PATCH"}
 
 
 def served_routes():
@@ -156,10 +163,21 @@ class ContractTests(unittest.TestCase):
         for route in CONTRACT["routes"]:
             with self.subTest(rule=route["rule"], method=route["method"]):
                 self.assertIn(route["owner"], ("diyhue", "project"))
-                self.assertIn(route["method"], ("GET", "PUT", "POST", "DELETE", "PATCH"))
-                self.assertEqual(route["write"], route["method"] != "GET")
+                self.assertIn(route["method"],
+                              ("GET", "HEAD", "OPTIONS", "PUT", "POST", "DELETE", "PATCH"))
+                self.assertEqual(route["write"], route["method"] in WRITES)
                 self.assertNotIn((route["rule"], route["method"]), seen)
                 seen.add((route["rule"], route["method"]))
+
+    def test_only_framework_methods_are_left_out(self):
+        class Rule:
+            def __init__(self, methods, automatic):
+                self.methods, self.provide_automatic_options = set(methods), automatic
+
+        self.assertEqual(served(Rule({"GET", "HEAD", "OPTIONS"}, True)), ("GET",))
+        # A view that registers OPTIONS itself, or HEAD without GET, keeps them.
+        self.assertEqual(served(Rule({"GET", "HEAD", "OPTIONS"}, False)), ("GET", "OPTIONS"))
+        self.assertEqual(served(Rule({"HEAD", "OPTIONS"}, True)), ("HEAD",))
 
     def test_readme_lists_supported_routes(self):
         readme = (ROOT / "bridge/README.md").read_text()

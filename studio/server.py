@@ -219,21 +219,12 @@ def hue_runtime_stop(state_dir):
     try:
         handle = os.open(Path(state_dir) / HUE_RUNTIME_FILE,
                          os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(handle, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            raw = stream.read(HUE_RUNTIME_LIMIT + 1)
     except OSError:
         return None
-    try:
-        if not stat.S_ISREG(os.fstat(handle).st_mode):
-            return None
-        raw = b""
-        while len(raw) <= HUE_RUNTIME_LIMIT:
-            chunk = os.read(handle, HUE_RUNTIME_LIMIT + 1 - len(raw))
-            if not chunk:
-                break
-            raw += chunk
-    except OSError:
-        return None
-    finally:
-        os.close(handle)
     if len(raw) > HUE_RUNTIME_LIMIT:
         return None
     try:
