@@ -240,24 +240,31 @@ class FileTests(unittest.TestCase):
     def test_a_settings_file_without_settings_is_lost(self):
         resource = self.state / "config.yaml"
         self.assertTrue(lost_settings(resource))
+        # diyHue reads swversion and apiversion at start and walks the whitelist.
+        good = "swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n"
         for content, expected in (("{}\n", True), ("  \n", True), ("- a\n", True),
-                                  ("'x': [\n", True), ("whitelist: {}\nname: x\n", False)):
+                                  ("'x': [\n", True), ("name: Office\n", True),
+                                  ("swversion: x\napiversion: 1.78.0\n", True),
+                                  ("swversion: '1'\napiversion: 7\n", True),
+                                  (good + "whitelist: []\n", True),
+                                  (good, False),
+                                  ("swversion: 1978545030\napiversion: 1.78.0\n", False)):
             with self.subTest(content=content):
                 resource.write_text(content)
                 self.assertEqual(lost_settings(resource), expected)
 
     def test_set_aside_ignores_a_missing_settings_file(self):
-        self.assertFalse(set_aside_lost_settings(self.state / "config.yaml"))
+        set_aside_lost_settings(self.state / "config.yaml")
         self.assertEqual(list(self.state.iterdir()), [])
 
     @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
     def test_set_aside_moves_only_a_lost_settings_file(self):
         resource = self.state / "config.yaml"
-        resource.write_text("whitelist: {}\nname: x\n")
-        self.assertFalse(set_aside_lost_settings(resource))
+        resource.write_text("swversion: '1978545030'\napiversion: 1.78.0\nwhitelist: {}\n")
+        set_aside_lost_settings(resource)
         self.assertTrue(resource.exists())
         resource.write_text("{}\n")
-        self.assertTrue(set_aside_lost_settings(resource))
+        set_aside_lost_settings(resource)
         self.assertFalse(resource.exists())
         self.assertEqual((self.state / "config.yaml.lost").read_text(), "{}\n")
 
