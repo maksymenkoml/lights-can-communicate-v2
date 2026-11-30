@@ -444,6 +444,8 @@ class ChildSpec:
     cwd: str = None
     # Called with whether the child runs; False keeps it stopped (or stops it).
     ready: object = None
+    # Exit codes that end the child until the container starts again.
+    final: tuple = ()
 
 
 class _Child:
@@ -456,6 +458,12 @@ class _Child:
         self.asked_at = None
         self.open = True
         self.closing_at = None
+        self.failed = False
+
+
+# The gateway's exit when the diyHue runtime lacks a patched name; the same value as
+# GUARD_EXIT in bridge/hue_runtime_guard.py, which runs outside this package.
+GATEWAY_GUARD_EXIT = 78
 
 
 class Supervisor:
@@ -508,6 +516,8 @@ class Supervisor:
         """Start a due child; note a child that exited. One pass, never blocks."""
         now = self.clock()
         for child in self.children:
+            if child.failed:
+                continue
             if child.process is None:
                 if now >= child.restart_at and self._gate(child, now, False):
                     self._start(child)
@@ -516,7 +526,10 @@ class Supervisor:
             if code is not None:
                 self.log(f"{child.spec.name} exited with {code}")
                 child.process = None
-                if child.closing_at is not None:
+                if code in child.spec.final:
+                    child.failed = True
+                    self.log(f"{child.spec.name} stopped: exit {code} is final")
+                elif child.closing_at is not None:
                     # Stopped by its gate: ask the gate again at once, no restart delay.
                     child.closing_at = child.asked_at = None
                     child.restart_at = now
@@ -747,8 +760,10 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
     state = str(config.state_dir)
     specs = [
         # diyHue reads CONFIG_PATH: the image has no mount at its default directory.
+        # A changed Hue runtime (bridge/hue_runtime_guard.py) stays stopped.
         ChildSpec("gateway", (PYTHON, "-u", str(probe / "bootstrap.py"), "--docker"),
-                  gateway_env, str(gateway_dir) if gateway_dir.is_dir() else None),
+                  gateway_env, str(gateway_dir) if gateway_dir.is_dir() else None,
+                  final=(GATEWAY_GUARD_EXIT,)),
         ChildSpec("adapter", (*core, "adapter", "--config", config_path), dict(os.environ),
                   state),
         ChildSpec("studio", (*core, "setup", "--config", config_path), dict(os.environ), state),
