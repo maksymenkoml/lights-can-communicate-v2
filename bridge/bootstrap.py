@@ -35,6 +35,7 @@ from hue_events import install_event_journal, install_event_route  # noqa: E402
 event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
+import hue_parity  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
 # with its defaults and the users come back from the snapshot.
@@ -800,13 +801,21 @@ def keep_scene_edit():
     return None
 
 
+# The parity capture (see bridge/hue_parity.py): the client exchanges of one owner
+# session, normalized, as material for new flows in tests/golden/hue. It is off
+# unless core.json turns it on, and it never changes or fails a client's answer.
+hue_capture = None
+capture_normalizer = None
+capture_seeding = False
+
+
 @app.after_request
 def record_request(response):
     if request.method == "GET" and request.path.rstrip("/") == "/clip/v2/resource":
         payload = response.get_json(silent=True)
         if response.status_code == 200 and isinstance(payload, dict):
             response.set_data(json.dumps(canonical_collection(payload)))
-    if request.path.startswith("/probe/"):
+    if request.path.startswith("/probe/") or capture_seeding:
         return response
     parts = request.path.split("/")
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
@@ -837,7 +846,95 @@ def record_request(response):
     }
     with (state / "requests.jsonl").open("a") as stream:
         stream.write(json.dumps(event) + "\n")
+    if hue_capture is not None:
+        capture_exchange(response, payload)
     return response
+
+
+def capture_secrets():
+    values = {token, api_key}
+    for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):
+        values |= {name, user.client_key}
+    values.discard(None)
+    return values
+
+
+def capture_clients():
+    """The paired clients' names ("Hue#<owner's phone>"): recorded as ``<client>``."""
+    return [user.name for user in list(configManager.bridgeConfig.yaml_config["apiUsers"].values())]
+
+
+def capture_exchange(response, payload):
+    global capture_normalizer, hue_capture
+    capture, normalizer = hue_capture, capture_normalizer
+    if capture is None or normalizer is None or capture.full:
+        # Once the writer stops, release the capture: no more work on any request.
+        hue_capture = capture_normalizer = None
+        return
+    try:
+        sent = {"method": request.method, "path": request.path}
+        headers = {name: request.headers[name] for name in hue_parity.CAPTURE_HEADERS
+                   if name in request.headers}
+        if headers:
+            sent["headers"] = headers
+        secrets = capture_secrets()
+        # A key this bridge does not know (stale, foreign, mistyped) is masked in
+        # this exchange only, so rejected requests leave no state behind.
+        masked = hue_parity.mask_credentials(sent, known=secrets)
+        # A stream (the event stream) is recorded without its body: reading it here
+        # would hold the client's connection.
+        answer = None if response.is_streamed else response.get_data()
+        # The request's size comes from its headers: the body is never read for it.
+        # A chunked body has no trustworthy length short of reading it: not recorded,
+        # whatever Content-Length says.
+        if "chunked" in request.headers.get("Transfer-Encoding", "").lower():
+            return
+        size = request.content_length or 0
+        if masked is None or size + len(answer or b"") > hue_parity.EXCHANGE_LIMIT:
+            return
+        sent, echoes = masked
+        received = {"status": response.status_code, "mimetype": response.mimetype}
+        if answer is not None:
+            text = answer.decode("utf-8", "replace")
+            try:
+                received["body"] = json.loads(text)
+            except ValueError:
+                received["body"] = text
+        normalizer.add_secrets(secrets)
+        normalizer.add_private(capture_clients())
+        # Echoes of a rejected key are masked in the bodies, never in the route (its
+        # key segment and header are masked above).
+        recorded = normalizer.normalize(sent)
+        if payload is not None:
+            recorded["body"] = normalizer.normalize(payload, local=echoes)
+        capture.record({"kind": "exchange", "time": time.time(), "request": recorded,
+                        "response": normalizer.normalize(received, local=echoes)})
+    except OverflowError:
+        # A session that names too many ids ends its capture; requests go on.
+        capture.stop("too many ids")
+        print("Hue capture: stopped: too many ids", file=sys.stderr)
+    except Exception as error:
+        print(f"Hue capture: exchange not recorded: {type(error).__name__}", file=sys.stderr)
+
+
+def start_capture():
+    """Name this bridge's resources by role and record them as the session's seed."""
+    global capture_normalizer, capture_seeding, hue_capture
+    capture_seeding = True
+    try:
+        listing = app.test_client().get(
+            "/clip/v2/resource", headers={"hue-application-key": api_key}).get_json()["data"]
+    finally:
+        capture_seeding = False
+    capture_normalizer = hue_parity.Normalizer(hue_parity.roles(listing),
+                                               bridge_id=settings["bridgeid"],
+                                               secrets=capture_secrets())
+    capture_normalizer.add_private(capture_clients())
+    hue_capture = hue_parity.Capture(state / "hue-capture.jsonl")
+    seed = [item for item in listing if item["type"] in hue_parity.STATE_TYPES]
+    hue_capture.record({"kind": "seed", "time": time.time(),
+                        "state": capture_normalizer.normalize(seed)})
+
 
 
 @app.post("/probe/link")
@@ -914,6 +1011,14 @@ def receiver_shutdown_main(upstream_main, receiver):
 
 
 main = receiver_shutdown_main(main, entertainment_receiver)
+# After every route exists: Flask refuses new routes once it has answered a request.
+if os.environ.get("PROBE_HUE_CAPTURE") == "true":
+    try:
+        start_capture()
+    except Exception as error:
+        # A diagnostics setting never keeps the bridge from serving its clients.
+        hue_capture = None
+        print(f"Hue capture: not started: {type(error).__name__}", file=sys.stderr)
 os.environ["TZ"] = timezone
 time.tzset()
 try:

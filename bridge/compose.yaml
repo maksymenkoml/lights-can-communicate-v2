@@ -49,6 +49,7 @@ services:
       - ./hue_contract.py:/probe/hue_contract.py:ro
       - ./hue_runtime_guard.py:/probe/hue_runtime_guard.py:ro
       - ./hue_identity.py:/probe/hue_identity.py:ro
+      - ./hue_parity.py:/probe/hue_parity.py:ro
       # The gateway validates the light registry with the core package.
       - ../lights_can_communicate_v2_core:/probe/lights_can_communicate_v2_core:ro
     networks:

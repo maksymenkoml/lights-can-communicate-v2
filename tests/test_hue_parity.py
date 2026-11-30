@@ -1,0 +1,274 @@
+"""Recorded Hue client exchanges still get the same answers (pinned diyHue image only).
+
+Each fixture in ``tests/golden/hue`` is one flow: its requests, the normalized
+responses and the bridge state they lead to (see ``bridge/hue_parity.py``). A flow
+runs in a fresh bootstrap; a difference fails with the flow and the first differing
+field. ``HUE_PARITY_UPDATE=1`` with a writable checkout rewrites the expected side
+from the current runtime, for a new flow or a deliberate change.
+"""
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GOLDEN = ROOT / "tests/golden/hue"
+REPLAY = ROOT / "tests/hue_parity_replay.py"
+
+
+def first_difference(expected, actual, path="$"):
+    """The path and both values of the first difference, or None."""
+    if type(expected) is not type(actual):
+        return path, expected, actual
+    if isinstance(expected, dict):
+        for key in sorted(set(expected) | set(actual)):
+            if key not in expected or key not in actual:
+                return f"{path}.{key}", expected.get(key, "<absent>"), actual.get(key, "<absent>")
+            found = first_difference(expected[key], actual[key], f"{path}.{key}")
+            if found:
+                return found
+        return None
+    if isinstance(expected, list):
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            found = first_difference(left, right, f"{path}[{index}]")
+            if found:
+                return found
+        if len(expected) != len(actual):
+            return f"{path}.length", len(expected), len(actual)
+        return None
+    return None if expected == actual else (path, expected, actual)
+
+
+def replay(fixture, capture=None):
+    """The normalized result of a flow.
+
+    With ``capture`` True or False the gateway runs with that capture setting, and the
+    result comes with the capture file (None when absent), the bridge's keys, tokens
+    and id at the end of the flow, and the file mode.
+    """
+    with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+        state = Path(directory) / "state"
+        state.mkdir()
+        result = Path(directory) / "result.json"
+        process = subprocess.run(
+            [sys.executable, "-B", str(REPLAY), str(state), str(ROOT / "bridge/bootstrap.py"),
+             str(fixture), str(result)],
+            capture_output=True, text=True, timeout=120, cwd=state,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+                 "PROBE_HUE_CAPTURE": "true" if capture else "false"})
+        if process.returncode != 0:
+            raise AssertionError(f"{fixture.name}: replay failed\n{process.stderr[-2500:]}")
+        if capture is None:
+            return json.loads(result.read_text())
+        path = state / "hue-capture.jsonl"
+        recorded = path.read_text() if path.exists() else None
+        secrets = json.loads(Path(f"{result}.secrets").read_text())
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+        return json.loads(result.read_text()), recorded, secrets, mode
+
+
+class FixtureFormatTests(unittest.TestCase):
+    def test_every_fixture_is_a_complete_flow(self):
+        fixtures = sorted(GOLDEN.glob("*.json"))
+        self.assertTrue(fixtures)
+        for fixture in fixtures:
+            with self.subTest(fixture=fixture.name):
+                data = json.loads(fixture.read_text())
+                self.assertEqual(data["flow"], fixture.stem)
+                self.assertIn(data["source"], ("synthetic", "capture"))
+                self.assertIn("state", data)
+                self.assertLessEqual(set(data.get("keys", {}).values()), {"probe", "invalid"})
+                for step in data["steps"]:
+                    self.assertTrue("mark" in step or {"request", "response"} <= set(step))
+
+    def test_fixtures_hold_no_keys_or_lan_details(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        import hue_parity
+        for fixture in sorted(GOLDEN.glob("*.json")):
+            text = fixture.read_text()
+            with self.subTest(fixture=fixture.name):
+                for pattern in (hue_parity._KEY, hue_parity._IP, hue_parity._MAC):
+                    self.assertIsNone(pattern.search(text), pattern.pattern)
+                # Home coordinates stay out.
+                self.assertIsNone(re.search(r'"(lat|long|latitude|longitude)": (?!"<location>")',
+                                            text))
+                self.assertNotIn("001788FFFE", text.upper())
+
+
+@unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
+                     "Requires the pinned public diyHue image")
+class ParityReplayTests(unittest.TestCase):
+    def test_recorded_flows_get_the_same_answers(self):
+        update = os.environ.get("HUE_PARITY_UPDATE") == "1"
+        for fixture in sorted(GOLDEN.glob("*.json")):
+            with self.subTest(flow=fixture.stem):
+                data = json.loads(fixture.read_text())
+                result = replay(fixture)
+                if update:
+                    data["steps"] = result["steps"]
+                    data["state"] = result["state"]
+                    fixture.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+                    continue
+                expected = {"steps": data["steps"], "state": data["state"]}
+                found = first_difference(expected, result)
+                if found:
+                    where, wanted, got = found
+                    self.fail(f"{fixture.stem}: {where}: expected {json.dumps(wanted)[:300]}, "
+                              f"got {json.dumps(got)[:300]}")
+
+
+@unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
+                     "Requires the pinned public diyHue image")
+class CaptureTests(unittest.TestCase):
+    def test_a_key_the_bridge_does_not_know_is_not_captured(self):
+        foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "foreign-key.json"
+            fixture.write_text(json.dumps({"flow": "foreign-key", "source": "synthetic", "steps": [
+                {"request": {"method": "GET", "path": f"/api/{foreign}/lights"}},
+                {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                             "headers": {"hue-application-key": foreign}}},
+                # Outside the pairing window: the bridge never adds this client.
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "Hue#Stranger's iPad"}}}]}))
+            result, recorded, _, _ = replay(fixture, capture=True)
+        self.assertEqual([step["response"]["status"] for step in result["steps"]],
+                         [200, 403, 200])
+        self.assertIn("link button not pressed", json.dumps(result["steps"][2]))
+        self.assertNotIn(foreign, recorded)
+        self.assertNotIn("Stranger", recorded)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertEqual(exchanges[0]["request"]["path"], "/api/<key:unknown>/lights")
+        self.assertEqual(exchanges[1]["request"]["headers"]["hue-application-key"],
+                         "<key:unknown>")
+        self.assertEqual(exchanges[2]["request"]["body"], {"devicetype": "<client>"})
+
+    def test_a_paired_client_and_a_bound_key_replay_together(self):
+        # The pairing answer takes the free numbers below the bound key.
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "pair-and-bound.json"
+            fixture.write_text(json.dumps({
+                "flow": "pair-and-bound", "source": "synthetic",
+                "keys": {"<key:3>": "probe", "<key:4>": "invalid"}, "steps": [
+                    {"request": {"method": "POST", "path": "/probe/link",
+                                 "headers": {"X-Probe-Token": "<probe-token>"}}},
+                    {"request": {"method": "POST", "path": "/api/",
+                                 "body": {"devicetype": "<client>",
+                                          "generateclientkey": True}}},
+                    {"request": {"method": "GET", "path": "/api/<key:1>/config"}},
+                    {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                                 "headers": {"hue-application-key": "<key:3>"}}},
+                    {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                                 "headers": {"hue-application-key": "<key:4>"}}}]}))
+            result = replay(fixture)
+        steps = [step for step in result["steps"] if "response" in step]
+        self.assertEqual([step["response"]["status"] for step in steps],
+                         [200, 200, 200, 200, 403])
+        self.assertEqual(steps[1]["response"]["body"][0]["success"],
+                         {"clientkey": "<key:2>", "username": "<key:1>"})
+        self.assertIn("whitelist", steps[2]["response"]["body"])
+
+    def test_an_exchange_over_the_limit_is_not_captured(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "large-body.json"
+            fixture.write_text(json.dumps({"flow": "large-body", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "x", "pad": "y" * (1024 * 1024)}}},
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "x"}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertEqual([e["request"].get("body") for e in exchanges],
+                         [{"devicetype": "<client>"}])
+
+    def test_a_chunked_request_is_not_captured_whatever_its_length_says(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "chunked.json"
+            fixture.write_text(json.dumps({"flow": "chunked", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "headers": {"Transfer-Encoding": "gzip, Chunked"},
+                             "body": {"devicetype": "chunked"}}},
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "plain"}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertEqual([e["request"]["body"] for e in exchanges], [{"devicetype": "<client>"}])
+        # The request above carried both a chunked token and a Content-Length. The
+        # pinned Werkzeug never exposes that length for a chunked body, so the hook
+        # cannot trust it; this pins the runtime property the hook's check relies on.
+        from werkzeug.test import EnvironBuilder
+        from werkzeug.wrappers import Request
+        environ = EnvironBuilder(method="POST", path="/api/", data=b'{"devicetype": "chunked"}',
+                                 headers={"Transfer-Encoding": "gzip, Chunked"}).get_environ()
+        self.assertEqual(environ["CONTENT_LENGTH"], "25")
+        self.assertIsNone(Request(environ).content_length)
+
+    def test_a_rejected_key_equal_to_a_route_segment_keeps_the_route(self):
+        segment = "entertainment_configuration"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "route-key.json"
+            fixture.write_text(json.dumps({"flow": "route-key", "source": "synthetic", "steps": [
+                {"request": {"method": "GET", "path": f"/clip/v2/resource/{segment}",
+                             "headers": {"hue-application-key": segment}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchange = [json.loads(line) for line in recorded.splitlines()][2]
+        self.assertEqual(exchange["request"]["path"], f"/clip/v2/resource/{segment}")
+        self.assertEqual(exchange["request"]["headers"]["hue-application-key"], "<key:unknown>")
+
+    def test_a_rejected_key_repeated_in_the_body_is_masked_there_too(self):
+        foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "body-key.json"
+            fixture.write_text(json.dumps({"flow": "body-key", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "headers": {"hue-application-key": foreign},
+                             "body": {"devicetype": "x", "username": foreign}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        self.assertNotIn(foreign, recorded)
+        exchange = [json.loads(line) for line in recorded.splitlines()][2]
+        self.assertEqual(exchange["request"]["body"]["username"], "<key:unknown>")
+        self.assertEqual(exchange["request"]["path"], "/api/")
+
+    def test_nothing_is_captured_without_the_setting(self):
+        _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
+        self.assertIsNone(recorded)
+
+    def test_a_captured_session_holds_the_exchanges_without_secrets(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_parity import renumbered
+        for flow in ("pairing", "gallery-scene"):
+            with self.subTest(flow=flow):
+                result, recorded, secrets, mode = replay(GOLDEN / f"{flow}.json", capture=True)
+                self.assertIsNotNone(recorded)
+                self.assertEqual(mode, 0o600)
+                lines = [json.loads(line) for line in recorded.splitlines()]
+                self.assertEqual(lines[0]["kind"], "seed")
+                self.assertTrue(any(item["type"] == "light" for item in lines[0]["state"]))
+                exchanges = [line for line in lines if line["kind"] == "exchange"]
+                # The replay reads the resources before the flow and after it.
+                self.assertEqual({e["request"]["path"] for e in exchanges[::len(exchanges) - 1]},
+                                 {"/clip/v2/resource"})
+                exchanges = exchanges[1:-1]
+                # Each client request after the seed, in order; the probe link is the
+                # bridge's own button and is not a client exchange.
+                expected = [step for step in result["steps"] if "request" in step
+                            and not step["request"]["path"].startswith("/probe/")]
+                captured = renumbered([[e["request"]["method"], e["request"]["path"],
+                                        e["response"]] for e in exchanges])
+                replayed = renumbered([[s["request"]["method"], s["request"]["path"],
+                                        s["response"]] for s in expected])
+                self.assertEqual(captured, replayed)
+                self.assertGreaterEqual(len(secrets), 3)  # token, bridge id, probe key
+                for secret in secrets:
+                    self.assertNotIn(secret.lower(), recorded.lower())
+                self.assertNotIn("127.0.0.1", recorded)
+
+
+if __name__ == "__main__":
+    unittest.main()

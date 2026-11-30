@@ -1,0 +1,5164 @@
+{
+ "description": "A client reads the bridge config and the v2 resources.",
+ "flow": "resource-listing",
+ "keys": {
+  "<key:1>": "probe"
+ },
+ "source": "synthetic",
+ "state": [
+  {
+   "channels": [
+    {
+     "channel_id": 0,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 1,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 2,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 3,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 4,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 5,
+     "members": [
+      {
+       "index": 3,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.2,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 6,
+     "members": [
+      {
+       "index": 4,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 7,
+     "members": [
+      {
+       "index": 5,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.2,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 8,
+     "members": [
+      {
+       "index": 6,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 9,
+     "members": [
+      {
+       "index": 7,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 10,
+     "members": [
+      {
+       "index": 8,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 11,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/4>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.2,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 12,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/5>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 13,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/6>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.2,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 14,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 15,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 16,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 17,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    }
+   ],
+   "configuration_type": "monitor",
+   "id": "<entertainment_configuration:/groups/90>",
+   "id_v1": "/groups/90",
+   "light_services": [
+    {
+     "rid": "<light:/lights/1>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/2>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/3>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/4>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/5>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/6>",
+     "rtype": "light"
+    }
+   ],
+   "locations": {
+    "service_locations": [
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/1>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/2>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": -0.2,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.2,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/3>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.2,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.2,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/4>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/5>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0.2,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0.2,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/6>",
+       "rtype": "entertainment"
+      }
+     }
+    ]
+   },
+   "metadata": {
+    "name": "Desk Sync"
+   },
+   "name": "Desk Sync",
+   "status": "inactive",
+   "stream_proxy": {
+    "mode": "auto",
+    "node": {
+     "rid": "<entertainment:/lights/1>",
+     "rtype": "entertainment"
+    }
+   },
+   "type": "entertainment_configuration"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {},
+   "dimming": {
+    "brightness": 78
+   },
+   "dimming_delta": {},
+   "dynamics": {},
+   "id": "<grouped_light:/groups/0>",
+   "id_v1": "/groups/0",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<bridge_home:/groups/0>",
+    "rtype": "bridge_home"
+   },
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "type": "grouped_light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {},
+   "dimming": {
+    "brightness": 78
+   },
+   "dimming_delta": {},
+   "dynamics": {},
+   "id": "<grouped_light:/groups/1>",
+   "id_v1": "/groups/1",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<room:/groups/1>",
+    "rtype": "room"
+   },
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "type": "grouped_light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.0,
+     "y": 0.0
+    }
+   },
+   "color_temperature": {
+    "mirek": 461,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": true
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "gradient": {
+    "points": [
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     }
+    ],
+    "points_capable": 3
+   },
+   "id": "<light:/lights/1>",
+   "id_v1": "/lights/1",
+   "identify": {},
+   "metadata": {
+    "archetype": "hue_signe",
+    "function": "decorative",
+    "name": "Govee Left"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/1>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.0,
+     "y": 0.0
+    }
+   },
+   "color_temperature": {
+    "mirek": 461,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": true
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "gradient": {
+    "points": [
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.0,
+        "y": 0.0
+       }
+      }
+     }
+    ],
+    "points_capable": 3
+   },
+   "id": "<light:/lights/2>",
+   "id_v1": "/lights/2",
+   "identify": {},
+   "metadata": {
+    "archetype": "hue_signe",
+    "function": "decorative",
+    "name": "Govee Right"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/2>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.3127,
+     "y": 0.329
+    }
+   },
+   "color_temperature": {
+    "mirek": null,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": false
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "gradient": {
+    "points": [
+     {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      }
+     }
+    ],
+    "points_capable": 5
+   },
+   "id": "<light:/lights/3>",
+   "id_v1": "/lights/3",
+   "identify": {},
+   "metadata": {
+    "archetype": "hue_lightstrip",
+    "function": "mixed",
+    "name": "Hue Monitor"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/3>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.0,
+     "y": 0.0
+    }
+   },
+   "color_temperature": {
+    "mirek": 461,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": true
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "id": "<light:/lights/4>",
+   "id_v1": "/lights/4",
+   "identify": {},
+   "metadata": {
+    "archetype": "sultan_bulb",
+    "function": "mixed",
+    "name": "Hue Play Left"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/4>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.0,
+     "y": 0.0
+    }
+   },
+   "color_temperature": {
+    "mirek": 461,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": true
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "id": "<light:/lights/5>",
+   "id_v1": "/lights/5",
+   "identify": {},
+   "metadata": {
+    "archetype": "sultan_bulb",
+    "function": "mixed",
+    "name": "Hue Play Center"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/5>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "alert": {
+    "action_values": [
+     "breathe"
+    ]
+   },
+   "color": {
+    "gamut": {
+     "blue": {
+      "x": 0.1532,
+      "y": 0.0475
+     },
+     "green": {
+      "x": 0.17,
+      "y": 0.7
+     },
+     "red": {
+      "x": 0.6915,
+      "y": 0.3083
+     }
+    },
+    "gamut_type": "C",
+    "xy": {
+     "x": 0.0,
+     "y": 0.0
+    }
+   },
+   "color_temperature": {
+    "mirek": 461,
+    "mirek_schema": {
+     "mirek_maximum": 500,
+     "mirek_minimum": 153
+    },
+    "mirek_valid": true
+   },
+   "color_temperature_delta": {},
+   "dimming": {
+    "brightness": 78.74,
+    "min_dim_level": 0.1
+   },
+   "dimming_delta": {},
+   "dynamics": {
+    "speed": 0,
+    "speed_valid": false,
+    "status": "none",
+    "status_values": [
+     "none",
+     "dynamic_palette"
+    ]
+   },
+   "effects": {
+    "effect_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect",
+     "candle",
+     "fire"
+    ]
+   },
+   "id": "<light:/lights/6>",
+   "id_v1": "/lights/6",
+   "identify": {},
+   "metadata": {
+    "archetype": "sultan_bulb",
+    "function": "mixed",
+    "name": "Hue Play Right"
+   },
+   "mode": "normal",
+   "on": {
+    "on": true
+   },
+   "owner": {
+    "rid": "<device:/lights/6>",
+    "rtype": "device"
+   },
+   "powerup": {
+    "configured": true,
+    "dimming": {
+     "mode": "previous"
+    },
+    "on": {
+     "mode": "on",
+     "on": {
+      "on": true
+     }
+    },
+    "preset": "last_on_state"
+   },
+   "product_data": {
+    "function": "mixed"
+   },
+   "service_id": 0,
+   "signaling": {
+    "signal_values": [
+     "no_signal",
+     "on_off"
+    ]
+   },
+   "timed_effects": {
+    "effect_values": [
+     "no_effect"
+    ],
+    "status": "no_effect",
+    "status_values": [
+     "no_effect"
+    ]
+   },
+   "type": "light"
+  },
+  {
+   "children": [
+    {
+     "rid": "<device:/lights/1>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/2>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/3>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/4>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/5>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/6>",
+     "rtype": "device"
+    }
+   ],
+   "id": "<room:/groups/1>",
+   "id_v1": "/groups/1",
+   "metadata": {
+    "archetype": "office",
+    "name": "Office"
+   },
+   "services": [
+    {
+     "rid": "<light:/lights/1>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/2>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/3>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/4>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/5>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/6>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<grouped_light:/groups/1>",
+     "rtype": "grouped_light"
+    }
+   ],
+   "type": "room"
+  }
+ ],
+ "steps": [
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/config"
+   },
+   "response": {
+    "body": {
+     "apiversion": "1.78.0",
+     "bridgeid": "<bridgeid>",
+     "datastoreversion": "126",
+     "factorynew": false,
+     "mac": "<mac>",
+     "modelid": "BSB002",
+     "name": "Lights Can Communicate v2",
+     "replacesbridgeid": null,
+     "starterkitid": "",
+     "swversion": "1978545030"
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "id": "<homekit>",
+       "status": "unpaired",
+       "status_values": [
+        "pairing",
+        "paired",
+        "unpaired"
+       ],
+       "type": "homekit"
+      },
+      {
+       "id": "<device:bridge>",
+       "id_v1": "",
+       "identify": {},
+       "metadata": {
+        "archetype": "bridge_v2",
+        "name": "Lights Can Communicate v2"
+       },
+       "product_data": {
+        "certified": true,
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "BSB002",
+        "product_archetype": "bridge_v2",
+        "product_name": "Philips hue",
+        "software_version": "1.78.1978545030"
+       },
+       "services": [
+        {
+         "rid": "<bridge>",
+         "rtype": "bridge"
+        },
+        {
+         "rid": "<zigbee_connectivity@<device:bridge>>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<zigbee_device_discovery>",
+         "rtype": "zigbee_device_discovery"
+        },
+        {
+         "rid": "<entertainment@<device:bridge>>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "name": "Govee Left"
+       },
+       "product_data": {
+        "certified": true,
+        "hardware_platform_type": "100b-118",
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "915005987201",
+        "product_archetype": "hue_signe",
+        "product_name": "Signe gradient floor",
+        "software_version": "1.94.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/1>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/2>",
+       "id_v1": "/lights/2",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "name": "Govee Right"
+       },
+       "product_data": {
+        "certified": true,
+        "hardware_platform_type": "100b-118",
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "915005987201",
+        "product_archetype": "hue_signe",
+        "product_name": "Signe gradient floor",
+        "software_version": "1.94.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/2>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/2>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/3>",
+       "id_v1": "/lights/3",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_lightstrip",
+        "name": "Hue Monitor"
+       },
+       "product_data": {
+        "certified": true,
+        "hardware_platform_type": "100b-118",
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "LCX006",
+        "product_archetype": "hue_lightstrip",
+        "product_name": "Hue gradient lightstrip",
+        "software_version": "1.94.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/3>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/3>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/4>",
+       "id_v1": "/lights/4",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "name": "Hue Play Left"
+       },
+       "product_data": {
+        "certified": true,
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "LCT015",
+        "product_archetype": "sultan_bulb",
+        "product_name": "Hue color lamp",
+        "software_version": "1.104.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/4>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/4>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/5>",
+       "id_v1": "/lights/5",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "name": "Hue Play Center"
+       },
+       "product_data": {
+        "certified": true,
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "LCT015",
+        "product_archetype": "sultan_bulb",
+        "product_name": "Hue color lamp",
+        "software_version": "1.104.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/5>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/5>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "id": "<device:/lights/6>",
+       "id_v1": "/lights/6",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "name": "Hue Play Right"
+       },
+       "product_data": {
+        "certified": true,
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "model_id": "LCT015",
+        "product_archetype": "sultan_bulb",
+        "product_name": "Hue color lamp",
+        "software_version": "1.104.2"
+       },
+       "service_id": 0,
+       "services": [
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<zigbee_connectivity:/lights/6>",
+         "rtype": "zigbee_connectivity"
+        },
+        {
+         "rid": "<entertainment:/lights/6>",
+         "rtype": "entertainment"
+        }
+       ],
+       "type": "device"
+      },
+      {
+       "bridge_id": "<bridgeid>",
+       "id": "<bridge>",
+       "id_v1": "",
+       "owner": {
+        "rid": "<device:bridge>",
+        "rtype": "device"
+       },
+       "time_zone": {
+        "time_zone": "Etc/UTC"
+       },
+       "type": "bridge"
+      },
+      {
+       "channel": {
+        "status": "set",
+        "value": "channel_25"
+       },
+       "id": "<zigbee_connectivity@<device:bridge>>",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:bridge>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/1>",
+       "id_v1": "/lights/1",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/2>",
+       "id_v1": "/lights/2",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/2>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/3>",
+       "id_v1": "/lights/3",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/3>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/4>",
+       "id_v1": "/lights/4",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/4>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/5>",
+       "id_v1": "/lights/5",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/5>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "id": "<zigbee_connectivity:/lights/6>",
+       "id_v1": "/lights/6",
+       "mac_address": "<mac>",
+       "owner": {
+        "rid": "<device:/lights/6>",
+        "rtype": "device"
+       },
+       "status": "connected",
+       "type": "zigbee_connectivity"
+      },
+      {
+       "action": {
+        "action_type_values": [
+         "search"
+        ]
+       },
+       "id": "<zigbee_device_discovery>",
+       "owner": {
+        "rid": "<device:bridge>",
+        "rtype": "device"
+       },
+       "status": "ready",
+       "type": "zigbee_device_discovery"
+      },
+      {
+       "equalizer": false,
+       "id": "<entertainment@<device:bridge>>",
+       "max_streams": 1,
+       "owner": {
+        "rid": "<device:bridge>",
+        "rtype": "device"
+       },
+       "proxy": true,
+       "renderer": false,
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/1>",
+       "id_v1": "/lights/1",
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "proxy": true,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/1>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 10,
+        "segments": [
+         {
+          "length": 3,
+          "start": 0
+         },
+         {
+          "length": 4,
+          "start": 3
+         },
+         {
+          "length": 3,
+          "start": 7
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/2>",
+       "id_v1": "/lights/2",
+       "owner": {
+        "rid": "<device:/lights/2>",
+        "rtype": "device"
+       },
+       "proxy": true,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/2>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 10,
+        "segments": [
+         {
+          "length": 3,
+          "start": 0
+         },
+         {
+          "length": 4,
+          "start": 3
+         },
+         {
+          "length": 3,
+          "start": 7
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/3>",
+       "id_v1": "/lights/3",
+       "owner": {
+        "rid": "<device:/lights/3>",
+        "rtype": "device"
+       },
+       "proxy": true,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/3>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 10,
+        "segments": [
+         {
+          "length": 1,
+          "start": 0
+         },
+         {
+          "length": 1,
+          "start": 1
+         },
+         {
+          "length": 1,
+          "start": 2
+         },
+         {
+          "length": 1,
+          "start": 3
+         },
+         {
+          "length": 1,
+          "start": 4
+         },
+         {
+          "length": 1,
+          "start": 5
+         },
+         {
+          "length": 1,
+          "start": 6
+         },
+         {
+          "length": 1,
+          "start": 7
+         },
+         {
+          "length": 1,
+          "start": 8
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/4>",
+       "id_v1": "/lights/4",
+       "owner": {
+        "rid": "<device:/lights/4>",
+        "rtype": "device"
+       },
+       "proxy": false,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/4>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 1,
+        "segments": [
+         {
+          "length": 1,
+          "start": 0
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/5>",
+       "id_v1": "/lights/5",
+       "owner": {
+        "rid": "<device:/lights/5>",
+        "rtype": "device"
+       },
+       "proxy": false,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/5>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 1,
+        "segments": [
+         {
+          "length": 1,
+          "start": 0
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "equalizer": true,
+       "id": "<entertainment:/lights/6>",
+       "id_v1": "/lights/6",
+       "owner": {
+        "rid": "<device:/lights/6>",
+        "rtype": "device"
+       },
+       "proxy": false,
+       "renderer": true,
+       "renderer_reference": {
+        "rid": "<light:/lights/6>",
+        "rtype": "light"
+       },
+       "segments": {
+        "configurable": false,
+        "max_segments": 1,
+        "segments": [
+         {
+          "length": 1,
+          "start": 0
+         }
+        ]
+       },
+       "type": "entertainment"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/2>",
+       "id_v1": "/lights/2",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Right"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/2>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.3127,
+         "y": 0.329
+        }
+       },
+       "color_temperature": {
+        "mirek": null,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": false
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         }
+        ],
+        "points_capable": 5
+       },
+       "id": "<light:/lights/3>",
+       "id_v1": "/lights/3",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_lightstrip",
+        "function": "mixed",
+        "name": "Hue Monitor"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/3>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/4>",
+       "id_v1": "/lights/4",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/4>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/5>",
+       "id_v1": "/lights/5",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Center"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/5>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/6>",
+       "id_v1": "/lights/6",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Right"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/6>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "children": [
+        {
+         "rid": "<device:/lights/1>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/2>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/3>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/4>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/5>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/6>",
+         "rtype": "device"
+        }
+       ],
+       "id": "<room:/groups/1>",
+       "id_v1": "/groups/1",
+       "metadata": {
+        "archetype": "office",
+        "name": "Office"
+       },
+       "services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<grouped_light:/groups/1>",
+         "rtype": "grouped_light"
+        }
+       ],
+       "type": "room"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {},
+       "dimming": {
+        "brightness": 78
+       },
+       "dimming_delta": {},
+       "dynamics": {},
+       "id": "<grouped_light:/groups/0>",
+       "id_v1": "/groups/0",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<bridge_home:/groups/0>",
+        "rtype": "bridge_home"
+       },
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "type": "grouped_light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {},
+       "dimming": {
+        "brightness": 78
+       },
+       "dimming_delta": {},
+       "dynamics": {},
+       "id": "<grouped_light:/groups/1>",
+       "id_v1": "/groups/1",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<room:/groups/1>",
+        "rtype": "room"
+       },
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "type": "grouped_light"
+      },
+      {
+       "channels": [
+        {
+         "channel_id": 0,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 1,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 2,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 3,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 4,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 5,
+         "members": [
+          {
+           "index": 3,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 6,
+         "members": [
+          {
+           "index": 4,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 7,
+         "members": [
+          {
+           "index": 5,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 8,
+         "members": [
+          {
+           "index": 6,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 9,
+         "members": [
+          {
+           "index": 7,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 10,
+         "members": [
+          {
+           "index": 8,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 11,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/4>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 12,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/5>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 13,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/6>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 14,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 15,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 16,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 17,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        }
+       ],
+       "configuration_type": "monitor",
+       "id": "<entertainment_configuration:/groups/90>",
+       "id_v1": "/groups/90",
+       "light_services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        }
+       ],
+       "locations": {
+        "service_locations": [
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/1>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/2>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/3>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/4>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/5>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/6>",
+           "rtype": "entertainment"
+          }
+         }
+        ]
+       },
+       "metadata": {
+        "name": "Desk Sync"
+       },
+       "name": "Desk Sync",
+       "status": "inactive",
+       "stream_proxy": {
+        "mode": "auto",
+        "node": {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       },
+       "type": "entertainment_configuration"
+      },
+      {
+       "children": [
+        {
+         "rid": "<device:bridge>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/1>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/2>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/3>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/4>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/5>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/6>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<room:/groups/1>",
+         "rtype": "room"
+        }
+       ],
+       "id": "<bridge_home:/groups/0>",
+       "id_v1": "/groups/0",
+       "services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<grouped_light:/groups/0>",
+         "rtype": "grouped_light"
+        }
+       ],
+       "type": "bridge_home"
+      },
+      {
+       "id": "<geofence_client>",
+       "name": "<client>",
+       "type": "geofence_client"
+      },
+      {
+       "id": "<geolocation>",
+       "is_configured": false,
+       "type": "geolocation"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "basic_goto_sleep_config.json#"
+       },
+       "description": "Get ready for nice sleep.",
+       "id": "<behavior_script:basic_goto_sleep_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Basic go to sleep routine"
+       },
+       "state_schema": {},
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "basic_wake_up_config.json#"
+       },
+       "description": "Get your body in the mood to wake up by fading on the lights in the morning.",
+       "id": "<behavior_script:basic_wake_up_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Basic wake up routine"
+       },
+       "state_schema": {},
+       "supported_features": [
+        "style_sunrise"
+       ],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "coming_home_config.json#"
+       },
+       "description": "Automatically turn your lights to choosen light states, when you arrive at home.",
+       "id": "<behavior_script:coming_home_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Coming home"
+       },
+       "state_schema": {},
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "leaving_home_config.json#"
+       },
+       "description": "Automatically turn off your lights when you leave",
+       "id": "<behavior_script:leaving_home_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Leaving home"
+       },
+       "state_schema": {},
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "schedule_config.json#"
+       },
+       "description": "Schedule turning on and off lights",
+       "id": "<behavior_script:schedule_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Schedule"
+       },
+       "state_schema": {},
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "timer_config.json#"
+       },
+       "description": "Countdown Timer",
+       "id": "<behavior_script:timer_config>",
+       "metadata": {
+        "category": "automation",
+        "name": "Timers"
+       },
+       "state_schema": {
+        "$ref": "timer_state.json#"
+       },
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "lights_state_after_streaming_config.json#"
+       },
+       "description": "State of lights in the entertainment group after streaming ends",
+       "id": "<behavior_script:lights_state_after_streaming_config>",
+       "metadata": {
+        "category": "entertainment",
+        "name": "Light state after streaming"
+       },
+       "state_schema": {},
+       "supported_features": [],
+       "trigger_schema": {},
+       "type": "behavior_script",
+       "version": "0.0.1"
+      },
+      {
+       "configuration_schema": {
+        "$ref": "natural_light_config.json#"
+       },
+       "description": "Natural light during the day",
+       "id": "<behavior_script:natural_light_config>",
+       "metadata": {
+        "category": "",
+        "name": "Natural Light"
+       },
+       "state_schema": {
+        "$ref": "natural_light_state.json#"
+       },
+       "supported_features": [],
+       "trigger_schema": {
+        "$ref": "natural_light_trigger.json#"
+       },
+       "type": "behavior_script",
+       "version": "0.0.1"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/light"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/2>",
+       "id_v1": "/lights/2",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Right"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/2>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.3127,
+         "y": 0.329
+        }
+       },
+       "color_temperature": {
+        "mirek": null,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": false
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          }
+         }
+        ],
+        "points_capable": 5
+       },
+       "id": "<light:/lights/3>",
+       "id_v1": "/lights/3",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_lightstrip",
+        "function": "mixed",
+        "name": "Hue Monitor"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/3>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/4>",
+       "id_v1": "/lights/4",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/4>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/5>",
+       "id_v1": "/lights/5",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Center"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/5>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      },
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "id": "<light:/lights/6>",
+       "id_v1": "/lights/6",
+       "identify": {},
+       "metadata": {
+        "archetype": "sultan_bulb",
+        "function": "mixed",
+        "name": "Hue Play Right"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/6>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/room"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "children": [
+        {
+         "rid": "<device:/lights/1>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/2>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/3>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/4>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/5>",
+         "rtype": "device"
+        },
+        {
+         "rid": "<device:/lights/6>",
+         "rtype": "device"
+        }
+       ],
+       "id": "<room:/groups/1>",
+       "id_v1": "/groups/1",
+       "metadata": {
+        "archetype": "office",
+        "name": "Office"
+       },
+       "services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<grouped_light:/groups/1>",
+         "rtype": "grouped_light"
+        }
+       ],
+       "type": "room"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/scene"
+   },
+   "response": {
+    "body": {
+     "data": [],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/entertainment_configuration"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "channels": [
+        {
+         "channel_id": 0,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 1,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 2,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 3,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 4,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 5,
+         "members": [
+          {
+           "index": 3,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 6,
+         "members": [
+          {
+           "index": 4,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 7,
+         "members": [
+          {
+           "index": 5,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 8,
+         "members": [
+          {
+           "index": 6,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 9,
+         "members": [
+          {
+           "index": 7,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 10,
+         "members": [
+          {
+           "index": 8,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 11,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/4>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 12,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/5>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 13,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/6>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 14,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 15,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 16,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 17,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        }
+       ],
+       "configuration_type": "monitor",
+       "id": "<entertainment_configuration:/groups/90>",
+       "id_v1": "/groups/90",
+       "light_services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        }
+       ],
+       "locations": {
+        "service_locations": [
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/1>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/2>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/3>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/4>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/5>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/6>",
+           "rtype": "entertainment"
+          }
+         }
+        ]
+       },
+       "metadata": {
+        "name": "Desk Sync"
+       },
+       "name": "Desk Sync",
+       "status": "inactive",
+       "stream_proxy": {
+        "mode": "auto",
+        "node": {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       },
+       "type": "entertainment_configuration"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  }
+ ]
+}
