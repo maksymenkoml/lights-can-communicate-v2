@@ -2718,3 +2718,15 @@ test('disconnecting a Govee lamp warns that it leaves Apple Home',async()=>{
  await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
  assert.doesNotMatch(menu.querySelector('.confirm').textContent,/Apple Home/);
 });
+
+test('a Hue bridge stopped by a changed runtime is the corner status, with or without a box',async()=>{
+ const live={version:1,connected:false,mode:'hue-runtime',sync:{state:'hue-runtime',reason:'Light._setV1State'},lamps:{},lights:[]};
+ for(const syncBox of [undefined,fakeBox(BOX).api]){
+  const app=await harness(syncBox?{live,syncBox}:{live});
+  await app.settle();
+  assert.equal(app.$('#sync-status span').textContent,"Hue bridge can't start");
+  assert.equal(app.$('#sync-status').dataset.level,'bad');
+  assert.equal(app.$('#sync-status').hidden,false);
+  assert.equal(app.run('cornerStatus().detail'),'The Hue runtime changed (Light._setV1State)');
+ }
+});

@@ -203,6 +203,29 @@ def _unavailable(mode="unknown"):
             "lights": []}
 
 
+# Written by the gateway's start-up guard (bridge/hue_runtime_guard.py).
+HUE_RUNTIME_FILE = "hue-runtime.json"
+
+
+def hue_runtime_stop(state_dir):
+    """The live status of a gateway stopped by its runtime guard, or None."""
+    try:
+        data = json.loads((Path(state_dir) / HUE_RUNTIME_FILE).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("state") != "incompatible":
+        return None
+    problems = data.get("problems")
+    if not isinstance(problems, list) or not problems or not all(
+            isinstance(item, str) for item in problems):
+        return None
+    # "<file>:<dotted name>: <problem>" -> the dotted name.
+    name = problems[0].split(":")[1] if problems[0].count(":") >= 2 else problems[0]
+    result = _unavailable("hue-runtime")
+    result["sync"]["reason"] = name[:120]
+    return result
+
+
 def power_paths(data):
     """Map each lamp Light Studio can switch to its owner power path in the adapter.
 
@@ -572,6 +595,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     source_cache = SourceActivityCache(source_fetch or default_source_fetch)
 
     def live():
+        stopped = hue_runtime_stop(state_dir)
+        if stopped is not None:
+            return stopped
         if (state_dir / "live-output-hold").exists():
             return _unavailable("paused")
         try:
