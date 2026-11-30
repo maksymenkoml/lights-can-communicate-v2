@@ -1,5 +1,6 @@
 """The declared virtual Hue contract matches the code and the pinned runtime."""
 
+import ast
 import inspect
 import json
 import os
@@ -195,6 +196,21 @@ class ContractTests(unittest.TestCase):
 
     def test_gateway_ships_the_contract(self):
         self.assertIn("hue_contract", GATEWAY_MODULES)
+
+    def test_gateway_ships_every_bridge_module_the_bootstrap_imports(self):
+        bridge = ROOT / "bridge"
+        tree = ast.parse((bridge / "bootstrap.py").read_text())
+        imported = {alias.name.split(".")[0] for node in ast.walk(tree)
+                    if isinstance(node, ast.Import) for alias in node.names}
+        imported |= {node.module.split(".")[0] for node in ast.walk(tree)
+                     if isinstance(node, ast.ImportFrom) and node.module}
+        local = sorted(name for name in imported if (bridge / f"{name}.py").exists())
+        self.assertIn("hue_identity", local)
+        compose = (bridge / "compose.yaml").read_text()
+        for name in local:
+            with self.subTest(module=name):
+                self.assertIn(name, GATEWAY_MODULES)
+                self.assertIn(f"./{name}.py:/probe/{name}.py:ro", compose)
 
 
 @unittest.skipUnless(UPSTREAM.exists(), "Requires the pinned public diyHue image")

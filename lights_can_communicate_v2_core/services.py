@@ -28,6 +28,7 @@ GATEWAY_MODULES = (
     "hue_contract",
     "hue_runtime_guard",
     "hue_identity",
+    "hue_parity",
 )
 
 

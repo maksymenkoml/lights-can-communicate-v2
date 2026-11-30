@@ -9,6 +9,7 @@ from the current runtime, for a new flow or a deliberate change.
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -43,7 +44,13 @@ def first_difference(expected, actual, path="$"):
     return None if expected == actual else (path, expected, actual)
 
 
-def replay(fixture):
+def replay(fixture, capture=None):
+    """The normalized result of a flow.
+
+    With ``capture`` True or False the gateway runs with that capture setting, and the
+    result comes with the capture file (None when absent), the bridge's keys, tokens
+    and id at the end of the flow, and the file mode.
+    """
     with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
         state = Path(directory) / "state"
         state.mkdir()
@@ -52,10 +59,17 @@ def replay(fixture):
             [sys.executable, "-B", str(REPLAY), str(state), str(ROOT / "bridge/bootstrap.py"),
              str(fixture), str(result)],
             capture_output=True, text=True, timeout=120, cwd=state,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+                 "PROBE_HUE_CAPTURE": "true" if capture else "false"})
         if process.returncode != 0:
             raise AssertionError(f"{fixture.name}: replay failed\n{process.stderr[-2500:]}")
-        return json.loads(result.read_text())
+        if capture is None:
+            return json.loads(result.read_text())
+        path = state / "hue-capture.jsonl"
+        recorded = path.read_text() if path.exists() else None
+        secrets = json.loads(Path(f"{result}.secrets").read_text())
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+        return json.loads(result.read_text()), recorded, secrets, mode
 
 
 class FixtureFormatTests(unittest.TestCase):
@@ -102,6 +116,44 @@ class ParityReplayTests(unittest.TestCase):
                     where, wanted, got = found
                     self.fail(f"{fixture.stem}: {where}: expected {json.dumps(wanted)[:300]}, "
                               f"got {json.dumps(got)[:300]}")
+
+
+@unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
+                     "Requires the pinned public diyHue image")
+class CaptureTests(unittest.TestCase):
+    def test_nothing_is_captured_without_the_setting(self):
+        _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
+        self.assertIsNone(recorded)
+
+    def test_a_captured_session_holds_the_exchanges_without_secrets(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_parity import renumbered
+        for flow in ("pairing", "gallery-scene"):
+            with self.subTest(flow=flow):
+                result, recorded, secrets, mode = replay(GOLDEN / f"{flow}.json", capture=True)
+                self.assertIsNotNone(recorded)
+                self.assertEqual(mode, 0o600)
+                lines = [json.loads(line) for line in recorded.splitlines()]
+                self.assertEqual(lines[0]["kind"], "seed")
+                self.assertTrue(any(item["type"] == "light" for item in lines[0]["state"]))
+                exchanges = [line for line in lines if line["kind"] == "exchange"]
+                # The replay reads the resources before the flow and after it.
+                self.assertEqual({e["request"]["path"] for e in exchanges[::len(exchanges) - 1]},
+                                 {"/clip/v2/resource"})
+                exchanges = exchanges[1:-1]
+                # Each client request after the seed, in order; the probe link is the
+                # bridge's own button and is not a client exchange.
+                expected = [step for step in result["steps"] if "request" in step
+                            and not step["request"]["path"].startswith("/probe/")]
+                captured = renumbered([[e["request"]["method"], e["request"]["path"],
+                                        e["response"]] for e in exchanges])
+                replayed = renumbered([[s["request"]["method"], s["request"]["path"],
+                                        s["response"]] for s in expected])
+                self.assertEqual(captured, replayed)
+                self.assertGreaterEqual(len(secrets), 3)  # token, bridge id, probe key
+                for secret in secrets:
+                    self.assertNotIn(secret.lower(), recorded.lower())
+                self.assertNotIn("127.0.0.1", recorded)
 
 
 if __name__ == "__main__":

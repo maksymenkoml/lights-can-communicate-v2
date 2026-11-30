@@ -35,11 +35,7 @@ class NoLiveOutput:
 
 bridge_output.BridgeOutput = NoLiveOutput
 
-from hue_parity import Normalizer, roles  # noqa: E402
-
-# The resource types whose state a flow compares after its last step.
-STATE_TYPES = ("light", "room", "zone", "grouped_light", "scene",
-               "entertainment_configuration")
+from hue_parity import STATE_TYPES, Normalizer, roles  # noqa: E402
 
 
 def body_of(response):
@@ -119,6 +115,11 @@ def replay(g):
     kept.sort(key=lambda item: (item["type"], normalizer.normalize(item["id"])))
     Path(result_path).write_text(json.dumps(
         {"steps": results, "state": normalizer.normalize(kept)}, indent=1, sort_keys=True))
+    # What a capture must never hold: every key, client key and token, the bridge id.
+    secrets = [g["token"], config["config"]["bridgeid"]]
+    for name, user in config["apiUsers"].items():
+        secrets += [name, user.client_key or ""]
+    Path(f"{result_path}.secrets").write_text(json.dumps([value for value in secrets if value]))
 
 
 def fixture_main(g):

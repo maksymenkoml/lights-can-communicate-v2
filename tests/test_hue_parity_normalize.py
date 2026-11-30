@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
-from hue_parity import Capture, Normalizer, roles  # noqa: E402
+from hue_parity import Capture, Normalizer, renumbered, roles  # noqa: E402
 
 LIGHT = "050b14cb-6e4f-55bf-910b-ecc92c6210bd"
 DEVICE = "1c0c2f0e-0000-5000-8000-000000000003"
@@ -116,6 +116,17 @@ class NormalizerTests(unittest.TestCase):
     def test_numbers_and_short_hex_stay(self):
         value = {"bri": 200, "xy": [0.3, 0.3], "color": "ff00aa", "version": "1978545030"}
         self.assertEqual(self.normalizer.normalize(value), value)
+
+
+class RenumberTests(unittest.TestCase):
+    def test_placeholders_restart_from_one_in_order_of_appearance(self):
+        value = [{"path": "/api/<key:4>/x", "rid": "<new:9>"},
+                 {"rid": "<new:3>", "again": "<new:9>", "key": "<key:2>",
+                  "role": "<light:/lights/1>", "<key:4>": 1}]
+        self.assertEqual(renumbered(value), [
+            {"path": "/api/<key:1>/x", "rid": "<new:1>"},
+            {"rid": "<new:2>", "again": "<new:1>", "key": "<key:2>",
+             "role": "<light:/lights/1>", "<key:1>": 1}])
 
 
 class CaptureTests(unittest.TestCase):

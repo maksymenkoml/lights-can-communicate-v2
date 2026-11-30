@@ -23,6 +23,11 @@ _IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 # A LAN MAC (6 octets) or a Zigbee address (8 octets, random per diyHue light).
 _MAC = re.compile(r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{2}:){5}(?:[0-9a-fA-F]{2}:){0,2}"
                   r"[0-9a-fA-F]{2}(?![0-9a-fA-F:])")
+# The resource types whose state a parity flow compares, and a capture seeds.
+STATE_TYPES = ("light", "room", "zone", "grouped_light", "scene",
+               "entertainment_configuration")
+# The request headers a capture keeps; every other header stays out of it.
+CAPTURE_HEADERS = ("hue-application-key", "Last-Event-ID", "User-Agent")
 _PLACEHOLDER = re.compile(r"<(?:new|key):\d+>|<[a-z_]+(?::[^<>]+|@<[^<>]+>)?>")
 
 
@@ -52,6 +57,22 @@ def roles(listing):
             candidates[item["id"]] = f"<{item['type']}@{candidates[owner]}>"
     counts = Counter(candidates.values())
     return {key: role for key, role in candidates.items() if counts[role] == 1}
+
+
+def renumbered(value):
+    """``value`` with its ``<new:n>`` and ``<key:n>`` numbered from 1 again.
+
+    The numbers follow first appearance, so a slice of a capture and the same flow
+    replayed alone compare equal.
+    """
+    numbers = {"new": {}, "key": {}}
+
+    def number(match):
+        table = numbers[match.group(1)]
+        table.setdefault(match.group(0), f"<{match.group(1)}:{len(table) + 1}>")
+        return table[match.group(0)]
+
+    return json.loads(re.sub(r"<(new|key):\d+>", number, json.dumps(value)))
 
 
 class Normalizer:

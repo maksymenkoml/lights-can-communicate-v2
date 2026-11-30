@@ -209,7 +209,9 @@ Required configuration sections of a version-2 `core.json`:
 and the optional `"setup": {"port": 19881}` (`setup.bind` may only be
 `0.0.0.0`). `gateway` also accepts `adapter_url` (default
 `http://<core address>:<adapter port>`). `entertainment` requires `hue_strip`
-and `hue_play`: Desk Entertainment uses all six virtual lights.
+and `hue_play`: Desk Entertainment uses all six virtual lights. `hue_capture`
+(default `false`) records normalized Hue client exchanges for the parity suite
+(see `bridge/README.md`); turn it on for one session only.
 
 `adapter.power_authority` selects who owns Govee power: `owner` (the remote
 heartbeat of the legacy Homebridge overlay; the default when the field is

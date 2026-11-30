@@ -35,6 +35,7 @@ from hue_events import install_event_journal, install_event_route  # noqa: E402
 event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
+import hue_parity  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
 # with its defaults and the users come back from the snapshot.
@@ -800,13 +801,21 @@ def keep_scene_edit():
     return None
 
 
+# The parity capture (see bridge/hue_parity.py): the client exchanges of one owner
+# session, normalized, as material for new flows in tests/golden/hue. It is off
+# unless core.json turns it on, and it never changes or fails a client's answer.
+hue_capture = None
+capture_normalizer = None
+capture_seeding = False
+
+
 @app.after_request
 def record_request(response):
     if request.method == "GET" and request.path.rstrip("/") == "/clip/v2/resource":
         payload = response.get_json(silent=True)
         if response.status_code == 200 and isinstance(payload, dict):
             response.set_data(json.dumps(canonical_collection(payload)))
-    if request.path.startswith("/probe/"):
+    if request.path.startswith("/probe/") or capture_seeding:
         return response
     parts = request.path.split("/")
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
@@ -837,7 +846,61 @@ def record_request(response):
     }
     with (state / "requests.jsonl").open("a") as stream:
         stream.write(json.dumps(event) + "\n")
+    if hue_capture is not None:
+        capture_exchange(response, payload)
     return response
+
+
+def capture_secrets():
+    values = [token, api_key]
+    for name, user in configManager.bridgeConfig.yaml_config["apiUsers"].items():
+        values += [name, user.client_key]
+    return values
+
+
+def capture_exchange(response, payload):
+    try:
+        sent = {"method": request.method, "path": request.path}
+        headers = {name: request.headers[name] for name in hue_parity.CAPTURE_HEADERS
+                   if name in request.headers}
+        if headers:
+            sent["headers"] = headers
+        if payload is not None:
+            sent["body"] = payload
+        received = {"status": response.status_code}
+        # A stream (the event stream) is recorded without its body: reading it here
+        # would hold the client's connection.
+        if not response.is_streamed:
+            text = response.get_data(as_text=True)
+            try:
+                received["body"] = json.loads(text)
+            except ValueError:
+                received["body"] = text
+        capture_normalizer.add_secrets(capture_secrets())
+        hue_capture.record({"kind": "exchange", "time": time.time(),
+                            "request": capture_normalizer.normalize(sent),
+                            "response": capture_normalizer.normalize(received)})
+    except Exception as error:
+        print(f"Hue capture: exchange not recorded: {type(error).__name__}", file=sys.stderr)
+
+
+def start_capture():
+    """Name this bridge's resources by role and record them as the session's seed."""
+    global capture_normalizer, capture_seeding, hue_capture
+    capture_seeding = True
+    try:
+        listing = app.test_client().get(
+            "/clip/v2/resource", headers={"hue-application-key": api_key}).get_json()["data"]
+    finally:
+        capture_seeding = False
+    capture_normalizer = hue_parity.Normalizer(hue_parity.roles(listing),
+                                               bridge_id=settings["bridgeid"],
+                                               secrets=capture_secrets())
+    hue_capture = hue_parity.Capture(state / "hue-capture.jsonl")
+    seed = [item for item in listing if item["type"] in hue_parity.STATE_TYPES]
+    hue_capture.record({"kind": "seed", "time": time.time(),
+                        "state": capture_normalizer.normalize(seed)})
+
 
 
 @app.post("/probe/link")
@@ -914,6 +977,9 @@ def receiver_shutdown_main(upstream_main, receiver):
 
 
 main = receiver_shutdown_main(main, entertainment_receiver)
+# After every route exists: Flask refuses new routes once it has answered a request.
+if os.environ.get("PROBE_HUE_CAPTURE") == "true":
+    start_capture()
 os.environ["TZ"] = timezone
 time.tzset()
 try:
