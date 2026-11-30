@@ -1,6 +1,9 @@
 {
  "description": "A client resumes the event stream and gets the events of a light change.",
  "flow": "event-stream",
+ "keys": {
+  "<key:1>": "probe"
+ },
  "source": "synthetic",
  "state": [
   {
@@ -1464,6 +1467,7 @@
       }
      ]
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -1545,6 +1549,7 @@
       }
      ]
     ],
+    "mimetype": "text/event-stream",
     "status": 200
    }
   }

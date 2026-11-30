@@ -1,6 +1,9 @@
 {
  "description": "The Sync Box reads the Entertainment area (control path only).",
  "flow": "entertainment",
+ "keys": {
+  "<key:1>": "probe"
+ },
  "source": "synthetic",
  "state": [
   {
@@ -1983,6 +1986,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -2216,6 +2220,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   }

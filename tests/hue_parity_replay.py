@@ -37,6 +37,9 @@ bridge_output.BridgeOutput = NoLiveOutput
 
 from hue_parity import STATE_TYPES, Normalizer, roles  # noqa: E402
 
+# A key no bridge knows, for a fixture's rejected requests.
+INVALID_KEY = "replay-invalid-key"
+
 
 def body_of(response):
     data = response.get_data(as_text=True)
@@ -73,6 +76,10 @@ def replay(g):
                          headers={"hue-application-key": probe}).get_json()["data"]
     config = g["config"]
     normalizer = Normalizer(roles(listing), bridge_id=config["config"]["bridgeid"])
+    # Each key a flow presents before it learns one from an answer is bound by the
+    # fixture: the probe user's key, or one the bridge rejects.
+    for placeholder, binding in fixture.get("keys", {}).items():
+        normalizer.bind(placeholder, {"probe": probe, "invalid": INVALID_KEY}[binding])
     marks = {}
     results = []
     for step in fixture["steps"]:
@@ -81,10 +88,10 @@ def replay(g):
             results.append({"mark": step["mark"]})
             continue
         sent = step["request"]
-        path = normalizer.resolve(sent["path"], default_key=probe)
+        path = normalizer.resolve(sent["path"])
         # The probe token opens the pairing window like the bridge's link button.
         headers = {key: g["token"] if value == "<probe-token>"
-                   else normalizer.resolve(value, default_key=probe)
+                   else normalizer.resolve(value)
                    for key, value in sent.get("headers", {}).items()}
         start = None
         if "Last-Event-ID" in headers:
@@ -92,7 +99,7 @@ def replay(g):
             headers["Last-Event-ID"] = f"{g['event_journal'].epoch}:{start}"
         body = sent.get("body")
         if body is not None:
-            body = normalizer.resolve(body, default_key=probe)
+            body = normalizer.resolve(body)
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         if path.startswith("/eventstream/"):
@@ -101,10 +108,12 @@ def replay(g):
             response = client.get(path, headers=headers, buffered=False)
             frames = events(response, journal.epoch,
                             until if start is None else start, until)
-            received = {"status": response.status_code, "body": frames}
+            received = {"status": response.status_code, "mimetype": response.mimetype,
+                        "body": frames}
         else:
             response = client.open(path, method=sent["method"], headers=headers, json=body)
-            received = {"status": response.status_code, "body": body_of(response)}
+            received = {"status": response.status_code, "mimetype": response.mimetype,
+                        "body": body_of(response)}
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         normalizer.add_private(user.name for user in config["apiUsers"].values())

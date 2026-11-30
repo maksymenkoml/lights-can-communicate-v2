@@ -1451,6 +1451,7 @@
     "body": {
      "pairing_window_seconds": 30
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -1472,6 +1473,7 @@
       }
      }
     ],
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -1563,6 +1565,7 @@
      },
      "zigbeechannel": 25
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -1593,6 +1596,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   }

@@ -1,6 +1,9 @@
 {
  "description": "A gallery scene plays its palette (Play), then stops.",
  "flow": "gradient-play-stop",
+ "keys": {
+  "<key:1>": "probe"
+ },
  "source": "synthetic",
  "state": [
   {
@@ -333,6 +336,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -358,6 +362,7 @@
       }
      ]
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -535,6 +540,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -560,6 +566,7 @@
       }
      ]
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -737,6 +744,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   }

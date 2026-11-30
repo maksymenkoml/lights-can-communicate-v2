@@ -145,7 +145,9 @@ the pairings back from the snapshot.
 `tests/golden/hue/` holds one fixture per client flow: pairing, the resource
 listing, a gallery scene, scene Play and Stop, the event stream with a resumed
 `Last-Event-ID`, and the Entertainment area the Sync Box reads. A fixture lists the
-requests, the answers and the bridge state after the last one. The isolated CI job
+requests, the answers (status, MIME type, body) and the bridge state after the
+last one. Its `keys` bind each key the flow presents before an answer gives it one:
+`probe` (the bridge's probe user) or `invalid` (a key the bridge rejects). The isolated CI job
 replays each flow in a fresh bootstrap on the pinned image and compares the
 normalized answers; a difference fails with the flow and the first differing field.
 The current fixtures are synthetic, built from the recorded request shapes in
@@ -153,12 +155,14 @@ The current fixtures are synthetic, built from the recorded request shapes in
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role
 (`<light:/lights/3>`, `<entertainment_configuration:/groups/90>`), an id created
-during the flow `<new:n>`, an API key, client key or token `<key:n>` (also one the
-bridge does not know), a paired client's name `<client>`, the home's coordinates
-`<location>`, and times, IP, MAC and Zigbee addresses and the bridge id fixed
-placeholders. A request placeholder resolves to this bridge's id; an unknown
-`<key:n>` resolves to the probe user. Any other placeholder without a value in the
-replay (a role the six-light desk lacks, a time) stops the flow with an error.
+during the flow `<new:n>`, an API key, client key or token `<key:n>`, a key the
+bridge does not know `<key:unknown>`, a client name in a pairing request or of a
+paired client `<client>`, the home's coordinates `<location>`, and times, IP, MAC
+and Zigbee addresses and the bridge id fixed placeholders. diyHue's built-in
+behavior scripts are named after their configuration schema. A request placeholder
+resolves to this bridge's id or a bound key; any placeholder without a value in the
+replay (an unbound key, a role the six-light desk lacks, a time) stops the flow
+with an error.
 The Entertainment flow covers the control path the Sync Box reads; the DTLS
 stream has its own tests. Scene Play compares only the scene and its room, because the Play
 threads keep changing the lights.
@@ -178,8 +182,10 @@ To record real clients, set `"hue_capture": true` in the `gateway` section of
 bridge's lights, rooms, scenes and Entertainment areas, then each client request
 with its answer, normalized as above. It keeps only the `hue-application-key`,
 `Last-Event-ID` and `User-Agent` headers, never stores a key, client key or token,
-and records the event stream without its body. A capture that cannot write stops
-itself; the bridge goes on answering. Turn the setting off after the session; a
+and records the event stream without its body. The capture opens only a regular
+file, keeps room for its closing limit record, and leaves the file at its last
+complete record when a write fails. Once it stops writing it does no more work on
+requests; the bridge goes on answering. Turn the setting off after the session; a
 capture slice becomes a fixture after review, and its requests may refer only to
 resources the replay desk has.
 

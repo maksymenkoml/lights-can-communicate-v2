@@ -1,6 +1,9 @@
 {
  "description": "A client reads the bridge config and the v2 resources.",
  "flow": "resource-listing",
+ "keys": {
+  "<key:1>": "probe"
+ },
  "source": "synthetic",
  "state": [
   {
@@ -1457,6 +1460,7 @@
      "starterkitid": "",
      "swversion": "1978545030"
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -3559,7 +3563,7 @@
         "$ref": "basic_goto_sleep_config.json#"
        },
        "description": "Get ready for nice sleep.",
-       "id": "<new:1>",
+       "id": "<behavior_script:basic_goto_sleep_config>",
        "metadata": {
         "category": "automation",
         "name": "Basic go to sleep routine"
@@ -3577,7 +3581,7 @@
         "$ref": "basic_wake_up_config.json#"
        },
        "description": "Get your body in the mood to wake up by fading on the lights in the morning.",
-       "id": "<new:2>",
+       "id": "<behavior_script:basic_wake_up_config>",
        "metadata": {
         "category": "automation",
         "name": "Basic wake up routine"
@@ -3597,7 +3601,7 @@
         "$ref": "coming_home_config.json#"
        },
        "description": "Automatically turn your lights to choosen light states, when you arrive at home.",
-       "id": "<new:3>",
+       "id": "<behavior_script:coming_home_config>",
        "metadata": {
         "category": "automation",
         "name": "Coming home"
@@ -3615,7 +3619,7 @@
         "$ref": "leaving_home_config.json#"
        },
        "description": "Automatically turn off your lights when you leave",
-       "id": "<new:4>",
+       "id": "<behavior_script:leaving_home_config>",
        "metadata": {
         "category": "automation",
         "name": "Leaving home"
@@ -3633,7 +3637,7 @@
         "$ref": "schedule_config.json#"
        },
        "description": "Schedule turning on and off lights",
-       "id": "<new:5>",
+       "id": "<behavior_script:schedule_config>",
        "metadata": {
         "category": "automation",
         "name": "Schedule"
@@ -3651,7 +3655,7 @@
         "$ref": "timer_config.json#"
        },
        "description": "Countdown Timer",
-       "id": "<new:6>",
+       "id": "<behavior_script:timer_config>",
        "metadata": {
         "category": "automation",
         "name": "Timers"
@@ -3671,7 +3675,7 @@
         "$ref": "lights_state_after_streaming_config.json#"
        },
        "description": "State of lights in the entertainment group after streaming ends",
-       "id": "<new:7>",
+       "id": "<behavior_script:lights_state_after_streaming_config>",
        "metadata": {
         "category": "entertainment",
         "name": "Light state after streaming"
@@ -3687,7 +3691,7 @@
         "$ref": "natural_light_config.json#"
        },
        "description": "Natural light during the day",
-       "id": "<new:8>",
+       "id": "<behavior_script:natural_light_config>",
        "metadata": {
         "category": "",
         "name": "Natural Light"
@@ -3705,6 +3709,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -4503,6 +4508,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -4585,6 +4591,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -4601,6 +4608,7 @@
      "data": [],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   },
@@ -5148,6 +5156,7 @@
      ],
      "errors": []
     },
+    "mimetype": "application/json",
     "status": 200
    }
   }

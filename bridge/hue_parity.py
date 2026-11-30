@@ -9,9 +9,11 @@ id fixed placeholders. The roles come from the bridge's own resource listing, so
 capture on the owner's bridge and a replay in CI name the same resources the same way.
 """
 
+import errno
 import json
 import os
 import re
+import stat
 import sys
 import threading
 from collections import Counter
@@ -31,35 +33,64 @@ CAPTURE_HEADERS = ("hue-application-key", "Last-Event-ID", "User-Agent")
 _PLACEHOLDER = re.compile(r"<(?:new|key):\d+>|<[a-z_]+(?::[^<>]+|@<[^<>]+>)?>")
 # The home's coordinates (v1 daylight sensor, v2 geolocation) become one placeholder.
 _LOCATION = frozenset(("lat", "long", "latitude", "longitude"))
+# A pairing request names its client; the bridge may never add it (no link button).
+_CLIENT = frozenset(("devicetype",))
+# The name a replayed pairing gives its client in place of a recorded ``<client>``.
+REPLAY_CLIENT = "Hue#Parity replay"
+UNKNOWN_KEY = "<key:unknown>"
 
 
-def request_secrets(path, headers):
-    """The keys a request presents, known to the bridge or not (a v1 path, a header)."""
-    values = [headers.get("hue-application-key", "")]
+def mask_credentials(exchange, known):
+    """``exchange`` with the keys its request presents but the bridge does not know
+    (a stale, foreign or mistyped key) as ``<key:unknown>``.
+
+    Only this exchange changes: its v1 path segment and ``hue-application-key``
+    header, and an echo of a key of 8 or more characters elsewhere in it. Nothing is
+    kept, so rejected requests cannot grow the capture's state.
+    """
+    request = exchange.get("request", {})
+    path, headers = request.get("path", ""), request.get("headers") or {}
     parts = path.split("/")
+    presented = [headers.get("hue-application-key", "")]
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
-        values.append(parts[2])
-    return [value for value in values if value]
+        presented.append(parts[2])
+    unknown = {value for value in presented if value and value not in known}
+    if not unknown:
+        return exchange
+    text = json.dumps(exchange)
+    for value in sorted(unknown, key=len, reverse=True):
+        if len(value) >= 8:
+            text = text.replace(json.dumps(value)[1:-1], UNKNOWN_KEY)
+    masked = json.loads(text)
+    request = masked["request"]
+    parts = request["path"].split("/")
+    if len(parts) > 2 and parts[1] == "api" and parts[2] in unknown:
+        parts[2] = UNKNOWN_KEY
+        request["path"] = "/".join(parts)
+    if request.get("headers", {}).get("hue-application-key") in unknown:
+        request["headers"]["hue-application-key"] = UNKNOWN_KEY
+    return masked
 
 
 def roles(listing):
     """``{id: role}`` for the resources of a v2 listing that have a unique role.
 
     A resource with a v1 path is ``<type:path>``; the only resource of its type is
-    ``<type>``; a service with an owner is ``<type@owner role>``; the one device
-    without a v1 path is the bridge's (``<device:bridge>``). Any other id keeps its
-    literal value (diyHue's constant resources).
+    ``<type>``; a built-in behavior script is ``<behavior_script:schema>`` after its
+    configuration schema; the one device without a v1 path is the bridge's
+    (``<device:bridge>``); a service with an owner is ``<type@owner role>``. Any
+    other id has no role.
     """
+    types = Counter(item["type"] for item in listing)
     candidates = {}
     for item in listing:
+        schema = (item.get("configuration_schema") or {}).get("$ref", "")
         if item.get("id_v1"):
             candidates[item["id"]] = f"<{item['type']}:{item['id_v1']}>"
-    types = Counter(item["type"] for item in listing)
-    for item in listing:
-        if item["id"] in candidates:
-            continue
-        if types[item["type"]] == 1:
+        elif types[item["type"]] == 1:
             candidates[item["id"]] = f"<{item['type']}>"
+        elif schema:
+            candidates[item["id"]] = f"<{item['type']}:{schema.split('/')[-1].split('.')[0]}>"
         elif item["type"] == "device":
             candidates[item["id"]] = "<device:bridge>"
     for item in listing:
@@ -100,6 +131,7 @@ class Normalizer:
         # diyHue derives the bridge id from the MAC; description.xml shows the MAC bare.
         self.bare_mac = bridge_id[:6] + bridge_id[10:] if bridge_id else None
         self.secrets = {value for value in secrets if value}
+        self.ordered = sorted(self.secrets, key=len, reverse=True)
         self.private = set()
         self.reverse = {role: value for value, role in self.roles.items()}
         self.new = {}
@@ -108,7 +140,20 @@ class Normalizer:
 
     def add_secrets(self, values):
         with self.lock:
-            self.secrets.update(value for value in values if value)
+            added = {value for value in values if value} - self.secrets
+            if added:
+                self.secrets |= added
+                self.ordered = sorted(self.secrets, key=len, reverse=True)
+
+    def bind(self, placeholder, value):
+        """Let ``placeholder`` stand for ``value`` (a fixture's key binding)."""
+        with self.lock:
+            table = self.keys if placeholder.startswith("<key:") else self.new
+            table[value] = placeholder
+            self.reverse[placeholder] = value
+            # An answer that echoes the bound value shows its placeholder again.
+            self.secrets.add(value)
+            self.ordered = sorted(self.secrets, key=len, reverse=True)
 
     def add_private(self, values):
         """Names that identify the owner (the paired clients) and become ``<client>``."""
@@ -117,9 +162,9 @@ class Normalizer:
 
     def _numbered(self, table, prefix, value):
         if value not in table:
-            # After a bound default key, numbers continue past the highest one taken.
-            number = 1 + max((int(name[len(prefix) + 2:-1]) for name in table.values()),
-                             default=0)
+            # After a bound key, numbers continue past the highest one taken.
+            taken = (name[len(prefix) + 2:-1] for name in table.values())
+            number = 1 + max((int(n) for n in taken if n.isdigit()), default=0)
             table[value] = f"<{prefix}:{number}>"
             self.reverse[table[value]] = value
         return table[value]
@@ -129,7 +174,7 @@ class Normalizer:
         return self.roles.get(value) or self._numbered(self.new, "new", value.lower())
 
     def _text(self, text):
-        for secret in sorted(self.secrets, key=len, reverse=True):
+        for secret in self.ordered:
             if secret in text:
                 text = text.replace(secret, self._numbered(self.keys, "key", secret))
         if self.bridge_id:
@@ -151,29 +196,28 @@ class Normalizer:
         if isinstance(value, dict):
             return {self._text(key) if isinstance(key, str) else key:
                     "<location>" if key in _LOCATION and not isinstance(item, (dict, list))
+                    else "<client>" if key in _CLIENT and isinstance(item, str)
                     else self._normalize(item)
                     for key, item in value.items()}
         if isinstance(value, list):
             return [self._normalize(item) for item in value]
         return value
 
-    def resolve(self, value, default_key=None):
+    def resolve(self, value):
         """Put the actual values back for the placeholders in ``value``.
 
-        A ``<key:n>`` not seen yet becomes ``default_key`` (a key the bridge knows); the
-        first such placeholder stands for it from then on. Any other placeholder without
-        a value here (a role this bridge lacks, an id not created yet, a time, an
-        address) raises ValueError: sent literally, it would pin an error as the answer.
+        A key resolves only once seen in an answer or bound (``bind``); ``<client>``
+        resolves to ``REPLAY_CLIENT``. Any other placeholder without a value here (an
+        unbound key, a role this bridge lacks, an id not created yet, a time, an
+        address) raises ValueError: sent literally, or with a valid key in place of a
+        rejected one, it would pin a different answer.
         """
         def actual(match):
             placeholder = match.group(0)
             if placeholder in self.reverse:
                 return self.reverse[placeholder]
-            if placeholder.startswith("<key:") and default_key is not None:
-                if default_key not in self.keys:
-                    self.keys[default_key] = placeholder
-                    self.reverse[placeholder] = default_key
-                return default_key
+            if placeholder == "<client>":
+                return REPLAY_CLIENT
             raise ValueError(f"No value for {placeholder}")
 
         with self.lock:
@@ -192,26 +236,58 @@ class Capture:
         self.full = False
 
     def record(self, entry):
+        """Append ``entry``; on the first failure or at the limit, stop for good.
+
+        The last record that fits leaves room for the limit marker, a capture that
+        already ends with it stays closed after a restart, and a failed write leaves
+        the file at its last complete record.
+        """
         line = (json.dumps(entry, sort_keys=True) + "\n").encode()
+        marker = (json.dumps({"kind": "limit", "limit": self.limit}) + "\n").encode()
         with self.lock:
             if self.full:
                 return
             try:
-                handle = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT
-                                 | os.O_NOFOLLOW, 0o600)
+                # Non-blocking: a planted FIFO would block a write-only open forever.
+                handle = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT
+                                 | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
             except OSError as error:
                 self.full = True
                 print(f"Hue capture: not written: {type(error).__name__}", file=sys.stderr)
                 return
             try:
+                info = os.fstat(handle)
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(errno.EINVAL, "not a regular file")
                 os.fchmod(handle, 0o600)
-                if os.fstat(handle).st_size + len(line) > self.limit:
+                size = info.st_size
+                if size >= len(marker) and os.pread(handle, len(marker),
+                                                    size - len(marker)) == marker:
                     self.full = True
-                    line = (json.dumps({"kind": "limit", "limit": self.limit}) + "\n").encode()
-                os.write(handle, line)
+                    return
+                if size + len(line) + len(marker) > self.limit:
+                    self.full = True
+                    if size + len(marker) > self.limit:
+                        return
+                    line = marker
+                self._write(handle, line, size)
             except OSError as error:
                 # A full disk ends the capture; the bridge goes on answering.
                 self.full = True
                 print(f"Hue capture: stopped: {type(error).__name__}", file=sys.stderr)
             finally:
                 os.close(handle)
+
+    @staticmethod
+    def _write(handle, line, size):
+        written = 0
+        try:
+            while written < len(line):
+                count = os.write(handle, line[written:])
+                if count <= 0:
+                    raise OSError(errno.ENOSPC, "short write")
+                written += count
+        except OSError:
+            if written:
+                os.ftruncate(handle, size)
+            raise

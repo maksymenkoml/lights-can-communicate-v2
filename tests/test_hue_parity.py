@@ -83,6 +83,7 @@ class FixtureFormatTests(unittest.TestCase):
                 self.assertEqual(data["flow"], fixture.stem)
                 self.assertIn(data["source"], ("synthetic", "capture"))
                 self.assertIn("state", data)
+                self.assertLessEqual(set(data.get("keys", {}).values()), {"probe", "invalid"})
                 for step in data["steps"]:
                     self.assertTrue("mark" in step or {"request", "response"} <= set(step))
 
@@ -132,14 +133,21 @@ class CaptureTests(unittest.TestCase):
             fixture.write_text(json.dumps({"flow": "foreign-key", "source": "synthetic", "steps": [
                 {"request": {"method": "GET", "path": f"/api/{foreign}/lights"}},
                 {"request": {"method": "GET", "path": "/clip/v2/resource/light",
-                             "headers": {"hue-application-key": foreign}}}]}))
+                             "headers": {"hue-application-key": foreign}}},
+                # Outside the pairing window: the bridge never adds this client.
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "Hue#Stranger's iPad"}}}]}))
             result, recorded, _, _ = replay(fixture, capture=True)
-        self.assertEqual([step["response"]["status"] for step in result["steps"]], [200, 403])
+        self.assertEqual([step["response"]["status"] for step in result["steps"]],
+                         [200, 403, 200])
+        self.assertIn("link button not pressed", json.dumps(result["steps"][2]))
         self.assertNotIn(foreign, recorded)
+        self.assertNotIn("Stranger", recorded)
         exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
-        self.assertRegex(exchanges[0]["request"]["path"], r"^/api/<key:\d+>/lights$")
-        self.assertRegex(exchanges[1]["request"]["headers"]["hue-application-key"],
-                         r"^<key:\d+>$")
+        self.assertEqual(exchanges[0]["request"]["path"], "/api/<key:unknown>/lights")
+        self.assertEqual(exchanges[1]["request"]["headers"]["hue-application-key"],
+                         "<key:unknown>")
+        self.assertEqual(exchanges[2]["request"]["body"], {"devicetype": "<client>"})
 
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)

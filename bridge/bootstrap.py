@@ -851,6 +851,12 @@ def record_request(response):
     return response
 
 
+def stop_capture():
+    """Release the capture once it stops writing: no more work on any request."""
+    global capture_normalizer, hue_capture
+    hue_capture = capture_normalizer = None
+
+
 def capture_secrets():
     values = [token, api_key]
     for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):
@@ -864,6 +870,10 @@ def capture_clients():
 
 
 def capture_exchange(response, payload):
+    capture, normalizer = hue_capture, capture_normalizer
+    if capture is None or normalizer is None or capture.full:
+        stop_capture()
+        return
     try:
         sent = {"method": request.method, "path": request.path}
         headers = {name: request.headers[name] for name in hue_parity.CAPTURE_HEADERS
@@ -872,7 +882,7 @@ def capture_exchange(response, payload):
             sent["headers"] = headers
         if payload is not None:
             sent["body"] = payload
-        received = {"status": response.status_code}
+        received = {"status": response.status_code, "mimetype": response.mimetype}
         # A stream (the event stream) is recorded without its body: reading it here
         # would hold the client's connection.
         if not response.is_streamed:
@@ -881,13 +891,16 @@ def capture_exchange(response, payload):
                 received["body"] = json.loads(text)
             except ValueError:
                 received["body"] = text
-        # A key this bridge does not know (a stale or foreign one) is a secret too.
-        capture_normalizer.add_secrets(capture_secrets()
-                                       + hue_parity.request_secrets(request.path, request.headers))
-        capture_normalizer.add_private(capture_clients())
-        hue_capture.record({"kind": "exchange", "time": time.time(),
-                            "request": capture_normalizer.normalize(sent),
-                            "response": capture_normalizer.normalize(received)})
+        secrets = capture_secrets()
+        normalizer.add_secrets(secrets)
+        normalizer.add_private(capture_clients())
+        # A key this bridge does not know (stale, foreign, mistyped) is masked in
+        # this exchange only, so rejected requests leave no state behind.
+        exchange = hue_parity.mask_credentials({"request": sent, "response": received},
+                                               known=set(secrets))
+        capture.record({"kind": "exchange", "time": time.time(),
+                        "request": normalizer.normalize(exchange["request"]),
+                        "response": normalizer.normalize(exchange["response"])})
     except Exception as error:
         print(f"Hue capture: exchange not recorded: {type(error).__name__}", file=sys.stderr)
 

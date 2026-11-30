@@ -12,7 +12,14 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
-from hue_parity import Capture, Normalizer, renumbered, request_secrets, roles  # noqa: E402
+from hue_parity import (  # noqa: E402
+    REPLAY_CLIENT,
+    Capture,
+    Normalizer,
+    mask_credentials,
+    renumbered,
+    roles,
+)
 
 LIGHT = "050b14cb-6e4f-55bf-910b-ecc92c6210bd"
 DEVICE = "1c0c2f0e-0000-5000-8000-000000000003"
@@ -36,6 +43,10 @@ LISTING = [
      "owner": {"rid": BRIDGE_DEVICE, "rtype": "device"}},
     {"id": SCRIPT_A, "type": "behavior_script"},
     {"id": SCRIPT_B, "type": "behavior_script"},
+    {"id": "7f7f7f7f-0000-4000-8000-000000000001", "type": "behavior_script",
+     "configuration_schema": {"$ref": "basic_wake_up_config.json#"}},
+    {"id": "7f7f7f7f-0000-4000-8000-000000000002", "type": "behavior_script",
+     "configuration_schema": {"$ref": "schedule_config.json#"}},
 ]
 
 
@@ -49,6 +60,9 @@ class RoleTests(unittest.TestCase):
             "6e6e6e6e-0000-5000-8000-000000000000": "<entertainment@<device:bridge>>",
             ROOM: "<room:/groups/1>",
             "5d5d5d5d-0000-4000-8000-000000000001": "<bridge>",
+            # diyHue's built-in scripts differ by their configuration schema.
+            "7f7f7f7f-0000-4000-8000-000000000001": "<behavior_script:basic_wake_up_config>",
+            "7f7f7f7f-0000-4000-8000-000000000002": "<behavior_script:schedule_config>",
         })
 
     def test_an_ambiguous_resource_keeps_its_literal_id(self):
@@ -107,34 +121,52 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(normalized["label"], "keep me")
         self.assertEqual(self.normalizer.resolve("<key:2>"), client_key)
 
-    def test_an_unknown_key_resolves_to_the_default_key_and_keeps_its_name(self):
+    def test_a_bound_key_resolves_and_keeps_its_name(self):
         probe = "ab" * 16
-        self.assertEqual(self.normalizer.resolve("/api/<key:7>/config", default_key=probe),
-                         f"/api/{probe}/config")
+        self.normalizer.bind("<key:7>", probe)
+        self.assertEqual(self.normalizer.resolve("/api/<key:7>/config"), f"/api/{probe}/config")
         self.assertEqual(self.normalizer.normalize({"owner": probe}), {"owner": "<key:7>"})
-        self.assertEqual(self.normalizer.resolve("<key:8>", default_key=probe), probe)
         self.assertEqual(self.normalizer.normalize("cd" * 16), "<key:8>")
+        # A key the fixture does not bind is never replaced by a valid one.
+        for value in ("<key:9>", "<key:unknown>"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.normalizer.resolve(value)
 
     def test_the_bridge_mac_without_colons_never_survives(self):
         # diyHue's description.xml carries the MAC as the bridge serial number.
         text = self.normalizer.normalize("<serialNumber>00178800fa01</serialNumber>")
         self.assertEqual(text, "<serialNumber><mac></serialNumber>")
 
-    def test_a_key_the_bridge_does_not_know_is_still_replaced(self):
+    def test_keys_the_bridge_does_not_know_are_masked_in_their_exchange_only(self):
         foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
-        self.normalizer.add_secrets(request_secrets(f"/api/{foreign}/lights",
-                                                    {"hue-application-key": foreign}))
-        self.assertEqual(self.normalizer.normalize({"path": f"/api/{foreign}/lights"}),
-                         {"path": "/api/<key:1>/lights"})
-        self.assertEqual(request_secrets("/api/config", {}), [])
-        self.assertEqual(request_secrets("/api/", {}), [])
+        known = "0f" * 16
+        exchange = {
+            "request": {"path": f"/api/{foreign}/lights/1",
+                        "headers": {"hue-application-key": "1", "User-Agent": "Dart/3.13"}},
+            "response": {"body": [{"error": {"address": "/lights/1",
+                                             "description": f"unauthorized user {foreign}"}}]}}
+        self.assertEqual(mask_credentials(exchange, known={known}), {
+            "request": {"path": "/api/<key:unknown>/lights/1",
+                        "headers": {"hue-application-key": "<key:unknown>",
+                                    "User-Agent": "Dart/3.13"}},
+            "response": {"body": [{"error": {"address": "/lights/1",
+                                             "description": "unauthorized user <key:unknown>"}}]}})
+        mine = {"request": {"path": f"/api/{known}/config", "headers": {}}, "response": {}}
+        self.assertEqual(mask_credentials(mine, known={known}), mine)
+        for path in ("/api/config", "/api/", "/clip/v2/resource"):
+            plain = {"request": {"path": path}, "response": {}}
+            self.assertEqual(mask_credentials(plain, known=set()), plain)
+        # The normalizer keeps no state for them.
+        self.normalizer.normalize(mask_credentials(exchange, known={known}))
+        self.assertEqual(self.normalizer.keys, {})
 
     def test_home_location_and_client_names_never_survive(self):
         self.normalizer.add_private(["Hue#Owner's iPhone"])
         value = {"config": {"lat": "50.4501N", "long": "30.5234E"},
                  "data": [{"latitude": 50.45, "longitude": 30.52, "type": "geolocation"}],
                  "whitelist": {"x": {"name": "Hue#Owner's iPhone"}},
-                 "devicetype": "Hue#Owner's iPhone", "metadata": {"name": "Vapor wave"}}
+                 # A pairing outside the window names a client the bridge never adds.
+                 "devicetype": "Hue#Stranger's iPad", "metadata": {"name": "Vapor wave"}}
         self.assertEqual(self.normalizer.normalize(value), {
             "config": {"lat": "<location>", "long": "<location>"},
             "data": [{"latitude": "<location>", "longitude": "<location>",
@@ -144,9 +176,13 @@ class NormalizerTests(unittest.TestCase):
 
     def test_a_placeholder_without_a_value_here_is_an_error(self):
         for value in ("/clip/v2/resource/light/<light:/lights/7>", "<new:4>", "<time>",
-                      "<bridgeid>", "<ip>", "<mac>", "<location>", "<client>"):
+                      "<bridgeid>", "<ip>", "<mac>", "<location>"):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                self.normalizer.resolve({"x": value}, default_key="ab" * 16)
+                self.normalizer.resolve({"x": value})
+
+    def test_a_client_name_replays_as_one_fixed_name(self):
+        self.assertEqual(self.normalizer.resolve({"devicetype": "<client>"}),
+                         {"devicetype": REPLAY_CLIENT})
 
     def test_numbers_and_short_hex_stay(self):
         value = {"bri": 200, "xy": [0.3, 0.3], "color": "ff00aa", "version": "1978545030"}
@@ -174,11 +210,53 @@ class CaptureTests(unittest.TestCase):
             for index in range(20):
                 capture.record({"kind": "exchange", "n": index, "pad": "x" * 20})
             lines = [json.loads(line) for line in path.read_text().splitlines()]
-            self.assertLessEqual(path.stat().st_size, 300 + 100)
+            self.assertLessEqual(path.stat().st_size, 300)
             self.assertEqual(lines[0], {"kind": "seed", "n": 1})
             self.assertEqual(lines[-1], {"kind": "limit", "limit": 300})
             capture.record({"kind": "exchange", "n": 99})
             self.assertEqual(len(path.read_text().splitlines()), len(lines))
+
+    def test_a_full_capture_stays_full_after_a_restart(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            path = Path(folder) / "hue-capture.jsonl"
+            first = Capture(path, limit=200)
+            while not first.full:
+                first.record({"kind": "exchange", "pad": "x" * 30})
+            size = path.stat().st_size
+            again = Capture(path, limit=200)
+            again.record({"kind": "seed"})
+            self.assertTrue(again.full)
+            self.assertEqual(path.stat().st_size, size)
+            self.assertLessEqual(size, 200)
+
+    def test_a_short_write_leaves_only_complete_records(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            path = Path(folder) / "hue-capture.jsonl"
+            capture = Capture(path, limit=1000)
+            capture.record({"kind": "seed"})
+            size = path.stat().st_size
+            real = os.write
+            calls = []
+
+            def short(handle, data):
+                calls.append(len(data))
+                if len(calls) == 1:
+                    return real(handle, data[:5])
+                raise OSError(28, "No space")
+            with mock.patch("hue_parity.os.write", side_effect=short):
+                capture.record({"kind": "exchange", "n": 1})
+            self.assertTrue(capture.full)
+            self.assertEqual(path.stat().st_size, size)
+            self.assertEqual(len(calls), 2)
+
+    def test_a_planted_fifo_neither_blocks_nor_receives(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            path = Path(folder) / "hue-capture.jsonl"
+            os.mkfifo(path)
+            capture = Capture(path, limit=1000)
+            capture.record({"kind": "seed"})
+            self.assertTrue(capture.full)
+            self.assertTrue(stat.S_ISFIFO(os.lstat(path).st_mode))
 
     def test_a_failed_write_stops_the_capture_without_raising(self):
         with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
