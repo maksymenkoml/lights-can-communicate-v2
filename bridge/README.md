@@ -109,6 +109,37 @@ takes other parameters, it does not install anything: it writes
 supervisor keeps it stopped until the container starts again. Light Studio shows
 "Hue bridge can't start". A later start that passes the guard removes the file.
 
+### Identity snapshot
+
+The Hue app and the Sync Box keep their pairing and scenes when diyHue's files are
+lost. `state/hue-identity.json` (mode 0600, it holds the client keys) mirrors the
+API users, the saved scenes and each group's id. The gateway rewrites it just before
+every diyHue save of users or scenes, so a deleted user or scene leaves it too, and
+the first start on an existing install creates it. When a rewrite fails, the gateway
+removes the old snapshot rather than keep a revoked key in it; the next save writes
+a current one. If the old snapshot cannot be removed either, diyHue's save stops
+too and its scheduler retries, so diyHue's files never drop a key the snapshot keeps.
+
+At start, when diyHue's `config.yaml` (settings and users) is missing, has no
+`whitelist`, or cannot be loaded (blank, unparsable, or without the `swversion` and
+`apiversion` diyHue reads at start), the gateway rebuilds the users from the
+snapshot through diyHue's own classes, and the groups get their owner back. diyHue
+itself cannot start with a file it cannot load, so the gateway first sets that one
+aside as `config.yaml.lost` and diyHue starts with its defaults; a loadable file
+without a whitelist keeps its other settings. A lost `scenes.yaml` comes back
+from the snapshot. A scene that diyHue's loader dropped because its owner, room
+group or lights file was lost comes back from its own record in `scenes.yaml`; an
+empty `scenes.yaml` (`{}`) means no scenes. The gateway
+never merges into a file diyHue still has, and it ignores a snapshot of another
+bridge id. The first room keeps its recorded id; the bridge id, the other room
+groups, the Entertainment area and the light ids already come from project state.
+Before a start with lost files rewrites the snapshot, a copy of the earlier one is
+kept as `state/hue-identity.prev.json`. The TLS certificate is not part of the snapshot.
+
+To remove a pairing, delete the API user through the bridge (v1
+`DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
+the pairings back from the snapshot.
+
 ### Trying a new diyHue digest
 
 1. Change `runtime.image` in `hue_contract.py` and the same digest in

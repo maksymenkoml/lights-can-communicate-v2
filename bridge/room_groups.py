@@ -139,6 +139,18 @@ def _scene_group(scene):
     return reference() if callable(reference) else None
 
 
+def create_missing(config, group_class, namespace, groups, names):
+    """Create the room groups that the bridge lacks, without lights.
+
+    The identity snapshot restores a room's scenes into its group before ``apply``.
+    """
+    for room, group_id in groups.items():
+        if group_id not in config["groups"]:
+            config["groups"][group_id] = group_class(
+                {"id_v1": group_id, "id_v2": group_uuid(namespace, room),
+                 "name": names.get(room) or "Room", "type": "Room", "class": NEW_ROOM_CLASS})
+
+
 def apply(config, group_class, namespace, groups, deleted, wanted, names, scene_states=None):
     """Bring the bridge's groups and scenes in line with the rooms.
 
@@ -159,15 +171,11 @@ def apply(config, group_class, namespace, groups, deleted, wanted, names, scene_
                 del config["scenes"][scene_id]
         del config["groups"][group_id]
     managed = {slot for slots in wanted.values() for slot in slots}
+    create_missing(config, group_class, namespace, groups, names)
     for room, group_id in groups.items():
         # A room without a layout name keeps its group's name.
         name = names.get(room)
-        group = config["groups"].get(group_id)
-        if group is None:
-            group = group_class({"id_v1": group_id, "id_v2": group_uuid(namespace, room),
-                                 "name": name or "Room", "type": "Room",
-                                 "class": NEW_ROOM_CLASS})
-            config["groups"][group_id] = group
+        group = config["groups"][group_id]
         if name and group.name != name:
             group.name = name
         mine = set(wanted.get(room, ()))

@@ -34,6 +34,14 @@ from hue_events import install_event_journal, install_event_route  # noqa: E402
 # imported StreamEvent aliases. The original legacy queue remains intact.
 event_journal = install_event_journal()
 
+import hue_identity  # noqa: E402
+
+# diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
+# with its defaults and the users come back from the snapshot.
+if os.environ.get("CONFIG_PATH"):
+    hue_identity.set_aside_unloadable_settings(
+        Path(os.environ["CONFIG_PATH"]) / "config.yaml")
+
 import configManager  # noqa: E402
 import room_groups  # noqa: E402
 import scene_edits  # noqa: E402
@@ -91,6 +99,23 @@ token = local_secret("probe-token", 24)
 api_key = local_secret("probe-api-key", 16)
 config = configManager.bridgeConfig.yaml_config
 settings = config["config"]
+# Hue clients keep their pairing and scenes when diyHue's files are lost: the users
+# (config.yaml) and the scenes are rebuilt from the identity snapshot, but only from
+# a snapshot of this bridge, and never merged into a file diyHue has.
+identity = hue_identity.read(state)
+identity_files = configManager.bridgeConfig.CONFIG_FILES
+identity_lost = {resource for resource in ("groups", "lights", "scenes")
+                 if hue_identity.lost(state / identity_files[resource])}
+if hue_identity.lost_users(state / identity_files["config"]):
+    identity_lost.add("config")
+if identity_lost:
+    hue_identity.keep_previous(state)
+if identity is not None and identity["bridgeid"] != settings["bridgeid"]:
+    identity = None
+    print("Hue identity: snapshot of another bridge id, not restored", file=sys.stderr)
+if identity is not None and "config" in identity_lost:
+    restored = hue_identity.restore_users(config, identity, ApiUser.ApiUser)
+    print(f"Hue identity: restored {restored} API users", file=sys.stderr)
 settings.update(
     {
         "discovery": False,
@@ -202,9 +227,11 @@ for identifier, lamp in config["lights"].items():
     if identifier not in selected_slots:
         lamp.state["reachable"] = False
 if "1" not in config["groups"] and FIRST_ROOM in layout_store.index()["rooms"]:
-    room = Group.Group(
-        {"id_v1": "1", "name": ROOM_NAME, "type": "Room", "class": "Office"}
-    )
+    room_data = {"id_v1": "1", "name": ROOM_NAME, "type": "Room", "class": "Office"}
+    # The first room was created with a random id; a lost groups file keeps it.
+    if hue_identity.group_id(identity, "1") is not None:
+        room_data["id_v2"] = hue_identity.group_id(identity, "1")
+    room = Group.Group(room_data)
     for lamp in config["lights"].values():
         room.add_light(lamp)
     config["groups"]["1"] = room
@@ -331,6 +358,9 @@ if include_entertainment:
 if api_key not in config["apiUsers"]:
     config["apiUsers"][api_key] = ApiUser.ApiUser(
         api_key, "LightsCanCommunicateV2Probe#selftest", None)
+# With its users file lost, diyHue loaded the groups without an owner.
+if "config" in identity_lost:
+    hue_identity.restore_group_owners(config, state / identity_files["groups"])
 rename_legacy(config)
 
 
@@ -356,13 +386,30 @@ room_group_ids, room_deleted = room_groups.plan(room_index["rooms"], room_owned,
 room_slots = {slot: light for slot, light in
               {**govee_slots, **hue_slots, **migrated_hue}.items() if slot in selected_slots}
 room_scene_states = room_groups.load_kept(state)
+# diyHue's loader drops a scene whose owner, room group or lights it lost. The scenes
+# file still has its record, so it comes back from there; a lost scenes file comes
+# back from the snapshot. Scenes go back into their room groups before the rooms
+# trim scene states.
+scene_records = hue_identity.saved_scenes(state / identity_files["scenes"])
+if scene_records is None and identity is not None:
+    scene_records = identity["scenes"]
+room_names = room_groups.room_names(layout_store)
+if scene_records:
+    room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
+                               room_names)
+    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene)
+    if restored:
+        print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
 room_groups.apply(
     config, Group.Group, IDENTITY_NAMESPACE, room_group_ids, room_deleted,
     room_groups.members(room_index["rooms"],
                         lambda light: layout_store.room_of(light, room_index), room_slots),
-    room_groups.room_names(layout_store), room_scene_states)
+    room_names, room_scene_states)
 room_groups.save_owned(state, room_group_ids)
 room_groups.save_kept(state, room_scene_states)
+# From here every primary save of users or scenes rewrites the snapshot; the start
+# save below creates it on an existing install.
+hue_identity.install(configManager.bridgeConfig, state)
 rooms_at_start = room_groups.signature(layout_store, room_slots.values())
 
 # A name set in Light Studio for a role lamp names its virtual light. Resource
