@@ -94,6 +94,19 @@ class ManagedServiceTests(unittest.TestCase):
         self.save()
         self.assertEqual(load_config(self.config_path).setup.port, 19881)
 
+    def test_hue_capture_is_off_unless_the_project_file_turns_it_on(self):
+        # The Hue parity capture records client bodies for one owner session only.
+        self.assertEqual(load_config(self.config_path).gateway.environment()["PROBE_HUE_CAPTURE"],
+                         "false")
+        self.value["gateway"]["hue_capture"] = True
+        self.save()
+        self.assertEqual(load_config(self.config_path).gateway.environment()["PROBE_HUE_CAPTURE"],
+                         "true")
+        self.value["gateway"]["hue_capture"] = "yes"
+        self.save()
+        with self.assertRaises(ConfigError):
+            load_config(self.config_path)
+
     def test_arguments_pass_registry(self):
         config = load_config(self.config_path)
         arguments = config.arguments()
