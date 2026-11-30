@@ -587,20 +587,18 @@ class BridgeGate:
     The old bridge stops before the new one starts: staged files replace the
     live ones only while the bridge is stopped, and the bridge starts again only
     after the adapter has been up and the external plugin silent for ``QUIET``
-    seconds. A signed request from an external plugin records it (``seen``) and
+    seconds. A signed request from an external plugin records it (``state_dir``) and
     stops the bridge again. An install without an identity gets a new one only
     when no external plugin was seen. Each start gets the current power key and
     the current core address.
     """
 
     def __init__(self, directory, status, *, state_dir, clock=time.time, backups=None,
-                 credentials=None, external=None, address=None, seen=None):
+                 credentials=None, address=None):
         self.directory, self.status, self.clock = Path(directory), status, clock
         self.backups = Path(backups) if backups else self.directory.parent / HOMEKIT_BACKUPS
         self.credentials = credentials or (lambda: None)
-        self.external = external or (lambda: False)
         self.address = address
-        self.seen = seen or (lambda when: None)
         self.state_dir = state_dir
         self.bridge = _bridge_modules()[0]
         # Since when the adapter answers without a break: its memory of the
@@ -683,9 +681,10 @@ class BridgeGate:
             seen, self.up_since = None, None  # no evidence either way
         else:
             self.up_since = now if self.up_since is None else self.up_since
+        pairing = _bridge_modules()[1]
         if seen is not None:
-            self.seen(seen)
-        recent = _bridge_modules()[1].external_active(self.state_dir, seen, now)
+            pairing.record_external(self.state_dir, seen)
+        recent = pairing.external_active(self.state_dir, seen, now)
         # The adapter forgets the external plugin at each start: only a steady
         # adapter shows that the old bridge is silent.
         quiet = (self.up_since is not None and now - self.up_since >= self.bridge.QUIET
@@ -696,7 +695,7 @@ class BridgeGate:
             (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
             _log("the HomeKit bridge move is complete")
             return self._open()
-        external = self.external()
+        external = pairing.external_paired(self.state_dir)
         if running:
             if external and recent:
                 _log("the Homebridge plugin answers again; stopping the HomeKit bridge")
@@ -719,19 +718,6 @@ def bridge_credentials(config):
         homekit_bridge.write_credentials(homekit_directory(config),
                                          config.power_owner_token_file, config.port)
     return write
-
-
-def bridge_external(config):
-    def external():
-        return _bridge_modules()[1].external_paired(config.state_dir)
-    return external
-
-
-def bridge_seen(config):
-    """Record an external plugin from its signed requests, also one set up by hand."""
-    def seen(when):
-        _bridge_modules()[1].record_external(config.state_dir, when)
-    return seen
 
 
 def adapter_seen(config):
@@ -774,8 +760,7 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
             dict(os.environ), homekit,
             ready=BridgeGate(homekit, adapter_seen(config), state_dir=config.state_dir,
                              credentials=bridge_credentials(config),
-                             external=bridge_external(config),
-                             address=config.gateway.lan_ip, seen=bridge_seen(config))))
+                             address=config.gateway.lan_ip)))
     return specs
 
 

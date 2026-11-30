@@ -875,14 +875,21 @@ class GateReviewTests(DataFolderCase):
     def state_dir(self):
         return load_config(self.config_path).state_dir
 
-    def gate(self, status, now, external=lambda: True, address="192.168.10.40"):
+    def pairing(self):
+        return container._bridge_modules()[1]
+
+    def gate(self, status, now, external=True, address="192.168.10.40"):
+        """A gate; ``external`` True writes a paired plugin, False removes any, None keeps."""
         config = load_config(self.config_path)
+        record = config.state_dir / "homebridge-pairing.json"
+        if external is True and not record.exists():
+            record.write_text(json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+        elif external is False:
+            record.unlink(missing_ok=True)
+            (config.state_dir / "homebridge-seen.json").unlink(missing_ok=True)
         return container.BridgeGate(
-            self.homekit(), state_dir=self.state_dir(), status=status,
-                                    clock=lambda: now[0],
-                                    credentials=container.bridge_credentials(config),
-                                    external=external, address=address,
-                                    seen=container.bridge_seen(config))
+            self.homekit(), state_dir=config.state_dir, status=status, clock=lambda: now[0],
+            credentials=container.bridge_credentials(config), address=address)
 
     def upgrade_and_stage(self, since=1000.0):
         self.prepare()
@@ -935,7 +942,7 @@ class GateReviewTests(DataFolderCase):
     def test_each_start_follows_a_new_power_key(self):
         config = self.prepare()
         now = [5000.0]
-        gate = self.gate(Status(None), now, external=lambda: False)
+        gate = self.gate(Status(None), now, external=False)
         config.power_owner_token_file.write_text("c" * 64 + "\n")
         self.assertTrue(gate(False))
         credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
@@ -951,7 +958,7 @@ class GateReviewTests(DataFolderCase):
         self.assertTrue(gate(False))
         status.value = OSError("restarting")  # no evidence of the plugin: keep running
         self.assertTrue(gate(True))
-        fresh = self.gate(Status(4999.0), now, external=lambda: False)
+        fresh = self.gate(Status(4999.0), now, external=False)
         self.assertTrue(fresh(True))
 
     def test_a_stopped_bridge_waits_for_a_steady_adapter_without_a_move(self):
@@ -969,10 +976,10 @@ class GateReviewTests(DataFolderCase):
         config = self.prepare()
         record = config.state_dir / "homebridge-pairing.json"
         self.assertFalse(record.exists())
-        gate = self.gate(Status(4990.0), [5000.0], external=container.bridge_external(config))
+        gate = self.gate(Status(4990.0), [5000.0], external=None)
         self.assertFalse(gate(True))
         self.assertFalse(record.exists())  # Light Studio alone writes the pairing record
-        self.assertTrue(container.bridge_external(config)())
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
 
     def test_a_paired_live_bridge_cancels_a_staged_replacement(self):
         self.prepare()  # a new install: a fresh, unpaired identity
@@ -982,7 +989,7 @@ class GateReviewTests(DataFolderCase):
         (self.homekit() / "persist").mkdir(exist_ok=True)
         (self.homekit() / "persist" / f"AccessoryInfo.{name}.json").write_text(
             json.dumps({"pairedClients": {"x": "ab" * 32}}))  # Apple Home finished pairing
-        gate = self.gate(Status(None), [5000.0], external=lambda: False)
+        gate = self.gate(Status(None), [5000.0], external=False)
         self.assertTrue(gate(False))  # the paired identity starts again
         self.assertEqual((self.homekit() / "config.json").read_text(), before)
         self.assertFalse((self.homekit() / homekit_bridge.STAGED).exists())
@@ -1002,22 +1009,22 @@ class GateReviewTests(DataFolderCase):
     def test_a_request_before_a_revocation_does_not_count(self):
         config = self.prepare()
         record = config.state_dir / "homebridge-pairing.json"
-        container.bridge_seen(config)(4990.0)
-        self.assertTrue(container.bridge_external(config)())
+        self.pairing().record_external(config.state_dir, 4990.0)
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
         # A revocation that lands after the observation wins.
         record.write_text(json.dumps({"version": 1, "pairedAt": None, "revokedAt": 4995.0}))
-        self.assertFalse(container.bridge_external(config)())
-        container.bridge_seen(config)(4999.0)
-        self.assertTrue(container.bridge_external(config)())
+        self.assertFalse(self.pairing().external_paired(config.state_dir))
+        self.pairing().record_external(config.state_dir, 4999.0)
+        self.assertTrue(self.pairing().external_paired(config.state_dir))
         self.assertEqual(json.loads(record.read_text())["revokedAt"], 4995.0)
 
     def test_an_upgrade_without_a_record_waits_before_a_new_identity(self):
-        config = self.prepare()
+        self.prepare()
         shutil.rmtree(self.homekit())
         self.prepare()  # an upgrade: the old plugin may have been set up by hand
         self.assertFalse((self.homekit() / "config.json").exists())
         now, status = [5000.0], Status(None)
-        gate = self.gate(status, now, external=container.bridge_external(config))
+        gate = self.gate(status, now, external=None)
         self.assertFalse(gate(False))
         now[0] += homekit_bridge.QUIET
         self.assertTrue(gate(False))
@@ -1025,11 +1032,11 @@ class GateReviewTests(DataFolderCase):
         self.assertEqual(bridge["bind"], ["192.168.10.40"])
 
     def test_an_upgrade_with_a_hand_configured_plugin_creates_no_identity(self):
-        config = self.prepare()
+        self.prepare()
         shutil.rmtree(self.homekit())
         self.prepare()
         now, status = [5000.0], Status(4999.0)
-        gate = self.gate(status, now, external=container.bridge_external(config))
+        gate = self.gate(status, now, external=None)
         for _ in range(3):
             self.assertFalse(gate(False))
             now[0] += homekit_bridge.QUIET
