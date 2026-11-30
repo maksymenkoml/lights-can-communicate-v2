@@ -75,6 +75,7 @@ HOMEBRIDGE = "/opt/homekit/node_modules/homebridge/bin/homebridge"
 PLUGINS = "/opt/homekit/plugins"
 # A move finishes once the external plugin has been silent this long.
 QUIET = 60.0
+SWAPPING = ".swapping"
 POLL = 0.2
 
 
@@ -582,17 +583,25 @@ def _bridge_modules():
 
 
 class BridgeGate:
-    """Keep the built-in bridge stopped while its identity moves.
+    """Keep the built-in bridge stopped while its identity moves or the old bridge runs.
 
     The old bridge stops before the new one starts: staged files replace the
     live ones only while the bridge is stopped, and the bridge starts again only
-    after the external plugin has been silent for ``QUIET`` seconds.
+    after the adapter has been up and the external plugin silent for ``QUIET``
+    seconds. While an external plugin was ever paired, a signed request from it
+    stops the bridge again. Each start gets the current power key.
     """
 
-    def __init__(self, directory, status, clock=time.time, backups=None):
+    def __init__(self, directory, status, clock=time.time, backups=None,
+                 credentials=None, external=None):
         self.directory, self.status, self.clock = Path(directory), status, clock
         self.backups = Path(backups) if backups else self.directory.parent / HOMEKIT_BACKUPS
+        self.credentials = credentials or (lambda: None)
+        self.external = external or (lambda: False)
         self.bridge = _bridge_modules()[0]
+        # Since when the adapter answers without a break: its memory of the
+        # external plugin starts empty at each adapter start.
+        self.up_since = None
 
     def _pending_since(self):
         path = self.directory / self.bridge.PENDING
@@ -605,42 +614,94 @@ class BridgeGate:
             return 0.0
 
     def _swap(self):
+        """Replace the live identity with the staged one; an interrupted swap resumes."""
         staged = self.directory / self.bridge.STAGED
         if not staged.is_dir():
             return
-        names = ("config.json", "persist", "accessories")
-        live = [self.directory / name for name in names if (self.directory / name).exists()]
-        if live:
-            self.backups.mkdir(mode=0o700, parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            target, counter = self.backups / stamp, 1
-            while target.exists():
-                target, counter = self.backups / f"{stamp}.{counter}", counter + 1
-            target.mkdir(mode=0o700)
-            for path in live:
-                os.replace(path, target / path.name)
+        marker = staged / SWAPPING
+        if not marker.exists():
+            names = ("config.json", "persist", "accessories")
+            live = [self.directory / name for name in names
+                    if (self.directory / name).exists()]
+            if live:
+                self.backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                target, counter = self.backups / stamp, 1
+                while target.exists():
+                    target, counter = self.backups / f"{stamp}.{counter}", counter + 1
+                target.mkdir(mode=0o700)
+                for path in live:
+                    os.replace(path, target / path.name)
+            marker.write_text("")
         for path in sorted(staged.iterdir()):
-            os.replace(path, self.directory / path.name)
+            if path.name != SWAPPING:
+                os.replace(path, self.directory / path.name)
+        marker.unlink()
         staged.rmdir()
         _log("replaced the HomeKit bridge identity")
 
+    def _seen(self, now):
+        """The external plugin's last request, or raise while the adapter is not up."""
+        try:
+            seen = self.status()
+        except Exception:
+            self.up_since = None
+            raise
+        if self.up_since is None:
+            self.up_since = now
+        return seen
+
+    def _open(self):
+        if not (self.directory / self.bridge.CONFIG).exists():
+            return False
+        try:
+            self.credentials()
+        except OSError:
+            return False
+        return True
+
     def __call__(self, running):
+        now = self.clock()
         since = self._pending_since()
         if since is None:
-            return (self.directory / self.bridge.CONFIG).exists()
+            if self.external():
+                try:
+                    seen = self._seen(now)
+                except Exception:
+                    seen = None  # no evidence that the old bridge runs
+                if seen is not None and now - seen < QUIET:
+                    if running:
+                        _log("the Homebridge plugin answers again; stopping the HomeKit bridge")
+                    return False
+            return self._open()
         if running:
             return False
         self._swap()
         try:
-            seen = self.status()
+            seen = self._seen(now)
         except Exception:
             return False
-        now = self.clock()
-        if now - since < QUIET or (seen is not None and now - seen < QUIET):
+        if (now - since < QUIET or now - self.up_since < QUIET
+                or (seen is not None and now - seen < QUIET)):
             return False
         (self.directory / self.bridge.PENDING).unlink(missing_ok=True)
         _log("the HomeKit bridge move is complete")
-        return (self.directory / self.bridge.CONFIG).exists()
+        return self._open()
+
+
+def bridge_credentials(config):
+    """Write the plugin credentials with the current power key (each bridge start)."""
+    def write():
+        homekit_bridge, _ = _bridge_modules()
+        homekit_bridge.write_credentials(homekit_directory(config),
+                                         config.power_owner_token_file, config.port)
+    return write
+
+
+def bridge_external(config):
+    def external():
+        return _bridge_modules()[1].external_paired(config.state_dir)
+    return external
 
 
 def adapter_seen(config):
@@ -680,7 +741,10 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
         specs.append(ChildSpec(
             "homekit", (NODE, HOMEBRIDGE, "-Q", "--strict-plugin-resolution",
                         "-U", homekit, "-P", PLUGINS),
-            dict(os.environ), homekit, ready=BridgeGate(homekit, adapter_seen(config))))
+            dict(os.environ), homekit,
+            ready=BridgeGate(homekit, adapter_seen(config),
+                             credentials=bridge_credentials(config),
+                             external=bridge_external(config))))
     return specs
 
 

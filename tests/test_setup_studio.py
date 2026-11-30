@@ -495,6 +495,14 @@ class AppleHomeRouteTests(unittest.TestCase):
         self.assertTrue((self.dir / "staged" / "config.json").exists())
         self.assertEqual(self.call("/api/homekit/new", {"x": 1})[0], 400)
 
+    def test_no_second_upload_while_a_move_waits(self):
+        self.external()
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip")[0], 200)
+        self.assertEqual(self.call("/api/homekit/move", data=self.backup(),
+                                   content_type="application/gzip"),
+                         (409, {"error": "pending"}))
+
 
 class HomebridgeRouteTests(unittest.TestCase):
     def setUp(self):

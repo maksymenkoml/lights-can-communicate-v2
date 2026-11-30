@@ -820,7 +820,10 @@ class BridgeTests(DataFolderCase):
 
     def test_gate_swaps_staged_only_when_stopped(self):
         old = self.staged_move(1000.0)
-        gate = container.BridgeGate(self.homekit(), Status(None), clock=lambda: 5000.0)
+        now = [5000.0]
+        gate = container.BridgeGate(self.homekit(), Status(None), clock=lambda: now[0])
+        self.assertFalse(gate(False))  # swapped; the adapter must stay up for QUIET first
+        now[0] += container.QUIET
         self.assertTrue(gate(False))
         self.assertNotEqual(self.bridge()["username"], old["username"])
         self.assertFalse((self.homekit() / "persist" / "AccessoryInfo.OLD.json").exists())
@@ -841,7 +844,7 @@ class BridgeTests(DataFolderCase):
         now[0] = 1065.0
         self.assertFalse(gate(False))  # the external plugin was seen 45 s ago
         status.value = 1000.0
-        now[0] = 1070.0
+        now[0] = 1090.0  # the adapter has answered since 1030
         self.assertTrue(gate(False))
         self.assertFalse((self.homekit() / homekit_bridge.PENDING).exists())
 
@@ -851,6 +854,104 @@ class BridgeTests(DataFolderCase):
                                     clock=lambda: 5000.0)
         self.assertFalse(gate(False))
         self.assertTrue((self.homekit() / homekit_bridge.PENDING).exists())
+
+
+
+class GateReviewTests(DataFolderCase):
+    """Final review: adapter restarts, credentials, a returning plugin, an interrupted swap."""
+
+    def homekit(self):
+        return self.data / "homekit"
+
+    def gate(self, status, now, external=lambda: True):
+        config = load_config(self.config_path)
+        return container.BridgeGate(self.homekit(), status, clock=lambda: now[0],
+                                    credentials=container.bridge_credentials(config),
+                                    external=external)
+
+    def upgrade_and_stage(self, since=1000.0):
+        self.prepare()
+        shutil.rmtree(self.homekit())
+        config = load_config(self.config_path)
+        (config.state_dir / "homebridge-pairing.json").write_text(
+            json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
+        self.prepare()
+        homekit_bridge.stage_new(self.homekit(), "192.168.10.40")
+        (self.homekit() / homekit_bridge.PENDING).write_text(json.dumps({"since": since}))
+        return config
+
+    def test_gate_waits_after_an_adapter_restart(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(OSError("restarting"))
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        status.value = None  # the adapter is back and has seen nothing yet
+        now[0] = 5005.0
+        self.assertFalse(gate(False))
+        now[0] = 5005.0 + container.QUIET - 1
+        self.assertFalse(gate(False))
+        now[0] = 5005.0 + container.QUIET
+        self.assertTrue(gate(False))
+
+    def test_a_status_failure_restarts_the_quiet_time(self):
+        self.upgrade_and_stage()
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now)
+        self.assertFalse(gate(False))
+        now[0] = 5040.0
+        status.value = OSError("restarting")
+        self.assertFalse(gate(False))
+        status.value = None
+        now[0] = 5045.0
+        self.assertFalse(gate(False))
+        now[0] = 5045.0 + container.QUIET
+        self.assertTrue(gate(False))
+
+    def test_gate_writes_credentials_before_start(self):
+        config = self.upgrade_and_stage()
+        now, status = [5000.0], Status(None)
+        gate = self.gate(status, now)
+        gate(False)
+        now[0] += container.QUIET
+        self.assertTrue(gate(False))
+        credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
+        self.assertEqual(credentials["token"], config.power_owner_token_file.read_text().strip())
+
+    def test_each_start_follows_a_new_power_key(self):
+        config = self.prepare()
+        now = [5000.0]
+        gate = self.gate(Status(None), now, external=lambda: False)
+        config.power_owner_token_file.write_text("c" * 64 + "\n")
+        self.assertTrue(gate(False))
+        credentials = json.loads((self.homekit() / homekit_bridge.CREDENTIALS).read_text())
+        self.assertEqual(credentials["token"], "c" * 64)
+
+    def test_gate_closes_when_the_external_plugin_returns(self):
+        self.prepare()
+        now, status = [5000.0], Status(4995.0)
+        gate = self.gate(status, now)
+        self.assertFalse(gate(True))
+        status.value = 4995.0 - container.QUIET
+        self.assertTrue(gate(False))
+        status.value = OSError("restarting")  # no evidence of the plugin: keep running
+        self.assertTrue(gate(True))
+        fresh = self.gate(Status(4999.0), now, external=lambda: False)
+        self.assertTrue(fresh(True))
+
+    def test_an_interrupted_swap_finishes_without_mixing(self):
+        self.upgrade_and_stage()
+        staged = self.homekit() / homekit_bridge.STAGED
+        new = json.loads((staged / "config.json").read_text())["bridge"]
+        # The previous run moved the live files away and the staged config in, then stopped.
+        (staged / container.SWAPPING).write_text("")
+        os.replace(staged / "config.json", self.homekit() / "config.json")
+        now = [5000.0 + 10 * container.QUIET]
+        gate = self.gate(Status(None), now)
+        gate(False)
+        now[0] += container.QUIET
+        self.assertTrue(gate(False))
+        self.assertEqual(json.loads((self.homekit() / "config.json").read_text())["bridge"], new)
+        self.assertFalse(staged.exists())
 
 
 if __name__ == "__main__":

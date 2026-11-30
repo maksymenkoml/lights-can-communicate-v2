@@ -304,6 +304,40 @@ class ImportTests(unittest.TestCase):
         build_backup(self.archive, members)
         self.refused("too-large")
 
+    def test_import_refuses_a_username_that_is_not_a_mac(self):
+        bad = "X/../../../../ANY"
+        config = backup_config([{"platform": "LightsCanCommunicateV2",
+                                 "_bridge": {"name": "x", "username": bad}}])
+        build_backup(self.archive, {
+            "config.json": json.dumps(config),
+            f"persist/AccessoryInfo.{bad}.json": json.dumps(ACCESSORY_INFO),
+            f"persist/IdentifierCache.{bad}.json": "{}"})
+        self.refused("not-a-backup")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["backup.tar.gz"])
+
+    def test_import_refuses_a_malformed_pin(self):
+        info = {**ACCESSORY_INFO, "pincode": "12345678"}
+        build_backup(self.archive, {
+            "config.json": json.dumps(backup_config()),
+            "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(info),
+            "persist/IdentifierCache.0EC3E834659F.json": "{}"})
+        self.refused("no-identity")
+
+    def test_import_refuses_a_non_text_name(self):
+        config = backup_config()
+        config["platforms"][1]["_bridge"]["name"] = {"x": 1}
+        build_backup(self.archive, {
+            "config.json": json.dumps(config),
+            "persist/AccessoryInfo.0EC3E834659F.json": json.dumps(ACCESSORY_INFO),
+            "persist/IdentifierCache.0EC3E834659F.json": "{}"})
+        self.refused("not-a-backup")
+
+    def test_staging_leaves_no_partial_folder(self):
+        build_backup(self.archive)
+        homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         [homekit_bridge.PENDING, homekit_bridge.STAGED])
+
     def test_stage_new_fresh_identity(self):
         homekit_bridge.stage_new(self.dir, ADDRESS)
         bridge = json.loads(self.staged("config.json").read_text())["bridge"]
@@ -311,12 +345,16 @@ class ImportTests(unittest.TestCase):
         self.assertTrue((self.dir / homekit_bridge.PENDING).exists())
         self.assertFalse((self.dir / "config.json").exists())
 
-    def test_new_import_replaces_earlier_staging(self):
+    def test_no_new_staging_while_a_move_is_pending(self):
         homekit_bridge.stage_new(self.dir, ADDRESS)
+        before = self.staged("config.json").read_text()
         build_backup(self.archive)
-        homekit_bridge.stage_import(self.dir, self.archive, ADDRESS)
-        bridge = json.loads(self.staged("config.json").read_text())["bridge"]
-        self.assertEqual(bridge["username"], CHILD)
+        for stage in (lambda: homekit_bridge.stage_import(self.dir, self.archive, ADDRESS),
+                      lambda: homekit_bridge.stage_new(self.dir, ADDRESS)):
+            with self.assertRaises(homekit_bridge.ImportRefused) as caught:
+                stage()
+            self.assertEqual(caught.exception.code, "pending")
+        self.assertEqual(self.staged("config.json").read_text(), before)
 
 
 

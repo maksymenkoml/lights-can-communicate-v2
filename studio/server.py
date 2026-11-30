@@ -454,6 +454,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 homekit_reachable=hap_reachable):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
 
+    # One staging at a time: the pending check and the staged files go together.
+    staging = threading.Lock()
+
     def apple_home():
         """What Light Studio shows about Apple Home, from the built-in bridge."""
         return homekit_bridge.apple_home(
@@ -1150,8 +1153,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             return self.respond(400, {"error": "not-a-backup"})
                         upload.write(chunk)
                         left -= len(chunk)
-                homekit_bridge.stage_import(homekit["directory"], Path(name),
-                                            homekit["address"])
+                with staging:
+                    homekit_bridge.stage_import(homekit["directory"], Path(name),
+                                                homekit["address"])
             except homekit_bridge.ImportRefused as refused:
                 return self.respond(409, {"error": refused.code})
             except OSError:
@@ -1172,10 +1176,11 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     raise ValueError("Unexpected fields")
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid request"})
-            if apple_home()["state"] != "external":
-                return self.respond(409, {"error": "state"})
             try:
-                homekit_bridge.stage_new(homekit["directory"], homekit["address"])
+                with staging:
+                    if apple_home()["state"] != "external":
+                        return self.respond(409, {"error": "state"})
+                    homekit_bridge.stage_new(homekit["directory"], homekit["address"])
             except homekit_bridge.ImportRefused as refused:
                 return self.respond(409, {"error": refused.code})
             except OSError:

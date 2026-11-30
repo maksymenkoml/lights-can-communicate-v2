@@ -6,9 +6,11 @@ pairings there, and the core writes its config and the plugin credentials.
 
 import json
 import os
+import re
 import secrets
 import shutil
 import tarfile
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -27,6 +29,8 @@ PLATFORM_NAME = "Lights Can Communicate v2"
 TRIVIAL_PINS = ("12345678", "87654321")
 BACKUP_ROOT = "storage/"
 MEMBER_LIMIT = 16 * 1024 * 1024
+USERNAME = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
+PIN = re.compile(r"\d{3}-\d{2}-\d{3}")
 ARCHIVE_LIMIT = 2 * 1024 * 1024 * 1024
 
 BRIDGE_CATEGORY = 2  # HAP accessory category of a bridge
@@ -198,22 +202,40 @@ def _child_bridge(config):
     for platform in config.get("platforms") or []:
         if isinstance(platform, dict) and platform.get("platform") == PLATFORM:
             child = platform.get("_bridge")
-            if isinstance(child, dict) and isinstance(child.get("username"), str):
+            if isinstance(child, dict) and "username" in child:
+                # Names of files and the Homebridge config come from these values.
+                if (not isinstance(child["username"], str)
+                        or not USERNAME.fullmatch(child["username"])
+                        or not isinstance(child.get("name", ""), str)):
+                    raise ImportRefused("not-a-backup")
                 return child
     return None
 
 
 def _stage(directory, files):
-    """Write the new bridge files next to the live ones and mark the move as pending."""
+    """Write the new bridge files next to the live ones and mark the move as pending.
+
+    The files appear under ``staged`` in one rename, before the pending mark: the
+    container swaps only a complete set.
+    """
     directory = Path(directory)
-    staged = directory / STAGED
-    shutil.rmtree(staged, ignore_errors=True)
-    for name, text in files.items():
-        _write_private(staged / name, text)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    partial = Path(tempfile.mkdtemp(dir=directory, prefix=".staging-"))
+    try:
+        for name, text in files.items():
+            _write_private(partial / name, text)
+        shutil.rmtree(directory / STAGED, ignore_errors=True)
+        os.replace(partial, directory / STAGED)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
     _write_private(directory / PENDING, json.dumps({"since": time.time()}) + "\n")
 
 
 def _refuse_paired(directory):
+    if (Path(directory) / PENDING).exists():
+        # The container may be swapping the staged files in.
+        raise ImportRefused("pending")
     if bridge_state(directory)["paired"]:
         raise ImportRefused("paired")
 
@@ -245,7 +267,7 @@ def stage_import(directory, archive, core_address):
     except (KeyError, ValueError, UnicodeDecodeError) as error:
         raise ImportRefused("no-identity") from error
     pin = info.get("pincode") if isinstance(info, dict) else None
-    if not isinstance(pin, str) or not info.get("signSk"):
+    if not isinstance(pin, str) or not PIN.fullmatch(pin) or not info.get("signSk"):
         raise ImportRefused("no-identity")
     bridge = {"name": child.get("name") or BRIDGE_NAME, "username": child["username"],
               "pin": pin, "port": HAP_PORT, "bind": [core_address], "advertiser": "ciao"}
@@ -256,10 +278,16 @@ def stage_import(directory, archive, core_address):
 def stage_new(directory, core_address):
     """Stage a fresh bridge identity: Apple Home adds the lamps as new."""
     _refuse_paired(directory)
-    staged = Path(directory) / STAGED
-    shutil.rmtree(staged, ignore_errors=True)
-    create_identity(directory, core_address, target=staged)
-    _write_private(Path(directory) / PENDING, json.dumps({"since": time.time()}) + "\n")
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(dir=directory, prefix=".staging-"))
+    try:
+        create_identity(directory, core_address, target=fresh)
+        files = {CONFIG: (fresh / CONFIG).read_text()}
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    _stage(directory, files)
+
 
 
 NOT_RUNNING = "See the container log."
