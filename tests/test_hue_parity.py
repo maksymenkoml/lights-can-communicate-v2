@@ -187,6 +187,19 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual([e["request"].get("body") for e in exchanges],
                          [{"devicetype": "<client>"}])
 
+    def test_a_chunked_request_is_not_captured_whatever_its_length_says(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "chunked.json"
+            fixture.write_text(json.dumps({"flow": "chunked", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "headers": {"Transfer-Encoding": "gzip, Chunked"},
+                             "body": {"devicetype": "chunked"}}},
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "plain"}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertEqual(len(exchanges), 1)
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)

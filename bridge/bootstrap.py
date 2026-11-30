@@ -885,10 +885,12 @@ def capture_exchange(response, payload):
         # would hold the client's connection.
         answer = None if response.is_streamed else response.get_data()
         # The request's size comes from its headers: the body is never read for it.
-        size = hue_parity.body_size(request.content_length,
-                                    request.headers.get("Transfer-Encoding", ""))
-        if masked is None or size is None or (size + len(answer or b"")
-                                              > hue_parity.EXCHANGE_LIMIT):
+        # A chunked body has no trustworthy length short of reading it: not recorded,
+        # whatever Content-Length says.
+        if "chunked" in request.headers.get("Transfer-Encoding", "").lower():
+            return
+        size = request.content_length or 0
+        if masked is None or size + len(answer or b"") > hue_parity.EXCHANGE_LIMIT:
             return
         sent, echoes = masked
         if payload is not None:
