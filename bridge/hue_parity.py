@@ -29,6 +29,17 @@ STATE_TYPES = ("light", "room", "zone", "grouped_light", "scene",
 # The request headers a capture keeps; every other header stays out of it.
 CAPTURE_HEADERS = ("hue-application-key", "Last-Event-ID", "User-Agent")
 _PLACEHOLDER = re.compile(r"<(?:new|key):\d+>|<[a-z_]+(?::[^<>]+|@<[^<>]+>)?>")
+# The home's coordinates (v1 daylight sensor, v2 geolocation) become one placeholder.
+_LOCATION = frozenset(("lat", "long", "latitude", "longitude"))
+
+
+def request_secrets(path, headers):
+    """The keys a request presents, known to the bridge or not (a v1 path, a header)."""
+    values = [headers.get("hue-application-key", "")]
+    parts = path.split("/")
+    if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
+        values.append(parts[2])
+    return [value for value in values if value]
 
 
 def roles(listing):
@@ -86,7 +97,10 @@ class Normalizer:
     def __init__(self, role_map, bridge_id=None, secrets=()):
         self.roles = dict(role_map)
         self.bridge_id = bridge_id
+        # diyHue derives the bridge id from the MAC; description.xml shows the MAC bare.
+        self.bare_mac = bridge_id[:6] + bridge_id[10:] if bridge_id else None
         self.secrets = {value for value in secrets if value}
+        self.private = set()
         self.reverse = {role: value for value, role in self.roles.items()}
         self.new = {}
         self.keys = {}
@@ -95,6 +109,11 @@ class Normalizer:
     def add_secrets(self, values):
         with self.lock:
             self.secrets.update(value for value in values if value)
+
+    def add_private(self, values):
+        """Names that identify the owner (the paired clients) and become ``<client>``."""
+        with self.lock:
+            self.private.update(value for value in values if value)
 
     def _numbered(self, table, prefix, value):
         if value not in table:
@@ -115,6 +134,7 @@ class Normalizer:
                 text = text.replace(secret, self._numbered(self.keys, "key", secret))
         if self.bridge_id:
             text = re.sub(re.escape(self.bridge_id), "<bridgeid>", text, flags=re.IGNORECASE)
+            text = re.sub(re.escape(self.bare_mac), "<mac>", text, flags=re.IGNORECASE)
         text = _UUID.sub(self._id, text)
         text = _KEY.sub(lambda match: self._numbered(self.keys, "key", match.group(0)), text)
         text = _TIME.sub("<time>", text)
@@ -127,9 +147,11 @@ class Normalizer:
 
     def _normalize(self, value):
         if isinstance(value, str):
-            return self._text(value)
+            return "<client>" if value in self.private else self._text(value)
         if isinstance(value, dict):
-            return {self._text(key) if isinstance(key, str) else key: self._normalize(item)
+            return {self._text(key) if isinstance(key, str) else key:
+                    "<location>" if key in _LOCATION and not isinstance(item, (dict, list))
+                    else self._normalize(item)
                     for key, item in value.items()}
         if isinstance(value, list):
             return [self._normalize(item) for item in value]
@@ -139,7 +161,9 @@ class Normalizer:
         """Put the actual values back for the placeholders in ``value``.
 
         A ``<key:n>`` not seen yet becomes ``default_key`` (a key the bridge knows); the
-        first such placeholder stands for it from then on.
+        first such placeholder stands for it from then on. Any other placeholder without
+        a value here (a role this bridge lacks, an id not created yet, a time, an
+        address) raises ValueError: sent literally, it would pin an error as the answer.
         """
         def actual(match):
             placeholder = match.group(0)
@@ -150,7 +174,7 @@ class Normalizer:
                     self.keys[default_key] = placeholder
                     self.reverse[placeholder] = default_key
                 return default_key
-            return placeholder
+            raise ValueError(f"No value for {placeholder}")
 
         with self.lock:
             if isinstance(value, str):
@@ -185,5 +209,9 @@ class Capture:
                     self.full = True
                     line = (json.dumps({"kind": "limit", "limit": self.limit}) + "\n").encode()
                 os.write(handle, line)
+            except OSError as error:
+                # A full disk ends the capture; the bridge goes on answering.
+                self.full = True
+                print(f"Hue capture: stopped: {type(error).__name__}", file=sys.stderr)
             finally:
                 os.close(handle)

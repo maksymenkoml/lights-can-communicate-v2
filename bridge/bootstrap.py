@@ -853,9 +853,14 @@ def record_request(response):
 
 def capture_secrets():
     values = [token, api_key]
-    for name, user in configManager.bridgeConfig.yaml_config["apiUsers"].items():
+    for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):
         values += [name, user.client_key]
     return values
+
+
+def capture_clients():
+    """The paired clients' names ("Hue#<owner's phone>"): recorded as ``<client>``."""
+    return [user.name for user in list(configManager.bridgeConfig.yaml_config["apiUsers"].values())]
 
 
 def capture_exchange(response, payload):
@@ -876,7 +881,10 @@ def capture_exchange(response, payload):
                 received["body"] = json.loads(text)
             except ValueError:
                 received["body"] = text
-        capture_normalizer.add_secrets(capture_secrets())
+        # A key this bridge does not know (a stale or foreign one) is a secret too.
+        capture_normalizer.add_secrets(capture_secrets()
+                                       + hue_parity.request_secrets(request.path, request.headers))
+        capture_normalizer.add_private(capture_clients())
         hue_capture.record({"kind": "exchange", "time": time.time(),
                             "request": capture_normalizer.normalize(sent),
                             "response": capture_normalizer.normalize(received)})
@@ -896,6 +904,7 @@ def start_capture():
     capture_normalizer = hue_parity.Normalizer(hue_parity.roles(listing),
                                                bridge_id=settings["bridgeid"],
                                                secrets=capture_secrets())
+    capture_normalizer.add_private(capture_clients())
     hue_capture = hue_parity.Capture(state / "hue-capture.jsonl")
     seed = [item for item in listing if item["type"] in hue_parity.STATE_TYPES]
     hue_capture.record({"kind": "seed", "time": time.time(),
@@ -979,7 +988,12 @@ def receiver_shutdown_main(upstream_main, receiver):
 main = receiver_shutdown_main(main, entertainment_receiver)
 # After every route exists: Flask refuses new routes once it has answered a request.
 if os.environ.get("PROBE_HUE_CAPTURE") == "true":
-    start_capture()
+    try:
+        start_capture()
+    except Exception as error:
+        # A diagnostics setting never keeps the bridge from serving its clients.
+        hue_capture = None
+        print(f"Hue capture: not started: {type(error).__name__}", file=sys.stderr)
 os.environ["TZ"] = timezone
 time.tzset()
 try:

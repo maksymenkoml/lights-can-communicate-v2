@@ -107,6 +107,7 @@ def replay(g):
             received = {"status": response.status_code, "body": body_of(response)}
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
+        normalizer.add_private(user.name for user in config["apiUsers"].values())
         results.append({"request": sent, "response": normalizer.normalize(received)})
     after = client.get("/clip/v2/resource",
                        headers={"hue-application-key": probe}).get_json()["data"]

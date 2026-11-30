@@ -1,16 +1,18 @@
 """Hue client exchanges become comparable records without ids, keys or LAN details."""
 
 import json
+import os
 import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
-from hue_parity import Capture, Normalizer, renumbered, roles  # noqa: E402
+from hue_parity import Capture, Normalizer, renumbered, request_secrets, roles  # noqa: E402
 
 LIGHT = "050b14cb-6e4f-55bf-910b-ecc92c6210bd"
 DEVICE = "1c0c2f0e-0000-5000-8000-000000000003"
@@ -113,6 +115,39 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(self.normalizer.resolve("<key:8>", default_key=probe), probe)
         self.assertEqual(self.normalizer.normalize("cd" * 16), "<key:8>")
 
+    def test_the_bridge_mac_without_colons_never_survives(self):
+        # diyHue's description.xml carries the MAC as the bridge serial number.
+        text = self.normalizer.normalize("<serialNumber>00178800fa01</serialNumber>")
+        self.assertEqual(text, "<serialNumber><mac></serialNumber>")
+
+    def test_a_key_the_bridge_does_not_know_is_still_replaced(self):
+        foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        self.normalizer.add_secrets(request_secrets(f"/api/{foreign}/lights",
+                                                    {"hue-application-key": foreign}))
+        self.assertEqual(self.normalizer.normalize({"path": f"/api/{foreign}/lights"}),
+                         {"path": "/api/<key:1>/lights"})
+        self.assertEqual(request_secrets("/api/config", {}), [])
+        self.assertEqual(request_secrets("/api/", {}), [])
+
+    def test_home_location_and_client_names_never_survive(self):
+        self.normalizer.add_private(["Hue#Owner's iPhone"])
+        value = {"config": {"lat": "50.4501N", "long": "30.5234E"},
+                 "data": [{"latitude": 50.45, "longitude": 30.52, "type": "geolocation"}],
+                 "whitelist": {"x": {"name": "Hue#Owner's iPhone"}},
+                 "devicetype": "Hue#Owner's iPhone", "metadata": {"name": "Vapor wave"}}
+        self.assertEqual(self.normalizer.normalize(value), {
+            "config": {"lat": "<location>", "long": "<location>"},
+            "data": [{"latitude": "<location>", "longitude": "<location>",
+                      "type": "geolocation"}],
+            "whitelist": {"x": {"name": "<client>"}},
+            "devicetype": "<client>", "metadata": {"name": "Vapor wave"}})
+
+    def test_a_placeholder_without_a_value_here_is_an_error(self):
+        for value in ("/clip/v2/resource/light/<light:/lights/7>", "<new:4>", "<time>",
+                      "<bridgeid>", "<ip>", "<mac>", "<location>", "<client>"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.normalizer.resolve({"x": value}, default_key="ab" * 16)
+
     def test_numbers_and_short_hex_stay(self):
         value = {"bri": 200, "xy": [0.3, 0.3], "color": "ff00aa", "version": "1978545030"}
         self.assertEqual(self.normalizer.normalize(value), value)
@@ -144,6 +179,15 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(lines[-1], {"kind": "limit", "limit": 300})
             capture.record({"kind": "exchange", "n": 99})
             self.assertEqual(len(path.read_text().splitlines()), len(lines))
+
+    def test_a_failed_write_stops_the_capture_without_raising(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:
+            capture = Capture(Path(folder) / "hue-capture.jsonl", limit=1000)
+            with mock.patch("hue_parity.os.write", side_effect=OSError(28, "No space")):
+                capture.record({"kind": "seed"})
+            self.assertTrue(capture.full)
+            capture.record({"kind": "exchange"})
+            self.assertEqual(os.path.getsize(Path(folder) / "hue-capture.jsonl"), 0)
 
     def test_a_planted_link_is_not_followed(self):
         with tempfile.TemporaryDirectory(prefix="tmp_capture-") as folder:

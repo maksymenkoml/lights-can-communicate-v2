@@ -153,10 +153,14 @@ The current fixtures are synthetic, built from the recorded request shapes in
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role
 (`<light:/lights/3>`, `<entertainment_configuration:/groups/90>`), an id created
-during the flow `<new:n>`, an API key, client key or token `<key:n>`, and times,
-IP, MAC and Zigbee addresses and the bridge id fixed placeholders. A request
-placeholder resolves to this bridge's id; an unknown `<key:n>` resolves to the
-probe user. Scene Play compares only the scene and its room, because the Play
+during the flow `<new:n>`, an API key, client key or token `<key:n>` (also one the
+bridge does not know), a paired client's name `<client>`, the home's coordinates
+`<location>`, and times, IP, MAC and Zigbee addresses and the bridge id fixed
+placeholders. A request placeholder resolves to this bridge's id; an unknown
+`<key:n>` resolves to the probe user. Any other placeholder without a value in the
+replay (a role the six-light desk lacks, a time) stops the flow with an error.
+The Entertainment flow covers the control path the Sync Box reads; the DTLS
+stream has its own tests. Scene Play compares only the scene and its room, because the Play
 threads keep changing the lights.
 
 After a deliberate change of the answers, or for a new flow, rewrite the expected
@@ -174,8 +178,10 @@ To record real clients, set `"hue_capture": true` in the `gateway` section of
 bridge's lights, rooms, scenes and Entertainment areas, then each client request
 with its answer, normalized as above. It keeps only the `hue-application-key`,
 `Last-Event-ID` and `User-Agent` headers, never stores a key, client key or token,
-and records the event stream without its body. Turn the setting off after the
-session; a capture slice becomes a fixture after review.
+and records the event stream without its body. A capture that cannot write stops
+itself; the bridge goes on answering. Turn the setting off after the session; a
+capture slice becomes a fixture after review, and its requests may refer only to
+resources the replay desk has.
 
 ### Trying a new diyHue digest
 

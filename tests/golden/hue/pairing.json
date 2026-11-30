@@ -1553,12 +1553,12 @@
       "<key:1>": {
        "create date": "<time>",
        "last use date": "<time>",
-       "name": "Hue#iPhone"
+       "name": "<client>"
       },
       "<key:4>": {
        "create date": "<time>",
        "last use date": "<time>",
-       "name": "LightsCanCommunicateV2Probe#selftest"
+       "name": "<client>"
       }
      },
      "zigbeechannel": 25

@@ -9,6 +9,7 @@ from the current runtime, for a new flow or a deliberate change.
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -93,6 +94,9 @@ class FixtureFormatTests(unittest.TestCase):
             with self.subTest(fixture=fixture.name):
                 for pattern in (hue_parity._KEY, hue_parity._IP, hue_parity._MAC):
                     self.assertIsNone(pattern.search(text), pattern.pattern)
+                # Home coordinates stay out.
+                self.assertIsNone(re.search(r'"(lat|long|latitude|longitude)": (?!"<location>")',
+                                            text))
                 self.assertNotIn("001788FFFE", text.upper())
 
 
@@ -121,6 +125,22 @@ class ParityReplayTests(unittest.TestCase):
 @unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
                      "Requires the pinned public diyHue image")
 class CaptureTests(unittest.TestCase):
+    def test_a_key_the_bridge_does_not_know_is_not_captured(self):
+        foreign = "Zq7xR2mWb9TnK4pLs8vYc3HdF6gJ1aE5uQ0oIiXy"
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "foreign-key.json"
+            fixture.write_text(json.dumps({"flow": "foreign-key", "source": "synthetic", "steps": [
+                {"request": {"method": "GET", "path": f"/api/{foreign}/lights"}},
+                {"request": {"method": "GET", "path": "/clip/v2/resource/light",
+                             "headers": {"hue-application-key": foreign}}}]}))
+            result, recorded, _, _ = replay(fixture, capture=True)
+        self.assertEqual([step["response"]["status"] for step in result["steps"]], [200, 403])
+        self.assertNotIn(foreign, recorded)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertRegex(exchanges[0]["request"]["path"], r"^/api/<key:\d+>/lights$")
+        self.assertRegex(exchanges[1]["request"]["headers"]["hue-application-key"],
+                         r"^<key:\d+>$")
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)

@@ -3546,7 +3546,7 @@
       },
       {
        "id": "<geofence_client>",
-       "name": "LightsCanCommunicateV2Probe#selftest",
+       "name": "<client>",
        "type": "geofence_client"
       },
       {
