@@ -20,7 +20,9 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
 _KEY = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])")
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?")
 _IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_MAC = re.compile(r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}(?![0-9a-fA-F:])")
+# A LAN MAC (6 octets) or a Zigbee address (8 octets, random per diyHue light).
+_MAC = re.compile(r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{2}:){5}(?:[0-9a-fA-F]{2}:){0,2}"
+                  r"[0-9a-fA-F]{2}(?![0-9a-fA-F:])")
 _PLACEHOLDER = re.compile(r"<(?:new|key):\d+>|<[a-z_]+(?::[^<>]+|@<[^<>]+>)?>")
 
 
@@ -75,7 +77,10 @@ class Normalizer:
 
     def _numbered(self, table, prefix, value):
         if value not in table:
-            table[value] = f"<{prefix}:{len(table) + 1}>"
+            # After a bound default key, numbers continue past the highest one taken.
+            number = 1 + max((int(name[len(prefix) + 2:-1]) for name in table.values()),
+                             default=0)
+            table[value] = f"<{prefix}:{number}>"
             self.reverse[table[value]] = value
         return table[value]
 
@@ -112,13 +117,17 @@ class Normalizer:
     def resolve(self, value, default_key=None):
         """Put the actual values back for the placeholders in ``value``.
 
-        A ``<key:n>`` not seen yet becomes ``default_key`` (a key the bridge knows).
+        A ``<key:n>`` not seen yet becomes ``default_key`` (a key the bridge knows); the
+        first such placeholder stands for it from then on.
         """
         def actual(match):
             placeholder = match.group(0)
             if placeholder in self.reverse:
                 return self.reverse[placeholder]
             if placeholder.startswith("<key:") and default_key is not None:
+                if default_key not in self.keys:
+                    self.keys[default_key] = placeholder
+                    self.reverse[placeholder] = default_key
                 return default_key
             return placeholder
 

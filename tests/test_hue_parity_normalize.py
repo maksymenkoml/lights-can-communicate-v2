@@ -85,27 +85,33 @@ class NormalizerTests(unittest.TestCase):
             "whitelist": {username: {"name": "Hue#iPhone"},
                           "hueess0123456789abcdefghijklmn": {"name": "Essentials"}},
             "ipaddress": "192.168.10.40", "mac": "00:17:88:00:fa:01",
+            "mac_address": "00:17:88:01:00:8d:ad:d4",
             "bridgeid": "001788FFFE00FA01", "localtime": "2026-11-30T18:00:00",
             "lastupdated": "2026-11-30T18:00:00Z", "label": "keep me",
         }
         normalized = self.normalizer.normalize(value)
         text = json.dumps(normalized)
         for secret in (username, client_key, "hueess0123456789abcdefghijklmn",
+                       "00:17:88:01:00:8d:ad:d4",
                        "192.168.10.40", "00:17:88:00:fa:01", "001788FFFE00FA01"):
             self.assertNotIn(secret, text)
         self.assertEqual(normalized["path"], "/api/<key:1>/lights")
         self.assertEqual(normalized["success"], {"username": "<key:1>", "clientkey": "<key:2>"})
         self.assertEqual(sorted(normalized["whitelist"]), ["<key:1>", "<key:3>"])
-        self.assertEqual((normalized["ipaddress"], normalized["mac"], normalized["bridgeid"]),
-                         ("<ip>", "<mac>", "<bridgeid>"))
+        self.assertEqual((normalized["ipaddress"], normalized["mac"], normalized["bridgeid"],
+                          normalized["mac_address"]), ("<ip>", "<mac>", "<bridgeid>", "<mac>"))
         self.assertEqual((normalized["localtime"], normalized["lastupdated"]),
                          ("<time>", "<time>"))
         self.assertEqual(normalized["label"], "keep me")
         self.assertEqual(self.normalizer.resolve("<key:2>"), client_key)
 
-    def test_an_unknown_key_resolves_to_the_default_key(self):
-        self.assertEqual(self.normalizer.resolve("/api/<key:7>/config", default_key="probe"),
-                         "/api/probe/config")
+    def test_an_unknown_key_resolves_to_the_default_key_and_keeps_its_name(self):
+        probe = "ab" * 16
+        self.assertEqual(self.normalizer.resolve("/api/<key:7>/config", default_key=probe),
+                         f"/api/{probe}/config")
+        self.assertEqual(self.normalizer.normalize({"owner": probe}), {"owner": "<key:7>"})
+        self.assertEqual(self.normalizer.resolve("<key:8>", default_key=probe), probe)
+        self.assertEqual(self.normalizer.normalize("cd" * 16), "<key:8>")
 
     def test_numbers_and_short_hex_stay(self):
         value = {"bri": 200, "xy": [0.3, 0.3], "color": "ff00aa", "version": "1978545030"}

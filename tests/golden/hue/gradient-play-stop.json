@@ -1,0 +1,744 @@
+{
+ "description": "A gallery scene plays its palette (Play), then stops.",
+ "flow": "gradient-play-stop",
+ "source": "synthetic",
+ "state": [
+  {
+   "children": [
+    {
+     "rid": "<device:/lights/1>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/2>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/3>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/4>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/5>",
+     "rtype": "device"
+    },
+    {
+     "rid": "<device:/lights/6>",
+     "rtype": "device"
+    }
+   ],
+   "id": "<room:/groups/1>",
+   "id_v1": "/groups/1",
+   "metadata": {
+    "archetype": "office",
+    "name": "Office"
+   },
+   "services": [
+    {
+     "rid": "<light:/lights/1>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/2>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/3>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/4>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/5>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/6>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<grouped_light:/groups/1>",
+     "rtype": "grouped_light"
+    }
+   ],
+   "type": "room"
+  },
+  {
+   "actions": [
+    {
+     "action": {
+      "color": {
+       "xy": {
+        "x": 0.2,
+        "y": 0.3
+       }
+      },
+      "dimming": {
+       "brightness": 79.92
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/1>",
+      "rtype": "light"
+     }
+    },
+    {
+     "action": {
+      "color": {
+       "xy": {
+        "x": 0.2,
+        "y": 0.3
+       }
+      },
+      "dimming": {
+       "brightness": 79.92
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/2>",
+      "rtype": "light"
+     }
+    },
+    {
+     "action": {
+      "color": {
+       "xy": {
+        "x": 0.3127,
+        "y": 0.329
+       }
+      },
+      "dimming": {
+       "brightness": 78.74
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/3>",
+      "rtype": "light"
+     }
+    },
+    {
+     "action": {
+      "color_temperature": {
+       "mirek": 461
+      },
+      "dimming": {
+       "brightness": 78.74
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/4>",
+      "rtype": "light"
+     }
+    },
+    {
+     "action": {
+      "color_temperature": {
+       "mirek": 461
+      },
+      "dimming": {
+       "brightness": 78.74
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/5>",
+      "rtype": "light"
+     }
+    },
+    {
+     "action": {
+      "color_temperature": {
+       "mirek": 461
+      },
+      "dimming": {
+       "brightness": 78.74
+      },
+      "on": {
+       "on": true
+      }
+     },
+     "target": {
+      "rid": "<light:/lights/6>",
+      "rtype": "light"
+     }
+    }
+   ],
+   "auto_dynamic": false,
+   "group": {
+    "rid": "<room:/groups/1>",
+    "rtype": "room"
+   },
+   "id": "<new:1>",
+   "id_v1": "/scenes/1",
+   "metadata": {
+    "name": "Vapor wave"
+   },
+   "palette": {
+    "color": [
+     {
+      "color": {
+       "xy": {
+        "x": 0.2,
+        "y": 0.3
+       }
+      },
+      "dimming": {
+       "brightness": 80.0
+      }
+     },
+     {
+      "color": {
+       "xy": {
+        "x": 0.4,
+        "y": 0.3
+       }
+      },
+      "dimming": {
+       "brightness": 60.0
+      }
+     }
+    ],
+    "color_temperature": [],
+    "dimming": [],
+    "effects": []
+   },
+   "recall": {},
+   "speed": 0.5,
+   "status": {
+    "active": "inactive"
+   },
+   "type": "scene"
+  }
+ ],
+ "state_types": [
+  "room",
+  "scene"
+ ],
+ "steps": [
+  {
+   "request": {
+    "body": {
+     "actions": [
+      {
+       "action": {
+        "color": {
+         "xy": {
+          "x": 0.2,
+          "y": 0.3
+         }
+        },
+        "dimming": {
+         "brightness": 80.0
+        },
+        "on": {
+         "on": true
+        }
+       },
+       "target": {
+        "rid": "<light:/lights/1>",
+        "rtype": "light"
+       }
+      },
+      {
+       "action": {
+        "color": {
+         "xy": {
+          "x": 0.2,
+          "y": 0.3
+         }
+        },
+        "dimming": {
+         "brightness": 80.0
+        },
+        "on": {
+         "on": true
+        }
+       },
+       "target": {
+        "rid": "<light:/lights/2>",
+        "rtype": "light"
+       }
+      }
+     ],
+     "group": {
+      "rid": "<room:/groups/1>",
+      "rtype": "room"
+     },
+     "metadata": {
+      "name": "Vapor wave"
+     },
+     "palette": {
+      "color": [
+       {
+        "color": {
+         "xy": {
+          "x": 0.2,
+          "y": 0.3
+         }
+        },
+        "dimming": {
+         "brightness": 80.0
+        }
+       },
+       {
+        "color": {
+         "xy": {
+          "x": 0.4,
+          "y": 0.3
+         }
+        },
+        "dimming": {
+         "brightness": 60.0
+        }
+       }
+      ],
+      "color_temperature": [],
+      "dimming": [],
+      "effects": []
+     },
+     "speed": 0.5
+    },
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "POST",
+    "path": "/clip/v2/resource/scene"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "rid": "<new:1>",
+       "rtype": "scene"
+      }
+     ],
+     "errors": []
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "recall": {
+      "action": "dynamic_palette"
+     }
+    },
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "PUT",
+    "path": "/clip/v2/resource/scene/<new:1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "rid": "<new:1>",
+       "rtype": "scene"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/scene/<new:1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "actions": [
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 79.92
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/1>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 79.92
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/2>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/3>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/4>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/5>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/6>",
+          "rtype": "light"
+         }
+        }
+       ],
+       "auto_dynamic": false,
+       "group": {
+        "rid": "<room:/groups/1>",
+        "rtype": "room"
+       },
+       "id": "<new:1>",
+       "id_v1": "/scenes/1",
+       "metadata": {
+        "name": "Vapor wave"
+       },
+       "palette": {
+        "color": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 80.0
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.4,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 60.0
+          }
+         }
+        ],
+        "color_temperature": [],
+        "dimming": [],
+        "effects": []
+       },
+       "recall": {},
+       "speed": 0.5,
+       "status": {
+        "active": "dynamic_palette"
+       },
+       "type": "scene"
+      }
+     ],
+     "errors": []
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "recall": {
+      "action": "deactivate"
+     }
+    },
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "PUT",
+    "path": "/clip/v2/resource/scene/<new:1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "rid": "<new:1>",
+       "rtype": "scene"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/scene/<new:1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "actions": [
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 79.92
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/1>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 79.92
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/2>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color": {
+           "xy": {
+            "x": 0.3127,
+            "y": 0.329
+           }
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/3>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/4>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/5>",
+          "rtype": "light"
+         }
+        },
+        {
+         "action": {
+          "color_temperature": {
+           "mirek": 461
+          },
+          "dimming": {
+           "brightness": 78.74
+          },
+          "on": {
+           "on": true
+          }
+         },
+         "target": {
+          "rid": "<light:/lights/6>",
+          "rtype": "light"
+         }
+        }
+       ],
+       "auto_dynamic": false,
+       "group": {
+        "rid": "<room:/groups/1>",
+        "rtype": "room"
+       },
+       "id": "<new:1>",
+       "id_v1": "/scenes/1",
+       "metadata": {
+        "name": "Vapor wave"
+       },
+       "palette": {
+        "color": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.2,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 80.0
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.4,
+            "y": 0.3
+           }
+          },
+          "dimming": {
+           "brightness": 60.0
+          }
+         }
+        ],
+        "color_temperature": [],
+        "dimming": [],
+        "effects": []
+       },
+       "recall": {},
+       "speed": 0.5,
+       "status": {
+        "active": "inactive"
+       },
+       "type": "scene"
+      }
+     ],
+     "errors": []
+    },
+    "status": 200
+   }
+  }
+ ]
+}
