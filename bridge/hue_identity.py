@@ -131,9 +131,8 @@ def _read_bytes(path):
     return content
 
 
-def read(state):
-    """The snapshot, or None when it is missing, not a regular file, too large or invalid."""
-    content = _read_bytes(Path(state) / SNAPSHOT_FILE)
+def _decode(content):
+    """The snapshot in ``content``, or None when it is too large or invalid."""
     if content is None or len(content) > LIMIT:
         return None
     try:
@@ -141,6 +140,11 @@ def read(state):
     except (ValueError, RecursionError):
         return None
     return data if _valid(data) else None
+
+
+def read(state):
+    """The snapshot, or None when it is missing, not a regular file, too large or invalid."""
+    return _decode(_read_bytes(Path(state) / SNAPSHOT_FILE))
 
 
 def keep_previous(state):
@@ -322,21 +326,31 @@ def restore_scenes(config, records, scene):
 def _remove_stale(path):
     """Remove a snapshot that no longer matches diyHue's memory.
 
-    When a stale snapshot stays as a regular file, raise: diyHue then does not
+    When a stale snapshot that ``read`` would use stays, raise: diyHue then does not
     persist the change either (its scheduler retries the save), so the snapshot never
-    holds a key or scene that diyHue's files have dropped. Anything else at the path
-    is never read as a snapshot.
+    holds a key or scene that diyHue's files have dropped. A file ``read`` rejects, or
+    anything else at the path, can bring nothing back.
     """
     try:
         path.unlink(missing_ok=True)
     except OSError as error:
         _note(f"stale snapshot not removed: {type(error).__name__}")
-        try:
-            regular = stat.S_ISREG(os.lstat(path).st_mode)
-        except OSError:
-            regular = True
-        if regular:
+        if _may_restore(path):
             raise
+
+
+def _may_restore(path):
+    """Whether ``read`` could use the file at ``path``; True when that is unknown."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    content = _read_bytes(path)
+    # A regular file that cannot be read now may be read later.
+    return content is None or _decode(content) is not None
 
 
 def install(bridge_config, state):

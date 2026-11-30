@@ -497,6 +497,27 @@ class InstallTests(unittest.TestCase):
             hue_identity.tempfile.mkstemp, Path.unlink = original_mkstemp, original_unlink
         self.assertEqual(len(bridge.saves), saves)
 
+    def test_an_unusable_stale_file_does_not_stop_the_save(self):
+        # read() rejects it, so it cannot bring anything back.
+        config = diyhue(users=[User("app-user", **USER)])
+        bridge = Bridge(config)
+        install(bridge, self.state)
+        self.path.write_text("{}\n")
+        original_mkstemp, original_unlink = hue_identity.tempfile.mkstemp, Path.unlink
+
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        def stuck(path, missing_ok=False):
+            if path.name == SNAPSHOT_FILE:
+                raise PermissionError(1, "Operation not permitted")
+            return original_unlink(path, missing_ok=missing_ok)
+        hue_identity.tempfile.mkstemp, Path.unlink = full, stuck
+        try:
+            self.assertEqual(bridge.save_config(resource="config"), "saved")
+        finally:
+            hue_identity.tempfile.mkstemp, Path.unlink = original_mkstemp, original_unlink
+
     def test_a_snapshot_path_that_is_no_file_does_not_stop_the_save(self):
         # read() never trusts a folder or a link there, so nothing stale can come back.
         bridge = Bridge(diyhue())
