@@ -593,16 +593,15 @@ class BridgeGate:
     the current core address.
     """
 
-    def __init__(self, directory, status, clock=time.time, backups=None,
-                 credentials=None, external=None, address=None, seen=None, active=None):
+    def __init__(self, directory, status, *, state_dir, clock=time.time, backups=None,
+                 credentials=None, external=None, address=None, seen=None):
         self.directory, self.status, self.clock = Path(directory), status, clock
         self.backups = Path(backups) if backups else self.directory.parent / HOMEKIT_BACKUPS
         self.credentials = credentials or (lambda: None)
         self.external = external or (lambda: False)
         self.address = address
         self.seen = seen or (lambda when: None)
-        self.active = active or (lambda seen, now: seen is not None
-                                 and now - seen < self.bridge.QUIET)
+        self.state_dir = state_dir
         self.bridge = _bridge_modules()[0]
         # Since when the adapter answers without a break: its memory of the
         # external plugin starts empty at each adapter start.
@@ -686,7 +685,7 @@ class BridgeGate:
             self.up_since = now if self.up_since is None else self.up_since
         if seen is not None:
             self.seen(seen)
-        recent = self.active(seen, now)
+        recent = _bridge_modules()[1].external_active(self.state_dir, seen, now)
         # The adapter forgets the external plugin at each start: only a steady
         # adapter shows that the old bridge is silent.
         quiet = (self.up_since is not None and now - self.up_since >= self.bridge.QUIET
@@ -726,13 +725,6 @@ def bridge_external(config):
     def external():
         return _bridge_modules()[1].external_paired(config.state_dir)
     return external
-
-
-def bridge_active(config):
-    """Whether a signed external request is recent and newer than the last revocation."""
-    def active(seen, now):
-        return _bridge_modules()[1].external_active(config.state_dir, seen, now)
-    return active
 
 
 def bridge_seen(config):
@@ -780,11 +772,10 @@ def children(config, config_path, archive=None, probe=None, gateway_dir=None):
             "homekit", (NODE, HOMEBRIDGE, "-Q", "--strict-plugin-resolution",
                         "-U", homekit, "-P", PLUGINS),
             dict(os.environ), homekit,
-            ready=BridgeGate(homekit, adapter_seen(config),
+            ready=BridgeGate(homekit, adapter_seen(config), state_dir=config.state_dir,
                              credentials=bridge_credentials(config),
                              external=bridge_external(config),
-                             address=config.gateway.lan_ip, seen=bridge_seen(config),
-                             active=bridge_active(config))))
+                             address=config.gateway.lan_ip, seen=bridge_seen(config))))
     return specs
 
 

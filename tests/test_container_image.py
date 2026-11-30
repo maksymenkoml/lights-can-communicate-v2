@@ -721,6 +721,9 @@ class BridgeTests(DataFolderCase):
     def homekit(self):
         return self.data / "homekit"
 
+    def state_dir(self):
+        return load_config(self.config_path).state_dir
+
     def bridge(self):
         return json.loads((self.homekit() / "config.json").read_text())["bridge"]
 
@@ -776,7 +779,8 @@ class BridgeTests(DataFolderCase):
             json.dumps({"version": 1, "pairedAt": 1000.0, "revokedAt": None}))
         self.prepare()
         self.assertFalse((self.homekit() / "config.json").exists())
-        gate = container.BridgeGate(self.homekit(), Status(None), clock=lambda: 5000.0)
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: 5000.0)
         self.assertFalse(gate(False))
 
     def test_upgrade_with_owner_authority_creates_nothing(self):
@@ -798,7 +802,8 @@ class BridgeTests(DataFolderCase):
 
     def test_gate_open_without_move(self):
         self.prepare()
-        gate = container.BridgeGate(self.homekit(), Status(Exception("down")),
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(Exception("down")),
                                     clock=lambda: 5000.0)
         self.assertTrue(gate(False))
         self.assertTrue(gate(True))
@@ -814,14 +819,16 @@ class BridgeTests(DataFolderCase):
 
     def test_gate_stops_running_child_when_pending(self):
         old = self.staged_move(1000.0)
-        gate = container.BridgeGate(self.homekit(), Status(None), clock=lambda: 5000.0)
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: 5000.0)
         self.assertFalse(gate(True))
         self.assertEqual(self.bridge(), old)  # nothing swapped while it runs
 
     def test_gate_swaps_staged_only_when_stopped(self):
         old = self.staged_move(1000.0)
         now = [5000.0]
-        gate = container.BridgeGate(self.homekit(), Status(None), clock=lambda: now[0])
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(None), clock=lambda: now[0])
         self.assertFalse(gate(False))  # swapped; the adapter must stay up for QUIET first
         now[0] += homekit_bridge.QUIET
         self.assertTrue(gate(False))
@@ -839,7 +846,8 @@ class BridgeTests(DataFolderCase):
         self.staged_move(1000.0)
         now = [1030.0]
         status = Status(1020.0)
-        gate = container.BridgeGate(self.homekit(), status, clock=lambda: now[0])
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=status, clock=lambda: now[0])
         self.assertFalse(gate(False))  # the move itself is younger than QUIET
         now[0] = 1065.0
         self.assertFalse(gate(False))  # the external plugin was seen 45 s ago
@@ -850,7 +858,8 @@ class BridgeTests(DataFolderCase):
 
     def test_gate_closed_when_adapter_unreachable(self):
         self.staged_move(1000.0)
-        gate = container.BridgeGate(self.homekit(), Status(OSError("down")),
+        gate = container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=Status(OSError("down")),
                                     clock=lambda: 5000.0)
         self.assertFalse(gate(False))
         self.assertTrue((self.homekit() / homekit_bridge.PENDING).exists())
@@ -863,9 +872,14 @@ class GateReviewTests(DataFolderCase):
     def homekit(self):
         return self.data / "homekit"
 
+    def state_dir(self):
+        return load_config(self.config_path).state_dir
+
     def gate(self, status, now, external=lambda: True, address="192.168.10.40"):
         config = load_config(self.config_path)
-        return container.BridgeGate(self.homekit(), status, clock=lambda: now[0],
+        return container.BridgeGate(
+            self.homekit(), state_dir=self.state_dir(), status=status,
+                                    clock=lambda: now[0],
                                     credentials=container.bridge_credentials(config),
                                     external=external, address=address,
                                     seen=container.bridge_seen(config))
@@ -968,8 +982,8 @@ class GateReviewTests(DataFolderCase):
         (self.homekit() / "persist").mkdir(exist_ok=True)
         (self.homekit() / "persist" / f"AccessoryInfo.{name}.json").write_text(
             json.dumps({"pairedClients": {"x": "ab" * 32}}))  # Apple Home finished pairing
-        gate = self.gate(Status(None), [5000.0])
-        self.assertFalse(gate(False))
+        gate = self.gate(Status(None), [5000.0], external=lambda: False)
+        self.assertTrue(gate(False))  # the paired identity starts again
         self.assertEqual((self.homekit() / "config.json").read_text(), before)
         self.assertFalse((self.homekit() / homekit_bridge.STAGED).exists())
         self.assertFalse((self.homekit() / homekit_bridge.PENDING).exists())

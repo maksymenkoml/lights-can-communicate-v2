@@ -349,7 +349,7 @@ def stage_new(directory, core_address):
 NOT_RUNNING = "See the container log."
 
 
-def apple_home(directory, *, authority, external, reachable, active=lambda: False):
+def apple_home(directory, *, authority, external, reachable, active):
     """The Apple Home state Light Studio shows, from the bridge's own files.
 
     ``external`` tells whether a Homebridge plugin outside the core was paired;
