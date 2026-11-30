@@ -117,12 +117,20 @@ API users, the saved scenes and each group's id. The gateway rewrites it after e
 diyHue save of users or scenes, so a deleted user or scene leaves it too, and the
 first start on an existing install creates it.
 
-At start, when diyHue's `config.yaml` (users) or `scenes.yaml` is missing or empty,
-or diyHue renamed it to `.corrupt`, the gateway rebuilds that resource from the
-snapshot through diyHue's own classes. It never merges into a file diyHue still has,
-and it ignores a snapshot of another bridge id. The first room keeps its recorded id;
-the bridge id, the other room groups, the Entertainment area and the light ids already
-come from project state. The TLS certificate is not part of the snapshot.
+At start, when diyHue's `config.yaml` (users) is missing or empty, or diyHue renamed
+it to `.corrupt`, the gateway rebuilds the users from the snapshot through diyHue's
+own classes, and the groups get their owner back. Scenes come back when
+`scenes.yaml` is lost, and also when diyHue's loader dropped a scene of
+`scenes.yaml` because its owner, room group or lights file was lost. The gateway
+never merges into a file diyHue still has, and it ignores a snapshot of another
+bridge id. The first room keeps its recorded id; the bridge id, the other room
+groups, the Entertainment area and the light ids already come from project state.
+Before a start with lost files rewrites the snapshot, the earlier one is kept as
+`state/hue-identity.prev.json`. The TLS certificate is not part of the snapshot.
+
+To remove a pairing, delete the API user through the bridge (v1
+`DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
+the pairings back from the snapshot.
 
 ### Trying a new diyHue digest
 

@@ -173,6 +173,17 @@ class ApplyTests(unittest.TestCase):
         # A room without a layout name keeps the group's name.
         self.assertEqual(config["groups"]["1"].name, "Office")
 
+    def test_create_missing_adds_only_the_absent_room_groups(self):
+        config = bridge()
+        office = config["groups"]["1"]
+        room_groups.create_missing(config, Group, NAMESPACE, {FIRST_ROOM: "1", SECOND: "2"},
+                                   {SECOND: "Bedroom"})
+        self.assertIs(config["groups"]["1"], office)
+        second = config["groups"]["2"]
+        self.assertEqual((second.id_v2, second.name, second.type),
+                         (room_groups.group_uuid(NAMESPACE, SECOND), "Bedroom", "Room"))
+        self.assertEqual(second.lights, [])
+
     def test_a_renamed_room_renames_its_group(self):
         config = bridge()
         self.assertTrue(room_groups.rename(config, {FIRST_ROOM: "1"}, {FIRST_ROOM: "Study"}))

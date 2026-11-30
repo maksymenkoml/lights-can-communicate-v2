@@ -45,6 +45,9 @@ credential mounts, for both fourteen- and eighteen-channel modes.
 `test_hue_identity_bootstrap.py` runs the real bootstrap in the pinned image: it pairs
 a client and saves a scene, deletes every diyHue YAML file and starts again. The
 bridge id, the API users, the scenes, the group ids and the light ids are unchanged.
+The same holds when only one of `config.yaml`, `groups.yaml`, `scenes.yaml` or
+`lights.yaml` is lost, for two starts in a row; the kept room scene states survive,
+and the snapshot before the loss stays as `hue-identity.prev.json`.
 A user and a scene deleted before the loss do not come back, an older snapshot is
 never merged into files diyHue still has, and a snapshot of another bridge id is not
 restored. `test_hue_identity.py` covers the snapshot file itself (owner-only mode,

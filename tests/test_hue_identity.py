@@ -19,12 +19,20 @@ from hue_identity import (  # noqa: E402
     capture,
     group_id,
     install,
+    keep_previous,
     lost,
     read,
+    restore_group_owners,
     restore_scenes,
     restore_users,
+    saved_scene_ids,
     write,
 )
+
+try:
+    import yaml  # noqa: F401  (diyHue's dependency; the pinned image has it)
+except ImportError:
+    yaml = None
 
 BRIDGE = "001788FFFE00FA01"
 
@@ -106,6 +114,12 @@ class CaptureTests(unittest.TestCase):
         })
 
 
+    def test_capture_keeps_only_the_user_fields_the_snapshot_reads(self):
+        user = User("app-user", **USER)
+        user.save = lambda: {**USER, "added_later": 1}
+        self.assertEqual(capture(diyhue(users=[user]))["users"], {"app-user": USER})
+
+
 class FileTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(prefix="tmp_identity-")
@@ -173,6 +187,36 @@ class FileTests(unittest.TestCase):
         self.path.write_text(json.dumps(data))
         self.assertEqual(read(self.state), data)
 
+    def test_keep_previous_moves_the_snapshot_aside(self):
+        write(self.state, snapshot())
+        before = self.path.read_text()
+        keep_previous(self.state)
+        previous = self.state / "hue-identity.prev.json"
+        self.assertEqual(previous.read_text(), before)
+        self.assertEqual(stat.S_IMODE(previous.stat().st_mode), 0o600)
+        self.assertFalse(self.path.exists())
+        keep_previous(self.state)  # Nothing to keep: the earlier one stays.
+        self.assertEqual(previous.read_text(), before)
+
+    def test_keep_previous_leaves_a_link_alone(self):
+        target = self.state / "elsewhere"
+        target.write_text("keep")
+        self.path.symlink_to(target)
+        keep_previous(self.state)
+        self.assertTrue(self.path.is_symlink())
+        self.assertFalse((self.state / "hue-identity.prev.json").exists())
+
+    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
+    def test_saved_scene_ids_reads_the_scenes_file(self):
+        resource = self.state / "scenes.yaml"
+        self.assertIsNone(saved_scene_ids(resource))
+        resource.write_text("{}\n")
+        self.assertIsNone(saved_scene_ids(resource))
+        resource.write_text("'5':\n  name: x\n'12':\n  name: y\n")
+        self.assertEqual(saved_scene_ids(resource), {"5", "12"})
+        resource.write_text("- not a mapping\n")
+        self.assertIsNone(saved_scene_ids(resource))
+
     def test_lost_means_missing_or_blank(self):
         resource = self.state / "scenes.yaml"
         self.assertTrue(lost(resource))
@@ -235,6 +279,40 @@ class RestoreTests(unittest.TestCase):
         self.assertIs(config["scenes"]["5"], kept)
         self.assertEqual(sorted(config["scenes"]), ["5", "8", "9"])
 
+    def test_group_owners_lost_with_the_users_file_get_a_user_again(self):
+        # diyHue loads groups with owner None when it has no users; saving them fails.
+        config = diyhue(users=[User("probe", "selftest", None), User("app-user", **USER)])
+        orphan, kept = config["groups"]["1"], Room("2", [])
+        orphan.owner, kept.owner = None, config["apiUsers"]["app-user"]
+        config["groups"]["2"] = kept
+        restore_group_owners(config, Path("missing-groups.yaml"))
+        self.assertIs(orphan.owner, config["apiUsers"]["probe"])
+        self.assertIs(kept.owner, config["apiUsers"]["app-user"])
+        self.assertFalse(hasattr(config["groups"]["0"], "owner"))
+
+    @unittest.skipIf(yaml is None, "Requires PyYAML (diyHue's dependency)")
+    def test_group_owners_follow_the_groups_file(self):
+        config = diyhue(users=[User("probe", "selftest", None), User("app-user", **USER)])
+        config["groups"]["1"].owner = None
+        with tempfile.TemporaryDirectory(prefix="tmp_identity-") as folder:
+            groups = Path(folder) / "groups.yaml"
+            groups.write_text("'1':\n  owner: app-user\n")
+            restore_group_owners(config, groups)
+        self.assertIs(config["groups"]["1"].owner, config["apiUsers"]["app-user"])
+
+    def test_without_users_an_orphan_group_has_no_owner(self):
+        config = diyhue()
+        config["groups"]["1"].owner = None
+        restore_group_owners(config, Path("missing-groups.yaml"))
+        self.assertFalse(hasattr(config["groups"]["1"], "owner"))
+
+    def test_restore_can_be_limited_to_listed_scenes(self):
+        config = diyhue(users=[User("app-user", **USER)])
+        added = restore_scenes(config, snapshot(scenes={"5": GROUP_SCENE, "6": GROUP_SCENE}),
+                               Scene, only={"6", "8"})
+        self.assertEqual(added, 1)
+        self.assertEqual(sorted(config["scenes"]), ["6"])
+
     def test_a_broken_record_skips_only_that_scene(self):
         config = diyhue(users=[User("app-user", **USER)])
 
@@ -242,10 +320,13 @@ class RestoreTests(unittest.TestCase):
             def __init__(self, data):
                 if data["name"] == "broken":
                     raise KeyError("name")
+                if data["name"] == "odd":
+                    raise IndexError("palette")
                 super().__init__(data)
 
         added = restore_scenes(config, snapshot(scenes={
-            "5": {**GROUP_SCENE, "name": "broken"}, "6": GROUP_SCENE}), Picky)
+            "5": {**GROUP_SCENE, "name": "broken"}, "6": GROUP_SCENE,
+            "7": {**GROUP_SCENE, "name": "odd"}}), Picky)
         self.assertEqual(added, 1)
         self.assertEqual(sorted(config["scenes"]), ["6"])
 

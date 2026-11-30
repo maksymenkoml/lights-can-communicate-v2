@@ -38,7 +38,11 @@ def facts(g):
     config = g["config"]
     return {
         "bridgeid": config["config"]["bridgeid"],
-        "users": {name: user.save() for name, user in config["apiUsers"].items()},
+        # diyHue updates the last use date in memory on each request and persists it
+        # only with a later save, so it is not part of the identity.
+        "users": {name: {key: value for key, value in user.save().items()
+                         if key != "last_use_date"}
+                  for name, user in config["apiUsers"].items()},
         "scenes": {key: [scene.id_v2, scene.name, scene.owner.username]
                    for key, scene in config["scenes"].items()},
         "groups": {key: [group.id_v2, group.name] for key, group in config["groups"].items()
@@ -153,6 +157,37 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
             (self.state / name).unlink()
         self.assertIn("config.yaml", removed)
         self.assertIn("scenes.yaml", removed)
+
+    def test_one_lost_file_keeps_every_user_scene_and_id(self):
+        # diyHue's loader drops a scene whose owner or group it cannot find, so a
+        # lost users or groups file alone would lose the scenes as well.
+        for name in ("config.yaml", "groups.yaml", "scenes.yaml", "lights.yaml"):
+            with self.subTest(lost=name):
+                self.state = Path(tempfile.mkdtemp(prefix="state-", dir=self.folder.name))
+                seeded = self.start("seed")
+                (self.state / name).unlink()
+                self.assertEqual(self.start("restored"), seeded)
+                self.assertEqual(self.start("again"), seeded)
+
+    def test_a_lost_scenes_file_keeps_the_room_scene_states(self):
+        seeded = self.start("seed")
+        scene = next(key for key, value in seeded["scenes"].items()
+                     if value[1] == "Snapshot fixture")
+        kept = self.state / "scene-light-states.json"
+        kept.write_text(json.dumps({scene: {"9": {"on": True}}}))
+        (self.state / "scenes.yaml").unlink()
+        self.start("restored")
+        self.assertEqual(json.loads(kept.read_text()), {scene: {"9": {"on": True}}})
+
+    def test_the_snapshot_before_a_loss_stays_as_the_previous_one(self):
+        self.start("seed")
+        snapshot = self.state / "hue-identity.json"
+        before = snapshot.read_text()
+        (self.state / "groups.yaml").unlink()
+        self.start("restored")
+        previous = self.state / "hue-identity.prev.json"
+        self.assertEqual(previous.read_text(), before)
+        self.assertEqual(stat.S_IMODE(previous.stat().st_mode), 0o600)
 
     def test_pairing_scenes_and_ids_survive_lost_diyhue_files(self):
         seeded = self.start("seed")
