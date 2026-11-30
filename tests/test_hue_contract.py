@@ -38,9 +38,19 @@ sys.path.insert(0, str(Path(source).parent))
 sys.argv = [source, "--docker"]
 
 
+def served(rule):
+    # Flask adds OPTIONS to every rule and Werkzeug adds HEAD to every GET rule; the
+    # contract lists the methods a view registers.
+    methods = set(rule.methods)
+    if getattr(rule, "provide_automatic_options", False):
+        methods.discard("OPTIONS")
+    if "GET" in methods:
+        methods.discard("HEAD")
+    return tuple(sorted(methods))
+
+
 def dump_routes(namespace):
-    rows = sorted({(rule.rule, tuple(sorted(rule.methods - {"HEAD", "OPTIONS"})))
-                   for rule in namespace["app"].url_map.iter_rules()})
+    rows = sorted({(rule.rule, served(rule)) for rule in namespace["app"].url_map.iter_rules()})
     with open(Path(directory) / "routes.json", "w") as stream:
         json.dump([[rule, list(methods)] for rule, methods in rows], stream)
 

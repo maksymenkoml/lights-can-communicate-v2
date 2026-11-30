@@ -100,7 +100,8 @@ Routes that a tested client uses:
 
 Other served routes pass to diyHue unchanged and are not part of the support
 claim. A served route that is missing from the contract, or a contract route that
-is no longer served, fails the isolated diyHue tests.
+is no longer served, fails the isolated diyHue tests. Rows are the methods a view
+registers; the HEAD and OPTIONS that Flask adds to every rule are not listed.
 
 When the gateway starts on a runtime that lacks a patched name, or whose function
 takes other parameters, it does not install anything: it writes

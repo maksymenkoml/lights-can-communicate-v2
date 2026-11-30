@@ -1,7 +1,8 @@
 """The virtual Hue contract: the pinned runtime, the served API and the patched names.
 
 A plain JSON-compatible dict, shipped with the gateway modules. routes lists every
-route the bootstrap serves, one row per method; supported marks the ones a tested
+route the bootstrap serves, one row per method a view registers (not the HEAD and
+OPTIONS that Flask adds to every rule); supported marks the ones a tested
 client uses, with the evidence. patch_points lists every diyHue name the bridge
 modules replace, wrap or call through, with the parameters they rely on; the start-up
 guard (hue_runtime_guard) checks them before anything is installed. Tests compare both
@@ -506,136 +507,19 @@ CONTRACT = {'version': 1,
                    'name': 'stream',
                    'kind': 'binding',
                    'params': None,
-                   'why': 'The blueprint whose streamV2Events endpoint the event route replaces.'},
-                  {'file': 'lights/protocols/wled.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/hyperion.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/yeelight.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/tasmota.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/shelly.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/mi_box.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/hue.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/deconz.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/domoticz.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/tradfri.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/native.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/native_single.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/native_multi.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/esphome.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/mqtt.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/wiz.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/milight.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/homeassistant_ws.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/tpkasa.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/hue_bl.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/elgato.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'},
-                  {'file': 'lights/protocols/govee.py',
-                   'name': 'set_light',
-                   'kind': 'binding',
-                   'params': None,
-                   'why': 'Replaced to refuse physical output; a renamed set_light would bypass '
-                          'that.'}]}
+                   'why': 'The blueprint whose streamV2Events endpoint the event route '
+                          'replaces.'}]}
+
+# The protocol modules that diyHue's lights.protocols lists. The bootstrap replaces
+# each one's set_light to refuse physical output; a renamed set_light would bypass that.
+PROTOCOLS = (
+    "wled", "hyperion", "yeelight", "tasmota", "shelly", "mi_box",
+    "hue", "deconz", "domoticz", "tradfri", "native", "native_single",
+    "native_multi", "esphome", "mqtt", "wiz", "milight", "homeassistant_ws",
+    "tpkasa", "hue_bl", "elgato", "govee",
+)
+CONTRACT["patch_points"] += [
+    {"file": f"lights/protocols/{name}.py", "name": "set_light", "kind": "binding",
+     "params": None, "why": "Replaced to refuse physical output."}
+    for name in PROTOCOLS
+]

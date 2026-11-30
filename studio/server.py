@@ -7,6 +7,7 @@ import math
 import os
 import re
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -207,11 +208,37 @@ def _unavailable(mode="unknown"):
 HUE_RUNTIME_FILE = "hue-runtime.json"
 
 
+HUE_RUNTIME_LIMIT = 64 * 1024
+
+
 def hue_runtime_stop(state_dir):
-    """The Sync status of a gateway stopped by its runtime guard, or None."""
+    """The Sync status of a gateway stopped by its runtime guard, or None.
+
+    Only a small regular file counts: a link or a device in the state folder is ignored.
+    """
     try:
-        data = json.loads((Path(state_dir) / HUE_RUNTIME_FILE).read_text())
-    except (OSError, ValueError):
+        handle = os.open(Path(state_dir) / HUE_RUNTIME_FILE,
+                         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        raw = b""
+        while len(raw) <= HUE_RUNTIME_LIMIT:
+            chunk = os.read(handle, HUE_RUNTIME_LIMIT + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
+    if len(raw) > HUE_RUNTIME_LIMIT:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("state") != "incompatible":
         return None

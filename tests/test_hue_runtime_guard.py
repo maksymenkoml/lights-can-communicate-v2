@@ -109,6 +109,19 @@ class GuardCheckTests(unittest.TestCase):
         (self.root / "HueObjects/Light.py").write_bytes(source.encode("latin-1"))
         self.assertEqual(check([point("f", kind="function", params=[])], self.root), [])
 
+    def test_a_function_that_became_async_is_a_change(self):
+        source = "class Light:\n    async def getV2Api(self):\n        pass\n"
+        (self.root / "HueObjects/Light.py").write_text(source)
+        self.assertEqual(check([point("Light.getV2Api", params=["self"])], self.root),
+                         ["HueObjects/Light.py:Light.getV2Api: now async"])
+
+    def test_a_bare_annotation_binds_nothing(self):
+        (self.root / "HueObjects/Light.py").write_text("app: object\n")
+        self.assertEqual(check([point("app", kind="binding")], self.root),
+                         ["HueObjects/Light.py:app: missing"])
+        (self.root / "HueObjects/Light.py").write_text("app = object()\napp: object\n")
+        self.assertEqual(check([point("app", kind="binding")], self.root), [])
+
     def test_unparsable_file_is_a_problem(self):
         (self.root / "HueObjects/Light.py").write_text("def broken(:\n")
         self.assertEqual(check([point("broken", kind="function", params=[])], self.root),
@@ -127,6 +140,19 @@ class GuardReportTests(unittest.TestCase):
             report(state, [])
             self.assertFalse((state / STATUS_FILE).exists())
             report(state, [])
+
+    def test_a_planted_temporary_link_is_not_followed(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_guard-state-") as directory:
+            state = Path(directory)
+            victim = state / "victim.txt"
+            victim.write_text("keep\n")
+            (state / (STATUS_FILE + ".tmp")).symlink_to(victim)
+            report(state, ["HueObjects/Light.py:Light._setV1State: missing"])
+            self.assertEqual(victim.read_text(), "keep\n")
+            self.assertEqual(json.loads((state / STATUS_FILE).read_text())["state"],
+                             "incompatible")
+            self.assertEqual(sorted(p.name for p in state.iterdir()),
+                             sorted([STATUS_FILE, STATUS_FILE + ".tmp", "victim.txt"]))
 
     def test_an_unwritable_state_folder_does_not_raise(self):
         missing = Path(tempfile.gettempdir()) / "tmp_guard-missing" / "state"

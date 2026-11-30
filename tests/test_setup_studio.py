@@ -683,9 +683,20 @@ class HueRuntimeStatusTests(unittest.TestCase):
     def test_an_unreadable_or_foreign_record_is_ignored(self):
         normal = self.live()
         self.assertNotEqual(normal["sync"]["state"], "hue-runtime")
-        for text in ("{not json", json.dumps({"version": 1, "state": "other"}),
+        for text in ("{not json", "[" * 100000, json.dumps({"version": 1, "state": "other"}),
                      json.dumps(["incompatible"]),
                      json.dumps({"version": 1, "state": "incompatible", "problems": [7]})):
             with self.subTest(text=text):
                 self.write(text)
                 self.assertEqual(self.live(), normal)
+
+    def test_a_link_or_an_oversized_record_is_ignored(self):
+        normal = self.live()
+        record = json.dumps({"version": 1, "state": "incompatible",
+                             "problems": ["HueObjects/Light.py:Light.getV2Api: missing"]})
+        (self.state / "elsewhere.json").write_text(record)
+        (self.state / "hue-runtime.json").symlink_to(self.state / "elsewhere.json")
+        self.assertEqual(self.live(), normal)
+        (self.state / "hue-runtime.json").unlink()
+        self.write(record[:-1] + " " * 70000 + "}")
+        self.assertEqual(self.live(), normal)

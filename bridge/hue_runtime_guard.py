@@ -9,6 +9,7 @@ import ast
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 # EX_CONFIG: the supervisor keeps the gateway stopped after this exit.
@@ -28,8 +29,9 @@ def _bindings(body):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     names[target.id] = node
-        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-            if isinstance(node.target, ast.Name):
+        elif isinstance(node, ast.AnnAssign):
+            # A bare annotation ("app: Flask") binds nothing.
+            if isinstance(node.target, ast.Name) and node.value is not None:
                 names[node.target.id] = node
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
@@ -88,6 +90,9 @@ def check(points, root):
             continue
         elif not isinstance(node, _DEFS):
             problems.append(f"{label}: not callable")
+        elif isinstance(node, ast.AsyncFunctionDef):
+            # The bridge calls every patched function synchronously.
+            problems.append(f"{label}: now async")
         elif _parameters(node) != point["params"]:
             problems.append(f"{label}: parameters changed")
     return problems
@@ -106,10 +111,16 @@ def report(state, problems):
         if not problems:
             path.unlink(missing_ok=True)
             return
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps({"version": 1, "state": "incompatible",
-                                         "problems": list(problems)}) + "\n")
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
+        # A new, exclusive file: a link planted in the state folder is never followed.
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + STATUS_FILE + ".")
+        try:
+            with os.fdopen(handle, "w") as stream:
+                os.fchmod(stream.fileno(), 0o644)
+                stream.write(json.dumps({"version": 1, "state": "incompatible",
+                                         "problems": problems}) + "\n")
+            os.replace(temporary, path)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
     except OSError as error:
         print(f"Hue runtime status not recorded: {type(error).__name__}", file=sys.stderr)
