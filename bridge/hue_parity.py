@@ -44,6 +44,8 @@ UNKNOWN_KEY = "<key:unknown>"
 ECHO_LENGTH = 16
 # A rejected "key" longer than this is no key: its exchange is not recorded.
 KEY_LIMIT = 256
+# An exchange whose request and answer bodies exceed this together is not recorded.
+EXCHANGE_LIMIT = 1024 * 1024
 
 
 def mask_credentials(request, known):
@@ -80,16 +82,24 @@ def mask_credentials(request, known):
 
 def _mask_echoes(text, echoes):
     """``text`` with each echo as ``UNKNOWN_KEY``: the earliest match first, the
-    longest of those at one place, by literal search (no compiled patterns)."""
+    longest of those at one place, by literal search (no compiled patterns).
+
+    Each echo's next match (or its absence) is kept and searched again only once the
+    scan passes it, so the work stays linear in the text.
+    """
+    upcoming = {echo: text.find(echo) for echo in echoes}
     parts, start = [], 0
     while True:
-        found = [(text.find(echo, start), -len(echo)) for echo in echoes]
-        found = [match for match in found if match[0] >= 0]
+        found = [(position, -len(echo)) for echo, position in upcoming.items()
+                 if position >= 0]
         if not found:
             break
         position, length = min(found)
         parts += [text[start:position], UNKNOWN_KEY]
         start = position - length
+        for echo, next_position in upcoming.items():
+            if 0 <= next_position < start:
+                upcoming[echo] = text.find(echo, start)
     return "".join(parts) + text[start:]
 
 

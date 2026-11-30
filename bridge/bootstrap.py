@@ -877,26 +877,28 @@ def capture_exchange(response, payload):
                    if name in request.headers}
         if headers:
             sent["headers"] = headers
+        secrets = capture_secrets()
+        # A key this bridge does not know (stale, foreign, mistyped) is masked in
+        # this exchange only, so rejected requests leave no state behind.
+        masked = hue_parity.mask_credentials(sent, known=secrets)
+        # A stream (the event stream) is recorded without its body: reading it here
+        # would hold the client's connection.
+        answer = None if response.is_streamed else response.get_data()
+        if masked is None or (len(request.get_data()) + len(answer or b"")
+                              > hue_parity.EXCHANGE_LIMIT):
+            return
+        sent, echoes = masked
         if payload is not None:
             sent["body"] = payload
         received = {"status": response.status_code, "mimetype": response.mimetype}
-        # A stream (the event stream) is recorded without its body: reading it here
-        # would hold the client's connection.
-        if not response.is_streamed:
-            text = response.get_data(as_text=True)
+        if answer is not None:
+            text = answer.decode("utf-8", "replace")
             try:
                 received["body"] = json.loads(text)
             except ValueError:
                 received["body"] = text
-        secrets = capture_secrets()
         normalizer.add_secrets(secrets)
         normalizer.add_private(capture_clients())
-        # A key this bridge does not know (stale, foreign, mistyped) is masked in
-        # this exchange only, so rejected requests leave no state behind.
-        masked = hue_parity.mask_credentials(sent, known=secrets)
-        if masked is None:
-            return
-        sent, echoes = masked
         capture.record({"kind": "exchange", "time": time.time(),
                         "request": normalizer.normalize(sent, local=echoes),
                         "response": normalizer.normalize(received, local=echoes)})

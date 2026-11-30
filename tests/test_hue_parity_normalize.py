@@ -5,6 +5,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -183,6 +184,14 @@ class NormalizerTests(unittest.TestCase):
                     self.normalizer.normalize(f"user {long_key} or {long_key[:16]}x",
                                               local=echoes),
                     "user <key:unknown> or <key:unknown>x")
+
+    def test_masking_a_long_body_takes_linear_work(self):
+        repeated, absent = "A" * 15 + "z", "A" * 16
+        body = repeated * 262144
+        started = time.monotonic()
+        masked = self.normalizer.normalize(body, local=(repeated, absent))
+        self.assertEqual(masked, "<key:unknown>" * 262144)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_a_rejected_key_too_long_to_be_one_is_not_recorded(self):
         request = {"path": "/clip/v2/resource/light",

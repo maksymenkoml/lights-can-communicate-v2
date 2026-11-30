@@ -174,6 +174,19 @@ class CaptureTests(unittest.TestCase):
                          {"clientkey": "<key:2>", "username": "<key:1>"})
         self.assertIn("whitelist", steps[2]["response"]["body"])
 
+    def test_an_exchange_over_the_limit_is_not_captured(self):
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / "large-body.json"
+            fixture.write_text(json.dumps({"flow": "large-body", "source": "synthetic", "steps": [
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "x", "pad": "y" * (1024 * 1024)}}},
+                {"request": {"method": "POST", "path": "/api/",
+                             "body": {"devicetype": "x"}}}]}))
+            _, recorded, _, _ = replay(fixture, capture=True)
+        exchanges = [json.loads(line) for line in recorded.splitlines()][2:-1]
+        self.assertEqual([e["request"].get("body") for e in exchanges],
+                         [{"devicetype": "<client>"}])
+
     def test_nothing_is_captured_without_the_setting(self):
         _, recorded, _, _ = replay(GOLDEN / "gallery-scene.json", capture=False)
         self.assertIsNone(recorded)
