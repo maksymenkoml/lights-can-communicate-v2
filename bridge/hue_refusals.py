@@ -38,7 +38,7 @@ def hue_path(path):
 
 def refusal(path, method):
     """``(body, status)`` of a refusal in the format of the API that ``path`` belongs to."""
-    if path.startswith("/api/"):
+    if path == "/api" or path.startswith("/api/"):
         # The address a Hue bridge reports: the path after the key, never the key.
         address = "/" + "/".join(path.split("/")[3:])
         return [{"error": {"type": 4, "address": address,

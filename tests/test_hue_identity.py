@@ -453,7 +453,11 @@ class RevocationTests(unittest.TestCase):
         self.assertFalse(is_revoked(revoked(self.state), app.username))
         self.assertTrue(is_revoked(revoked(self.state), other.username))
 
-    def test_a_record_renamed_into_place_counts_when_the_folder_sync_fails(self):
+    def test_a_revocation_that_does_not_reach_the_disk_is_refused_and_rolled_back(self):
+        # Without the folder sync the rename may not survive a power loss, so the
+        # removal is not acknowledged; the earlier record is put back.
+        earlier = User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, earlier))
         real = os.fsync
 
         def fsync(fd):
@@ -462,8 +466,9 @@ class RevocationTests(unittest.TestCase):
             return real(fd)
 
         with unittest.mock.patch("hue_identity.os.fsync", side_effect=fsync):
-            self.assertTrue(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
-        self.assertTrue(is_revoked(revoked(self.state), "a" * 32))
+            self.assertFalse(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        self.assertFalse(is_revoked(revoked(self.state), "a" * 32))
+        self.assertTrue(is_revoked(revoked(self.state), earlier.username))
 
     def test_the_heir_is_never_dropped(self):
         heir = User("p" * 32, "probe", None)

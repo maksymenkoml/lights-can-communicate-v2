@@ -147,15 +147,19 @@ To remove a pairing, delete the API user through the bridge (v1
 the pairings back from the snapshot. diyHue answers that delete before its
 debounced save, so the gateway first records the removed user in
 `state/hue-revoked.json` (mode 0600, SHA-256 digests of the user names, never the
-keys). Pairing removals run one at a time; when diyHue does not carry one out, its
-record is withdrawn. A new pairing that diyHue gives a recorded name (it builds Hue
-Essentials names from part of a time-based uuid) gets a fresh name before the answer.
+keys). A removal is acknowledged only once the record and its folder entry are on
+disk; otherwise the delete is refused (901, 503) and the earlier record is put back.
+Pairings and removals run one at a time; when diyHue does not carry out a removal,
+its record is withdrawn. diyHue builds user names from a time-based uuid (Hue
+Essentials names from part of one), so the gateway gives diyHue's pairing handler a
+`uuid` that never yields a recorded or existing name, before the user is added.
+While the record cannot be read, pairing is refused with 901 and status 503.
 At every start the gateway removes a recorded user that `config.yaml` or the
 snapshot still holds, and that user's rooms and scenes pass to the bridge's own
 user, as diyHue's delete passes them on. The removal of the bridge's own user is not
 recorded: that user comes back at every start. The request log masks the removed
-user, which is a key as well. When the record cannot be written, the delete gets a
-Hue error 901 with status 503, diyHue does not run it and the key stays valid. When
+user, which is a key as well. When the record cannot be written, diyHue does not run
+the delete and the key stays valid. When
 the record exists but cannot be read, the gateway does not start, the same way as a
 changed runtime (`hue-runtime.json`, exit status 78), and Light Studio shows "Hue
 bridge can't start" with the file named; repair or remove the file, then restart the

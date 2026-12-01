@@ -121,9 +121,15 @@ def fixture_request(g):
             uuid.uuid1 = real_uuid1
         (state / "response-repair.json").write_text(json.dumps(paired))
         persist(g)
+    elif phase == "pair-unreadable":
+        (state / "hue-revoked.json").write_text("not json")
+        config["config"]["linkbutton"]["lastlinkbuttonpushed"] = time.time()
+        response = client.post("/api/", json={"devicetype": "Hue#iPad"})
+        (state / "response-pair-unreadable.json").write_text(json.dumps(
+            {"status": response.status_code, "body": response.get_json()}))
     elif phase in ("revoke", "revoke-refused"):
         if phase == "revoke-refused":
-            def unwritable(*args):
+            def unwritable(*args, **kwargs):
                 raise OSError(28, "No space left on device")
             g["hue_identity"]._replace = unwritable
         # The owner removes the app's pairing; the bridge stops before diyHue's
@@ -301,6 +307,14 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.assertIn(name, again["users"])
         self.assertNotIn(user, again["users"])
         self.assertNotIn(user, self.start("again")["users"])
+
+    def test_pairing_is_refused_while_the_record_cannot_be_read(self):
+        seeded = self.start("seed")
+        paired = self.start("pair-unreadable")
+        response = json.loads((self.state / "response-pair-unreadable.json").read_text())
+        self.assertEqual(response["status"], 503)
+        self.assertEqual(response["body"][0]["error"]["type"], 901)
+        self.assertEqual(paired["users"], seeded["users"])
 
     def test_a_revocation_that_cannot_be_recorded_is_refused(self):
         seeded = self.start("seed")

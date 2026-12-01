@@ -54,7 +54,7 @@ from entertainment_stream import (  # noqa: E402
     IDENTITY_NAMESPACE,
     SLOT_CHANNELS,
 )
-from flask import abort, g, jsonify, request  # noqa: E402
+from flask import abort, g, has_request_context, jsonify, request  # noqa: E402
 from gradient_profile import configure_hue_gradient, configure_signe, validate_gradient  # noqa: E402
 from hue_names import (  # noqa: E402
     AREA_NAME,
@@ -797,6 +797,34 @@ def refuse_unsupported():
 revocation_lock = threading.Lock()
 
 
+def pairing_name_taken(name):
+    digests = g.get("pairing_digests") if has_request_context() else None
+    return name in config["apiUsers"] or (digests is not None
+                                          and hue_identity.is_revoked(digests, name))
+
+
+# A new pairing never gets the name (the key) of a removed one.
+restful.uuid = hue_identity.PairingNames(uuid, pairing_name_taken)
+
+
+@app.before_request
+def check_pairing():
+    """Hold pairings and removals apart, and pair only while the record is readable."""
+    if request.method != "POST" or request.path not in ("/api", "/api/"):
+        return None
+    revocation_lock.acquire()
+    g.revocation_lock = revocation_lock
+    digests = hue_identity.revoked(state)
+    if digests is not None:
+        g.pairing_digests = digests
+        return None
+    response = jsonify([{"error": {"type": 901, "address": "/",
+                                   "description": "The pairing removal record can't be "
+                                                  "read; pairing is off"}}])
+    response.status_code = 503
+    return response
+
+
 @app.before_request
 def record_revocation():
     """Record a pairing removal before diyHue acknowledges it (see hue_identity.revoke).
@@ -848,40 +876,14 @@ def hold_scene_power():
 
 @app.after_request
 def settle_revocation(response):
-    """Withdraw a recorded removal that diyHue did not carry out, and never let a new
-    pairing get a removed name (the name is the key the removed client still has)."""
+    """Withdraw a recorded removal that diyHue did not carry out."""
     user = g.pop("revoked_user", None)
-    if user is not None and "success" not in json.dumps(response.get_json(silent=True)):
-        if not hue_identity.unrevoke(state, user):
-            print("Hue identity: a removal diyHue refused stays recorded", file=sys.stderr)
-    if request.method == "POST" and request.path in ("/api", "/api/"):
-        renew_revoked_pairing(response)
-    return response
-
-
-def renew_revoked_pairing(response):
     answer = response.get_json(silent=True)
-    if not (isinstance(answer, list) and answer and isinstance(answer[0], dict)
-            and isinstance(answer[0].get("success"), dict)):
-        return
-    name = answer[0]["success"].get("username")
-    users = config["apiUsers"]
-    digests = hue_identity.revoked(state)
-    if not isinstance(name, str) or name not in users or not digests \
-            or not hue_identity.is_revoked(digests, name):
-        return
-    prefix = "hueess" if name.startswith("hueess") else ""
-    while True:
-        fresh = uuid.uuid4().hex
-        fresh = prefix + fresh[-26:] if prefix else fresh
-        if fresh not in users and not hue_identity.is_revoked(digests, fresh):
-            break
-    user = users.pop(name)
-    user.username = fresh
-    users[fresh] = user
-    configManager.bridgeConfig.mark_dirty("config")
-    answer[0]["success"]["username"] = fresh
-    response.set_data(json.dumps(answer))
+    succeeded = isinstance(answer, list) and any(
+        isinstance(item, dict) and "success" in item for item in answer)
+    if user is not None and not succeeded and not hue_identity.unrevoke(state, user):
+        print("Hue identity: a removal diyHue refused stays recorded", file=sys.stderr)
+    return response
 
 
 @app.teardown_request

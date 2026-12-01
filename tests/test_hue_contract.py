@@ -151,6 +151,8 @@ class ContractTests(unittest.TestCase):
             ("HueObjects/Scene.py", "Scene.save"),
             ("HueObjects/Group.py", "Group.__init__"),
             ("configManager/configHandler.py", "Config.CONFIG_FILES"),
+            # Pairing names are chosen through it, never a removed one (hue_identity).
+            ("flaskUI/restful.py", "uuid"),
         }
         self.assertEqual(sorted(required - named), [])
         # Physical output stays refused only while every protocol keeps set_light.

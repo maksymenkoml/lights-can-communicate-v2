@@ -53,6 +53,11 @@ class RefusalTests(unittest.TestCase):
             "type": 4, "address": "/lights/1/state",
             "description": "method, PUT, not available for resource, /lights/1/state"}}])
 
+    def test_the_bare_v1_root_gets_a_v1_refusal(self):
+        body, status = refusal("/api", "PATCH")
+        self.assertEqual(status, 200)
+        self.assertEqual(body[0]["error"]["type"], 4)
+
     def test_a_v2_refusal_is_405_with_hue_errors(self):
         body, status = refusal("/clip/v2/resource/scene/abc", "DELETE")
         self.assertEqual(status, 405)

@@ -64,8 +64,12 @@ def capture(config):
     }
 
 
-def _replace(path, content):
-    """Write ``content`` to ``path`` atomically and owner-only."""
+def _replace(path, content, durable=False):
+    """Write ``content`` to ``path`` atomically and owner-only.
+
+    With ``durable`` a failed folder sync raises OSError after the rename (the new
+    content is then in place but may not survive a power loss); otherwise it is noted.
+    """
     # A new, exclusive file: a link planted in the state folder is never followed.
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
@@ -88,6 +92,8 @@ def _replace(path, content):
         finally:
             os.close(folder)
     except OSError as error:
+        if durable:
+            raise
         _note(f"{path.name}: folder not synced: {type(error).__name__}")
 
 
@@ -436,9 +442,11 @@ def revoked(state):
 
 def _change(state, user, add):
     with _revocations:
+        path = Path(state) / REVOKED_FILE
         digests = revoked(state)
         if digests is None:
             return False
+        earlier = _read_bytes(path) if os.path.lexists(path) else None
         if add:
             digests.add(_digest(user.username))
         else:
@@ -448,11 +456,24 @@ def _change(state, user, add):
             return False
         content = (json.dumps({"version": VERSION, "revoked": sorted(digests)}) + "\n").encode()
         try:
-            _replace(Path(state) / REVOKED_FILE, content)
+            _replace(path, content, durable=True)
         except OSError as error:
             _note(f"revocation record not written: {type(error).__name__}")
+            _restore(path, earlier)
             return False
         return True
+
+
+def _restore(path, earlier):
+    """Put the earlier record back after a change that may not be on disk, so no
+    change is visible that the caller reported as not made."""
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+        else:
+            _replace(path, earlier)
+    except OSError as error:
+        _note(f"revocation record not restored: {type(error).__name__}")
 
 
 def revoke(state, user):
@@ -472,7 +493,7 @@ def drop_revoked(config, digests, heir):
     delete, their objects pass to ``heir``, which itself always stays. Return the
     removed user names."""
     dropped = [name for name, user in config["apiUsers"].items()
-               if user is not heir and _digest(name) in digests]
+               if user is not heir and is_revoked(digests, name)]
     users = {id(config["apiUsers"][name]) for name in dropped}
     for resource in OWNED:
         for item in config.get(resource, {}).values():
@@ -481,3 +502,25 @@ def drop_revoked(config, digests, heir):
     for name in dropped:
         del config["apiUsers"][name]
     return dropped
+
+
+class PairingNames:
+    """diyHue's ``uuid`` module for its pairing handler: ``uuid1`` never returns a
+    value whose user name (plain, or the Hue Essentials form) is ``taken``.
+
+    diyHue derives the new user name from ``uuid1`` and adds the user to the live
+    whitelist at once, so the name has to be free before that, not after.
+    """
+
+    def __init__(self, module, taken):
+        self._module = module
+        self._taken = taken
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+    def uuid1(self, *args, **kwargs):
+        value = self._module.uuid1(*args, **kwargs)
+        while self._taken(value.hex) or self._taken("hueess" + value.hex[-26:]):
+            value = self._module.uuid4()
+        return value
