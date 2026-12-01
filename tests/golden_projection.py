@@ -5,6 +5,11 @@ projection modules and writes ``tests/golden/projection-v6.json``. The fixture
 was generated from the code before the screen object and the generic per-light
 projection existed (#7). It pins those outputs; it must not be regenerated to
 make a later change pass.
+
+The inputs are old layout versions, and validating one now migrates it to the depth
+layout: Plays at depth 20, floor lamps at 30. The fixture predates depth, so
+``compute`` sets every row's ``positionCm.depth`` to 0 after validation. That makes
+this a wall-equivalence harness: a light at the wall must sync exactly as before.
 """
 
 import copy
@@ -196,6 +201,8 @@ def jsonable(value):
 def compute(case):
     """Return every pinned output for a case: ``{"layout": raw, "frames": ..., ...}``."""
     layout = validate_layout(copy.deepcopy(case["layout"]))
+    for light in layout["devices"]:
+        light["positionCm"]["depth"] = 0
     profile = sync_profile(layout)
     capture = {key: {int(c): tuple(rgb) for c, rgb in value.items()}
                for key, value in case["frames"].items()}
