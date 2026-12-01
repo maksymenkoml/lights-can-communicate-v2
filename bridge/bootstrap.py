@@ -36,6 +36,7 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 import hue_parity  # noqa: E402
+from hue_refusals import WRITES, Refusals, hue_path, refusal  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
 # with its defaults and the users come back from the snapshot.
@@ -53,7 +54,7 @@ from entertainment_stream import (  # noqa: E402
     IDENTITY_NAMESPACE,
     SLOT_CHANNELS,
 )
-from flask import abort, g, jsonify, request  # noqa: E402
+from flask import abort, g, has_request_context, jsonify, request  # noqa: E402
 from gradient_profile import configure_hue_gradient, configure_signe, validate_gradient  # noqa: E402
 from hue_names import (  # noqa: E402
     AREA_NAME,
@@ -78,7 +79,9 @@ from stream_diagnostics import StreamDiagnostics  # noqa: E402
 from virtual_lights import default_name, hue_plan, migrated_hue_slots, plan  # noqa: E402
 from virtual_lights import load as load_registry  # noqa: E402
 from virtual_lights import signature as registry_signature  # noqa: E402
+from werkzeug.exceptions import RequestEntityTooLarge  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
+from werkzeug.wsgi import ClosingIterator  # noqa: E402
 
 # The owner's time zone comes from the environment (TZ in the project file).
 timezone = os.environ.get("TZ") or "Etc/UTC"
@@ -359,6 +362,26 @@ if include_entertainment:
 if api_key not in config["apiUsers"]:
     config["apiUsers"][api_key] = ApiUser.ApiUser(
         api_key, "LightsCanCommunicateV2Probe#selftest", None)
+# A removed pairing stays removed: diyHue acknowledges a whitelist delete before its
+# debounced save, so config.yaml or the snapshot may still hold a revoked key. Its
+# objects pass to the bridge's own user, as diyHue's delete passes them on; the start
+# save below writes the files without it.
+revoked_users = hue_identity.revoked(state)
+if revoked_users is None:
+    # Without the record a removed pairing could come back from a stale config.yaml
+    # or snapshot; the bridge stays stopped, like a changed runtime, until the owner
+    # repairs or removes the file.
+    print("Hue identity: state/hue-revoked.json cannot be read; not starting",
+          file=sys.stderr)
+    report(state, ["hue-revoked.json:revocation record:unreadable"])
+    sys.exit(GUARD_EXIT)
+revoked_names = set()
+if revoked_users:
+    revoked_names = set(hue_identity.drop_revoked(config, revoked_users,
+                                                  config["apiUsers"][api_key]))
+    if revoked_names:
+        print(f"Hue identity: removed {len(revoked_names)} revoked API users",
+              file=sys.stderr)
 # With its users file lost, diyHue loaded the groups without an owner.
 if "config" in identity_lost:
     hue_identity.restore_group_owners(config, state / identity_files["groups"])
@@ -398,7 +421,9 @@ room_names = room_groups.room_names(layout_store)
 if scene_records:
     room_groups.create_missing(config, Group.Group, IDENTITY_NAMESPACE, room_group_ids,
                                room_names)
-    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene)
+    restored = hue_identity.restore_scenes(config, scene_records, Scene.Scene,
+                                           dropped=revoked_names,
+                                           heir=config["apiUsers"][api_key])
     if restored:
         print(f"Hue identity: restored {restored} scenes", file=sys.stderr)
 room_groups.apply(
@@ -740,6 +765,164 @@ def scene_power_request():
                  or request.remote_addr == "127.0.0.1"))
 
 
+# Requests outside the contract are logged as unsupported; with enforcement on, an
+# unsupported write from a Hue client gets a Hue error and never reaches diyHue.
+hue_refusals = Refusals(CONTRACT)
+hue_enforce = os.environ.get("PROBE_HUE_ENFORCE") == "true"
+
+
+def request_key():
+    parts = request.path.split("/")
+    if len(parts) > 2 and parts[1] == "api":
+        return parts[2]
+    return request.headers.get("hue-application-key")
+
+
+# Registered first: a refused write runs no other hook.
+@app.before_request
+def refuse_unsupported():
+    rule = request.url_rule.rule if request.url_rule is not None else None
+    g.hue_unsupported = not hue_refusals.supported(rule, request.method,
+                                                   request.view_args or {})
+    # A write that no route serves is refused too, but only on a Hue path; the
+    # bridge's own user is project traffic, not a Hue client.
+    if (not hue_enforce or not g.hue_unsupported or request.method not in WRITES
+            or not hue_path(request.path) or request_key() == api_key):
+        return None
+    g.hue_refused = True
+    body, status = refusal(request.path, request.method)
+    response = jsonify(body)
+    response.status_code = status
+    return response
+
+
+revocation_lock = threading.Lock()
+
+
+# A pairing body is small ({"devicetype": ..., "generateclientkey": true}).
+PAIRING_BODY_LIMIT = 64 * 1024
+
+
+def take_revocation_lock():
+    revocation_lock.acquire()
+    g.revocation_lock = revocation_lock
+
+
+def release_revocation_lock(_error=None):
+    lock = g.pop("revocation_lock", None)
+    if lock is not None:
+        lock.release()
+
+
+def restart_gateway():
+    """The disk may hold either revocation record; the start applies the one it holds
+    (the supervisor starts the gateway again). Called once the answer is sent."""
+    print("Hue identity: revocation record state unknown; restarting the gateway",
+          file=sys.stderr)
+    os._exit(75)
+
+
+RESTART_KEY = "lights_can_communicate_v2.restart_gateway"
+
+
+def request_restart():
+    # In the WSGI environment, not on a response: Flask may replace the response
+    # (an error in a later hook), the environment stays with the request.
+    request.environ[RESTART_KEY] = True
+
+
+def restart_after_response(wsgi_app):
+    """Restart the gateway once the final answer of a request that asked for it has
+    been sent and closed by the server, whatever response Flask sent."""
+    def application(environ, start_response):
+        # Flask has run every hook (and any error handling) when wsgi_app returns.
+        answer = wsgi_app(environ, start_response)
+        if environ.get(RESTART_KEY):
+            return ClosingIterator(answer, restart_gateway)
+        return answer
+    return application
+
+
+app.wsgi_app = restart_after_response(app.wsgi_app)
+
+
+def pairing_name_taken(name):
+    digests = g.get("pairing_digests") if has_request_context() else None
+    return name in config["apiUsers"] or (digests is not None
+                                          and hue_identity.is_revoked(digests, name))
+
+
+# A new pairing never gets the name (the key) of a removed one.
+restful.uuid = hue_identity.PairingNames(uuid, pairing_name_taken)
+
+
+@app.before_request
+def check_pairing():
+    """Hold pairings and removals apart, and pair only while the record is readable."""
+    if request.method != "POST" or request.path not in ("/api", "/api/"):
+        return None
+    # The bounded body is read before the lock: a client that sends it slowly, or
+    # sends too much, never holds the lock.
+    # One byte over the limit: a stream without a length stops at the bound without an
+    # error, so only a longer read shows that more was sent.
+    request.max_content_length = PAIRING_BODY_LIMIT + 1
+    try:
+        oversized = len(request.get_data(cache=True)) > PAIRING_BODY_LIMIT
+    except RequestEntityTooLarge:
+        oversized = True
+    if oversized:
+        g.body_refused = True
+        response = jsonify([{"error": {"type": 2, "address": "/",
+                                       "description": "body contains invalid json"}}])
+        response.status_code = 413
+        return response
+    take_revocation_lock()
+    digests = hue_identity.revoked(state)
+    if digests is not None:
+        g.pairing_digests = digests
+        return None
+    response = jsonify([{"error": {"type": 901, "address": "/",
+                                   "description": "The pairing removal record can't be "
+                                                  "read; pairing is off"}}])
+    response.status_code = 503
+    return response
+
+
+@app.before_request
+def record_revocation():
+    """Record a pairing removal before diyHue acknowledges it (see hue_identity.revoke).
+
+    diyHue answers a v1 whitelist delete before it saves; the record makes the removal
+    hold after a stop before that save, and after a restore from the snapshot. When
+    it cannot be written, the delete is refused and the key stays valid.
+    """
+    arguments = request.view_args or {}
+    if not (request.method == "DELETE" and arguments.get("resource") == "config"
+            and arguments.get("resourceid") == "whitelist"):
+        return None
+    # One pairing removal at a time, from the check to diyHue's answer, so a removal
+    # recorded here is the one diyHue carries out (see settle_revocation).
+    take_revocation_lock()
+    users = config["apiUsers"]
+    # Only a delete diyHue would carry out; any other gets diyHue's own answer. The
+    # bridge's own user comes back at every start, so its removal is not recorded.
+    if (arguments.get("param") not in users or arguments.get("param") == api_key
+            or (arguments.get("username") not in users and request.remote_addr != "127.0.0.1")):
+        return None
+    user = users[arguments["param"]]
+    recorded = hue_identity.revoke(state, user)
+    if recorded:
+        g.revoked_user = user
+        return None
+    if recorded is None:
+        request_restart()
+    response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
+                                   "description": "The pairing removal could not be "
+                                                  "recorded; try again"}}])
+    response.status_code = 503
+    return response
+
+
 # Registered before remember_power_state, so that the snapshot follows the wait.
 @app.before_request
 def hold_scene_power():
@@ -754,6 +937,9 @@ def hold_scene_power():
         return response
     g.scene_power_lock = scene_power_lock
     return None
+
+
+app.teardown_request(release_revocation_lock)
 
 
 @app.teardown_request
@@ -809,6 +995,8 @@ capture_normalizer = None
 capture_seeding = False
 
 
+# Registered before settle_revocation, so it runs after it (Flask runs after-request
+# hooks in reverse): the revocation lock is free again before the request is logged.
 @app.after_request
 def record_request(response):
     if request.method == "GET" and request.path.rstrip("/") == "/clip/v2/resource":
@@ -820,10 +1008,16 @@ def record_request(response):
     parts = request.path.split("/")
     if len(parts) > 2 and parts[1] == "api" and parts[2] not in ("", "config"):
         parts[2] = "<key>"
-    payload = request.get_json(silent=True)
+        # A pairing removal names the removed user, which is a key as well.
+        if parts[3:5] == ["config", "whitelist"] and len(parts) > 5 and parts[5]:
+            parts[5] = "<key>"
+    # A body refused as too large is not read again.
+    payload = None if g.get("body_refused") else request.get_json(silent=True)
+    # A refused write never reached diyHue: no power or feedback bookkeeping.
+    refused = g.get("hue_refused", False)
     if getattr(g, "scene_edited", False) and response.status_code == 200:
         configManager.bridgeConfig.save_config(backup=False, resource="scenes")
-    if power_requests is not None:
+    if power_requests is not None and not refused:
         try:
             power_requests.after_request(request.method, request.path, response.status_code,
                                          payload, response.get_json(silent=True),
@@ -834,7 +1028,7 @@ def record_request(response):
                         if request.path.startswith("/api/")
                         else jsonify({"errors": [error], "data": []}))
             response.status_code = 503
-    if power_feedback is not None:
+    if power_feedback is not None and not refused:
         power_feedback.after_request(request.method, request.path, response.status_code, payload)
     event = {
         "time": time.time(),
@@ -844,10 +1038,32 @@ def record_request(response):
         "fields": sorted(payload) if isinstance(payload, dict) else [],
         "user_agent": request.headers.get("User-Agent", ""),
     }
+    if g.get("hue_unsupported", False):
+        event["unsupported"] = True
+    if refused:
+        event["refused"] = True
     with (state / "requests.jsonl").open("a") as stream:
         stream.write(json.dumps(event) + "\n")
     if hue_capture is not None:
         capture_exchange(response, payload)
+    return response
+
+
+@app.after_request
+def settle_revocation(response):
+    """Withdraw a recorded removal that diyHue did not carry out, then free the lock."""
+    user = g.pop("revoked_user", None)
+    if user is not None:
+        answer = response.get_json(silent=True)
+        if not (isinstance(answer, list) and any(
+                isinstance(item, dict) and "success" in item for item in answer)):
+            withdrawn = hue_identity.unrevoke(state, user)
+            if withdrawn is None:
+                request_restart()
+            elif not withdrawn:
+                print("Hue identity: a removal diyHue refused stays recorded",
+                      file=sys.stderr)
+    release_revocation_lock()
     return response
 
 

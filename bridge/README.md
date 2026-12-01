@@ -98,6 +98,12 @@ Routes that a tested client uses:
 | POST | `/probe/link` | project | `tests/test_restart_recovery_bootstrap.py` |
 | GET | `/probe/status` | project | `tests/test_restart_recovery_bootstrap.py` |
 
+Requests supported on a route that is otherwise not:
+
+| Method | Request | Owner | Evidence |
+| --- | --- | --- | --- |
+| DELETE | `/api/<key>/config/whitelist/<user>` | diyhue, recorded by the project | `tests/test_hue_identity_bootstrap.py` |
+
 Other served routes pass to diyHue unchanged and are not part of the support
 claim. A served route that is missing from the contract, or a contract route that
 is no longer served, fails the isolated diyHue tests. Rows are the methods a view
@@ -138,7 +144,46 @@ kept as `state/hue-identity.prev.json`. The TLS certificate is not part of the s
 
 To remove a pairing, delete the API user through the bridge (v1
 `DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
-the pairings back from the snapshot.
+the pairings back from the snapshot. diyHue answers that delete before its
+debounced save, so the gateway first records the removed user in
+`state/hue-revoked.json` (mode 0600, SHA-256 digests of the user names, never the
+keys). A removal is acknowledged only once the record and its folder entry are on
+disk; otherwise the delete is refused (901, 503) and the earlier record is put back
+durably. When that fails too, the disk may hold either record: the delete is refused
+and the gateway restarts once the answer is sent, so the start applies the record
+the disk holds. Pairings and removals run one at a time, from the record check to
+diyHue's answer; a pairing body (at most 64 KiB, else Hue error 2 with status 413)
+is read before that, a removal's body is not read, and the request is logged after.
+When diyHue does not carry out a removal, its record is withdrawn. diyHue builds user names from a time-based uuid (Hue
+Essentials names from part of one), so the gateway gives diyHue's pairing handler a
+`uuid` that never yields a recorded or existing name, before the user is added.
+While the record cannot be read, pairing is refused with 901 and status 503.
+At every start the gateway removes a recorded user that `config.yaml` or the
+snapshot still holds, and that user's rooms and scenes pass to the bridge's own
+user, as diyHue's delete passes them on. The removal of the bridge's own user is not
+recorded: that user comes back at every start. The request log masks the removed
+user, which is a key as well. When the record cannot be written, diyHue does not run
+the delete and the key stays valid. When
+the record exists but cannot be read, the gateway does not start, the same way as a
+changed runtime (`hue-runtime.json`, exit status 78), and Light Studio shows "Hue
+bridge can't start" with the file named; repair or remove the file, then restart the
+container.
+
+### Refusals
+
+Every request that the contract does not support (no supported route and no
+supported request above) is logged in `state/requests.jsonl` with
+`"unsupported": true` and, by default, passes to diyHue as before. With
+`gateway.hue_enforce` on in `core.json`, an unsupported write (`PUT`, `POST`,
+`DELETE`, `PATCH`) from a Hue client on a Hue path (`/api`, `/clip/v2/`), also one
+that no route serves, gets a Hue error instead and never reaches diyHue: on
+v1 an error list with type 4 and the address without the key, on v2 status 405
+with `errors`. The log marks it `"refused": true`. Reads always pass. Requests with
+the bridge's own key are project traffic and are never refused.
+
+Keep enforcement off until an owner capture session and a period of observe logs
+show which writes the Hue app and the Sync Box send; those become supported (with
+evidence) first.
 
 ### Parity suite
 

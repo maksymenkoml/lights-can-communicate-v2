@@ -107,6 +107,19 @@ class ManagedServiceTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             load_config(self.config_path)
 
+    def test_hue_refusals_are_observed_unless_the_project_file_enforces_them(self):
+        # Enforcement waits for the owner capture session and observe logs.
+        self.assertEqual(load_config(self.config_path).gateway.environment()["PROBE_HUE_ENFORCE"],
+                         "false")
+        self.value["gateway"]["hue_enforce"] = True
+        self.save()
+        self.assertEqual(load_config(self.config_path).gateway.environment()["PROBE_HUE_ENFORCE"],
+                         "true")
+        self.value["gateway"]["hue_enforce"] = 1
+        self.save()
+        with self.assertRaises(ConfigError):
+            load_config(self.config_path)
+
     def test_arguments_pass_registry(self):
         config = load_config(self.config_path)
         arguments = config.arguments()

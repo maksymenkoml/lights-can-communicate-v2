@@ -11,6 +11,7 @@ groups, the Entertainment area and the light ids already come from project state
 """
 
 import copy
+import hashlib
 import json
 import os
 import stat
@@ -23,6 +24,13 @@ from pathlib import Path
 SNAPSHOT_FILE = "hue-identity.json"
 # The snapshot as it was before a start that found lost diyHue files.
 PREVIOUS_FILE = "hue-identity.prev.json"
+# Revoked API users, as SHA-256 digests of their user names (the keys clients present):
+# the record of a whitelist delete that holds even when diyHue's config.yaml or the
+# snapshot still has the user. The pairing flow never issues a recorded name again.
+REVOKED_FILE = "hue-revoked.json"
+REVOKED_LIMIT = 10000
+# diyHue's own list of resources whose objects a deleted user's ownership passes from.
+OWNED = ("lights", "groups", "scenes", "rules", "resourcelinks", "schedules", "sensors")
 VERSION = 1
 LIMIT = 4 * 1024 * 1024
 # The saves that can change users ("config") or scenes.
@@ -56,8 +64,16 @@ def capture(config):
     }
 
 
-def _replace(path, content):
-    """Write ``content`` to ``path`` atomically and owner-only."""
+class NotDurable(OSError):
+    """The new content is in place, but its folder entry may not survive a power loss."""
+
+
+def _replace(path, content, durable=False):
+    """Write ``content`` to ``path`` atomically and owner-only.
+
+    With ``durable`` a failed folder sync raises NotDurable after the rename;
+    otherwise it is noted. Any other OSError means the file was not changed.
+    """
     # A new, exclusive file: a link planted in the state folder is never followed.
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
@@ -70,6 +86,15 @@ def _replace(path, content):
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    # The rename itself survives a power loss only once the folder is on disk. The
+    # new file is already in place, so a failure here is only noted: the write
+    # stands for every later read.
+    try:
+        _sync_folder(path.parent)
+    except OSError as error:
+        if durable:
+            raise NotDurable(*error.args) from error
+        _note(f"{path.name}: folder not synced: {type(error).__name__}")
 
 
 def write(state, snapshot):
@@ -286,11 +311,12 @@ def restore_users(config, snapshot, api_user):
     return added
 
 
-def restore_scenes(config, records, scene):
+def restore_scenes(config, records, scene, dropped=(), heir=None):
     """Add the scenes of ``records`` (``{id: record}``) that diyHue lacks, the way its
     loader does; return how many were added.
 
-    A scene whose group or owner is gone is skipped, as diyHue skips it.
+    A scene whose group or owner is gone is skipped, as diyHue skips it; one whose
+    owner was revoked at this start (its name is in ``dropped``) passes to ``heir``.
     """
     added = 0
     for scene_id, record in records.items():
@@ -308,9 +334,12 @@ def restore_scenes(config, records, scene):
             else:
                 data["lights"] = [weakref.ref(config["lights"][light])
                                   for light in data["lights"] if light in config["lights"]]
-            if data["owner"] not in config["apiUsers"]:
+            if data["owner"] in config["apiUsers"]:
+                data["owner"] = config["apiUsers"][data["owner"]]
+            elif heir is not None and data["owner"] in dropped:
+                data["owner"] = heir
+            else:
                 continue
-            data["owner"] = config["apiUsers"][data["owner"]]
             restored = scene(data)
             for light, light_state in data["lightstates"].items():
                 if light in config["lights"]:
@@ -378,3 +407,139 @@ def install(bridge_config, state):
         return original(backup=backup, resource=resource, blocking=blocking)
 
     bridge_config.save_config = save_config
+
+
+_revocations = threading.Lock()
+
+
+def _digest(username):
+    return hashlib.sha256(username.encode()).hexdigest()
+
+
+def is_revoked(digests, username):
+    """Whether ``username`` is in the record's ``digests``."""
+    return _digest(username) in digests
+
+
+def revoked(state):
+    """The digests of revoked API users; an empty set without a record, None when the
+    record exists but cannot be read (it is kept for the owner to inspect)."""
+    return _read_record(Path(state) / REVOKED_FILE)[0]
+
+
+def _read_record(path):
+    """``(digests, content)``: the content is None when there is no record, and the
+    digests are None when the record cannot be read."""
+    if not os.path.lexists(path):
+        return set(), None
+    content = _read_bytes(path)
+    try:
+        data = json.loads(content) if content is not None else None
+    except (ValueError, RecursionError):
+        data = None
+    if (not isinstance(data, dict) or data.get("version") != VERSION
+            or not isinstance(data.get("revoked"), list)
+            or not all(isinstance(item, str) and len(item) == 64 for item in data["revoked"])):
+        _note("revocation record unreadable")
+        return None, content
+    return set(data["revoked"]), content
+
+
+def _change(state, user, add):
+    """True when the change is on disk; False when the record is unchanged; None when
+    neither the change nor the earlier record could be made durable."""
+    with _revocations:
+        path = Path(state) / REVOKED_FILE
+        digests, earlier = _read_record(path)
+        if digests is None:
+            return False
+        if add:
+            digests.add(_digest(user.username))
+        else:
+            digests.discard(_digest(user.username))
+        if len(digests) > REVOKED_LIMIT:
+            _note("revocation not recorded: over the record limit")
+            return False
+        content = (json.dumps({"version": VERSION, "revoked": sorted(digests)}) + "\n").encode()
+        try:
+            _replace(path, content, durable=True)
+        except NotDurable:
+            _note("revocation record not on disk; putting the earlier one back")
+            return False if _restore(path, earlier) else None
+        except OSError as error:
+            _note(f"revocation record not written: {type(error).__name__}")
+            return False
+        return True
+
+
+def _sync_folder(folder):
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def _restore(path, earlier):
+    """Put the earlier record back durably; False when that fails too."""
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+            _sync_folder(path.parent)
+        else:
+            _replace(path, earlier, durable=True)
+    except OSError as error:
+        _note(f"revocation record not restored: {type(error).__name__}")
+        return False
+    return True
+
+
+def revoke(state, user):
+    """Record the API ``user`` as revoked before diyHue deletes it; False when the
+    record is unchanged (not written, or an existing record cannot be read), None when
+    the disk may hold either record."""
+    return _change(state, user, True)
+
+
+def unrevoke(state, user):
+    """Withdraw the record of ``user`` after diyHue did not delete it; the result is
+    as for ``revoke``."""
+    return _change(state, user, False)
+
+
+def drop_revoked(config, digests, heir):
+    """Remove the API users whose digest is in ``digests``; like diyHue's whitelist
+    delete, their objects pass to ``heir``, which itself always stays. Return the
+    removed user names."""
+    dropped = [name for name, user in config["apiUsers"].items()
+               if user is not heir and is_revoked(digests, name)]
+    users = {id(config["apiUsers"][name]) for name in dropped}
+    for resource in OWNED:
+        for item in config.get(resource, {}).values():
+            if id(getattr(item, "owner", None)) in users:
+                item.owner = heir
+    for name in dropped:
+        del config["apiUsers"][name]
+    return dropped
+
+
+class PairingNames:
+    """diyHue's ``uuid`` module for its pairing handler: ``uuid1`` never returns a
+    value whose user name (plain, or the Hue Essentials form) is ``taken``.
+
+    diyHue derives the new user name from ``uuid1`` and adds the user to the live
+    whitelist at once, so the name has to be free before that, not after.
+    """
+
+    def __init__(self, module, taken):
+        self._module = module
+        self._taken = taken
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+    def uuid1(self, *args, **kwargs):
+        value = self._module.uuid1(*args, **kwargs)
+        while self._taken(value.hex) or self._taken("hueess" + value.hex[-26:]):
+            value = self._module.uuid4()
+        return value

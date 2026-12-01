@@ -102,6 +102,9 @@ class GatewayConfig:
     gradient: bool = False
     # Records Hue client requests for the parity suite; on for one owner session only.
     hue_capture: bool = False
+    # Refuses Hue client writes outside the contract; off (observe only) until the
+    # owner capture session shows which writes real clients send.
+    hue_enforce: bool = False
     timezone: str = DEFAULT_TIMEZONE
 
     def environment(self, config_path="/opt/hue-emulator/config"):
@@ -120,6 +123,7 @@ class GatewayConfig:
             "PROBE_ENTERTAINMENT": flag[self.entertainment],
             "PROBE_GOVEE_GRADIENT": flag[self.gradient],
             "PROBE_HUE_CAPTURE": flag[self.hue_capture],
+            "PROBE_HUE_ENFORCE": flag[self.hue_enforce],
         }
 
 
@@ -176,7 +180,8 @@ def _setup(value):
 
 
 def _gateway(value, adapter_host, adapter_port):
-    flags = ("live_output", "hue_strip", "hue_play", "entertainment", "gradient", "hue_capture")
+    flags = ("live_output", "hue_strip", "hue_play", "entertainment", "gradient", "hue_capture",
+             "hue_enforce")
     _fields(value, {"lan_ip", "mac"}, {"adapter_url", "timezone", *flags}, "gateway")
     for field in flags:
         if type(value.get(field, False)) is not bool:

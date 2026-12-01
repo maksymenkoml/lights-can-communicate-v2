@@ -211,7 +211,9 @@ and the optional `"setup": {"port": 19881}` (`setup.bind` may only be
 `http://<core address>:<adapter port>`). `entertainment` requires `hue_strip`
 and `hue_play`: Desk Entertainment uses all six virtual lights. `hue_capture`
 (default `false`) records normalized Hue client exchanges for the parity suite
-(see `bridge/README.md`); turn it on for one session only.
+(see `bridge/README.md`); turn it on for one session only. `hue_enforce`
+(default `false`) refuses Hue client writes outside the contract; keep it off
+until the observe logs show which writes the clients send (see `bridge/README.md`).
 
 `adapter.power_authority` selects who owns Govee power: `owner` (the remote
 heartbeat of the legacy Homebridge overlay; the default when the field is

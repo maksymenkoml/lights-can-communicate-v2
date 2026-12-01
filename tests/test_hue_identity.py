@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import weakref
 from pathlib import Path
 
@@ -15,10 +16,13 @@ sys.path.insert(0, str(ROOT / "bridge"))
 
 import hue_identity  # noqa: E402
 from hue_identity import (  # noqa: E402
+    REVOKED_FILE,
     SNAPSHOT_FILE,
     capture,
+    drop_revoked,
     group_id,
     install,
+    is_revoked,
     keep_previous,
     lost,
     lost_users,
@@ -26,8 +30,11 @@ from hue_identity import (  # noqa: E402
     restore_group_owners,
     restore_scenes,
     restore_users,
+    revoke,
+    revoked,
     saved_scenes,
     set_aside_unloadable_settings,
+    unrevoke,
     write,
 )
 
@@ -336,6 +343,14 @@ class RestoreTests(unittest.TestCase):
         self.assertIs(config["scenes"]["5"], kept)
         self.assertEqual(sorted(config["scenes"]), ["5", "8", "9"])
 
+    def test_a_scene_of_a_revoked_user_comes_back_owned_by_the_heir(self):
+        heir = User("probe", "selftest", None)
+        config = diyhue(users=[heir])
+        added = restore_scenes(config, {"5": GROUP_SCENE}, Scene,
+                               dropped={"app-user"}, heir=heir)
+        self.assertEqual(added, 1)
+        self.assertIs(config["scenes"]["5"].data["owner"], heir)
+
     def test_group_owners_lost_with_the_users_file_get_a_user_again(self):
         # diyHue loads groups with owner None when it has no users; saving them fails.
         config = diyhue(users=[User("probe", "selftest", None), User("app-user", **USER)])
@@ -379,6 +394,140 @@ class RestoreTests(unittest.TestCase):
             "7": {**GROUP_SCENE, "name": "odd"}}, Picky)
         self.assertEqual(added, 1)
         self.assertEqual(sorted(config["scenes"]), ["6"])
+
+
+class Owned:
+    def __init__(self, owner):
+        self.owner = owner
+
+
+class RevocationTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="tmp_revoked-")
+        self.state = Path(self.folder.name)
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_a_revocation_is_recorded_as_a_digest_only(self):
+        self.assertEqual(revoked(self.state), set())
+        self.assertTrue(revoke(self.state, User("a" * 32, "Hue#iPhone", "AB" * 16)))
+        self.assertTrue(revoke(self.state, User("hueess-key", "Hue Essentials", None)))
+        path = self.state / REVOKED_FILE
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertNotIn("a" * 32, path.read_text())
+        self.assertNotIn("hueess-key", path.read_text())
+        self.assertEqual(len(revoked(self.state)), 2)
+        self.assertTrue(revoke(self.state, User("a" * 32, "Hue#iPhone", "AB" * 16)))
+        self.assertEqual(len(revoked(self.state)), 2)
+
+    def test_a_failed_write_reports_the_revocation_as_not_recorded(self):
+        with unittest.mock.patch("hue_identity._replace", side_effect=OSError(28, "No space")):
+            self.assertFalse(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        self.assertEqual(revoked(self.state), set())
+
+    def test_an_unreadable_record_is_kept_and_refuses_new_revocations(self):
+        path = self.state / REVOKED_FILE
+        path.write_text("not json")
+        self.assertIsNone(revoked(self.state))
+        self.assertFalse(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        self.assertEqual(path.read_text(), "not json")
+
+    def test_a_revoked_name_stays_revoked_whatever_its_record_says(self):
+        # The name is the key a client presents; the pairing flow never issues a
+        # revoked name again (see is_revoked).
+        old = User("hueess" + "c" * 26, "Hue Essentials", None, create_date="2026-11-30T10:00:00")
+        self.assertTrue(revoke(self.state, old))
+        self.assertTrue(is_revoked(revoked(self.state), old.username))
+        self.assertFalse(is_revoked(revoked(self.state), "d" * 32))
+        same = User(old.username, "Hue Essentials", None, create_date="2026-11-30T10:05:00")
+        heir = User("p" * 32, "probe", None)
+        config = diyhue(users=[same, heir])
+        self.assertEqual(drop_revoked(config, revoked(self.state), heir), [old.username])
+
+    def test_a_revocation_can_be_withdrawn_when_diyhue_did_not_delete(self):
+        app, other = User("a" * 32, "Hue#iPhone", None), User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, app))
+        self.assertTrue(revoke(self.state, other))
+        self.assertTrue(unrevoke(self.state, app))
+        self.assertFalse(is_revoked(revoked(self.state), app.username))
+        self.assertTrue(is_revoked(revoked(self.state), other.username))
+
+    def folder_sync_failing(self, times):
+        real, failures = os.fsync, []
+
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode) and len(failures) < times:
+                failures.append(fd)
+                raise OSError(5, "I/O error")
+            return real(fd)
+
+        return unittest.mock.patch("hue_identity.os.fsync", side_effect=fsync)
+
+    def test_a_revocation_that_does_not_reach_the_disk_is_refused_and_rolled_back(self):
+        # Without the folder sync the rename may not survive a power loss, so the
+        # removal is not acknowledged; the earlier record is put back durably.
+        earlier = User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, earlier))
+        with self.folder_sync_failing(1):
+            self.assertIs(revoke(self.state, User("a" * 32, "Hue#iPhone", None)), False)
+        self.assertFalse(is_revoked(revoked(self.state), "a" * 32))
+        self.assertTrue(is_revoked(revoked(self.state), earlier.username))
+
+    def test_a_rollback_that_does_not_reach_the_disk_is_indeterminate(self):
+        with self.folder_sync_failing(2):
+            self.assertIsNone(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+
+    def test_a_failure_before_the_rename_leaves_the_record_untouched(self):
+        earlier = User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, earlier))
+        kept = (self.state / REVOKED_FILE).read_bytes()
+        real = hue_identity._read_bytes
+        calls = []
+
+        def read_once(path):
+            calls.append(path)
+            return real(path) if len(calls) == 1 else None
+
+        with unittest.mock.patch("hue_identity._read_bytes", side_effect=read_once), \
+                unittest.mock.patch("hue_identity.tempfile.mkstemp",
+                                    side_effect=OSError(28, "No space")):
+            self.assertIs(revoke(self.state, User("a" * 32, "Hue#iPhone", None)), False)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((self.state / REVOKED_FILE).read_bytes(), kept)
+
+    def test_the_heir_is_never_dropped(self):
+        heir = User("p" * 32, "probe", None)
+        self.assertTrue(revoke(self.state, heir))
+        config = diyhue(users=[heir])
+        self.assertEqual(drop_revoked(config, revoked(self.state), heir), [])
+        self.assertIs(config["apiUsers"][heir.username], heir)
+
+    def test_the_record_and_its_folder_entry_reach_the_disk(self):
+        synced = []
+        real = os.fsync
+        with unittest.mock.patch("hue_identity.os.fsync",
+                                 side_effect=lambda fd: synced.append(
+                                     stat.S_ISDIR(os.fstat(fd).st_mode)) or real(fd)):
+            self.assertTrue(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        self.assertEqual(synced, [False, True])
+
+    def test_revoked_users_leave_and_their_objects_pass_to_the_heir(self):
+        app, kept, heir = User("a" * 32, "Hue#iPhone", "AB" * 16), User("b" * 32, "Sync", None), \
+            User("c" * 32, "probe", None)
+        config = diyhue(users=[app, kept, heir])
+        scene, other = Owned(app), Owned(kept)
+        config["scenes"] = {"s1": scene, "s2": other}
+        config["groups"]["1"].owner = app
+        config["groups"]["0"].owner = kept
+        self.assertTrue(revoke(self.state, app))
+        dropped = drop_revoked(config, revoked(self.state), heir)
+        self.assertEqual(dropped, [app.username])
+        self.assertEqual(sorted(config["apiUsers"]), [kept.username, heir.username])
+        self.assertIs(scene.owner, heir)
+        self.assertIs(config["groups"]["1"].owner, heir)
+        self.assertIs(other.owner, kept)
+        self.assertIs(config["groups"]["0"].owner, kept)
 
 
 class Bridge:

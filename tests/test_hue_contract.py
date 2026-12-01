@@ -151,6 +151,8 @@ class ContractTests(unittest.TestCase):
             ("HueObjects/Scene.py", "Scene.save"),
             ("HueObjects/Group.py", "Group.__init__"),
             ("configManager/configHandler.py", "Config.CONFIG_FILES"),
+            # Pairing names are chosen through it, never a removed one (hue_identity).
+            ("flaskUI/restful.py", "uuid"),
         }
         self.assertEqual(sorted(required - named), [])
         # Physical output stays refused only while every protocol keeps set_light.
@@ -175,6 +177,18 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(route["write"], route["method"] in WRITES)
                 self.assertNotIn((route["rule"], route["method"]), seen)
                 seen.add((route["rule"], route["method"]))
+
+    def test_supported_requests_narrow_a_served_unsupported_route(self):
+        routes = {(route["rule"], route["method"]): route for route in CONTRACT["routes"]}
+        readme = (ROOT / "bridge/README.md").read_text()
+        self.assertTrue(CONTRACT["supported_requests"])
+        for item in CONTRACT["supported_requests"]:
+            with self.subTest(rule=item["rule"], method=item["method"]):
+                route = routes[(item["rule"], item["method"])]
+                self.assertFalse(route["supported"])
+                self.assertTrue(item["view_args"])
+                self.assertTrue((ROOT / item["evidence"]).is_file(), item["evidence"])
+                self.assertIn(f"| {item['method']} | `{item['path']}` |", readme)
 
     def test_only_framework_methods_are_left_out(self):
         class Rule:
