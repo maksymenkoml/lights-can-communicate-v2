@@ -1287,20 +1287,99 @@ function animateRays(prev){
   host.append(el);setTimeout(()=>el.remove(),RAY_MS-(now-g.dead)+20);
  });
 }
-// The stage fits every object where it is drawn, from the highest top to the floor in front
-// of the deepest object (the seat, a light, the front edge of a piece) and the labels below.
-function updateStageViewport(){
- if(drag)return;
+// ------------------------------------------------------------ pan and zoom --
+// The owner's view of the room: a zoom from 1 (the whole room) to 4 and the scene point in
+// the middle of the stage. The page opens on the desk; once the room's layout is known the
+// view is the owner's: edits and layouts saved elsewhere keep it.
+const ZOOM_MIN=1,ZOOM_MAX=4,ZOOM_STEP=1.4,ZOOM_MS=200,CLICK_SLOP_PX=4;
+let stageView=null,viewKept=false,viewRun=null,viewFrame=0,pan=null,pinch=null;
+const touches=new Map();
+// The whole room: the wall to the ceiling, the floor to the room's front across its width and
+// both side walls, with a margin, widened to the stage's shape so that 1x fills the stage.
+function roomBox(){
+ const pad=30,front=[camera.at(-X_LIMIT,0,ROOM_DEPTH),camera.at(X_LIMIT,0,ROOM_DEPTH)],top=Math.min(camera.at(0,ROOM_HEIGHT,0).y,camera.at(0,ROOM_HEIGHT,ROOM_DEPTH).y);
+ const box={x:front[0].x-pad,y:top-pad,w:front[1].x-front[0].x+2*pad,h:front[0].y-top+2*pad};
+ const r=$('#stage').getBoundingClientRect(),ratio=r.width>0&&r.height>0?r.width/r.height:0;
+ if(ratio&&box.w/box.h<ratio){const w=box.h*ratio;box.x-=(w-box.w)/2;box.w=w}
+ else if(ratio){const h=box.w/ratio;box.y-=(h-box.h)/2;box.h=h}
+ return box;
+}
+// The desk view fits every object where it is drawn, from the highest top to the floor in
+// front of the deepest object (the seat, a light, the front edge of a piece) and the labels below.
+function deskBox(){
  const g=sceneGeometry(),lit=activeLamps(),cabinets=environment.cabinets??[],far=x=>Math.abs(x-CAMERA_X),seat=environment.display?environment.seat:null;
  const front=p=>(p.depth??0)+(p.deep??0),desk=deskPiece(),pieces=[desk,...cabinets].filter(Boolean);
  const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.vertical?65:35;
  const top=Math.min(90,environment.display?g.cy-g.mh/2-28:90,...lit.map(l=>{const o=lampOrigin(l);return o.base-lift(l)*o.k}),...cabinets.map(c=>camera.at(c.x,c.height,c.depth??0).y-50));
- // Widen the room symmetrically so a lamp placed far from the desk stays visible.
+ // Widen the view symmetrically so a lamp placed far from the desk stays visible.
  const reach=Math.max(500,...lit.map(l=>{const f=lampFrame(l);return far(f.x)+90*f.k}),environment.display?far(g.cx)+g.mw/2+90:0,
   ...pieces.map(p=>Math.max(...[-1,1].map(side=>far(camera.at(p.x+side*p.width/2,0,front(p)).x)))+90),seat?far(camera.at(seat.x,0,seat.d).x)+100*camera.scale(seat.d)+90:0);
  const deepest=Math.max(0,...lit.map(l=>l.d||0),...pieces.map(front),seat?seat.d:0);
  const bottom=Math.max(830,camera.at(0,0,deepest).y+90);
- $('#stage').setAttribute('viewBox',(500-reach)+' '+top+' '+(2*reach)+' '+(bottom-top));
+ return {x:CAMERA_X-reach,y:top,w:2*reach,h:bottom-top};
+}
+// A zoomed view shows the room box divided by the zoom; it never leaves the room box.
+function clampView(v,room=roomBox()){
+ const z=clamp(v.z,ZOOM_MIN,ZOOM_MAX),w=room.w/z/2,h=room.h/z/2;
+ return {z,cx:clamp(v.cx,room.x+w,room.x+room.w-w),cy:clamp(v.cy,room.y+h,room.y+room.h-h)};
+}
+function wholeView(room=roomBox()){return {z:1,cx:room.x+room.w/2,cy:room.y+room.h/2}}
+function deskView(room=roomBox()){const f=deskBox();return clampView({z:Math.min(room.w/f.w,room.h/f.h),cx:f.x+f.w/2,cy:f.y+f.h/2},room)}
+function updateStageViewport(){
+ const room=roomBox();stageView=stageView&&(viewKept||drag)?clampView(stageView,room):deskView(room);
+ const w=room.w/stageView.z,h=room.h/stageView.z;
+ $('#stage').setAttribute('viewBox',[stageView.cx-w/2,stageView.cy-h/2,w,h].map(num).join(' '));
+ $('#zoom-in').disabled=stageView.z>=ZOOM_MAX-1e-6;$('#zoom-out').disabled=stageView.z<=ZOOM_MIN+1e-6;
+}
+// The view the room's layout opened on stays until the owner moves it (another room opens on its desk).
+function keepView(){if(stageView)viewKept=true}
+function releaseView(){viewKept=false;viewRun=null}
+// A new view is drawn at once; labels are drawn again at their type size on the next frame
+// (within 0.1 %, so a zoom never leaves them a little off).
+function setView(v,now=false){
+ viewKept=true;stageView=clampView(v);updateStageViewport();
+ const relabel=()=>{viewFrame=0;rescaleLabels(.001);placeOpenMenu()};
+ if(now)relabel();else if(!viewFrame)viewFrame=requestAnimationFrame(relabel);
+}
+function zoomAt(p,z){const z2=clamp(z,ZOOM_MIN,ZOOM_MAX),s=stageView.z/z2;setView({z:z2,cx:p.x+(stageView.cx-p.x)*s,cy:p.y+(stageView.cy-p.y)*s})}
+// Buttons, keys and the double click move the view in 200 ms (at once with reduced motion).
+function animateView(target){
+ target=clampView(target);
+ if(reduceMotion()){viewRun=null;setView(target,true);return}
+ const from={...stageView},start=performance.now(),run={target};viewRun=run;viewKept=true;
+ const step=now=>{
+  if(viewRun!==run)return;
+  const t=Math.min(1,Math.max(0,now-start)/ZOOM_MS),e=1-(1-t)**3,mix=k=>from[k]+(target[k]-from[k])*e;
+  setView(t<1?{z:mix('z'),cx:mix('cx'),cy:mix('cy')}:target,true);
+  if(t<1)requestAnimationFrame(step);else viewRun=null;
+ };
+ requestAnimationFrame(step);
+}
+// A step during an animation goes on from where the animation is heading, so two quick
+// presses zoom twice.
+const viewGoal=()=>viewRun?.target??stageView;
+function zoomStep(f){const v=viewGoal();animateView({...v,z:v.z*f})}
+function toggleWholeRoom(){animateView(viewGoal().z>1.05?wholeView():deskView())}
+function zoomAction(a){if(!stageView||cal)return;if(a==='in')zoomStep(ZOOM_STEP);else if(a==='out')zoomStep(1/ZOOM_STEP);else toggleWholeRoom()}
+function zoomKey(e){
+ if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches?.('input,textarea,select'))return false;
+ const a=e.key==='+'||e.key==='='?'in':e.key==='-'||e.key==='_'?'out':e.key==='0'?'whole':null;
+ if(!a)return false;e.preventDefault();zoomAction(a);return true;
+}
+// A press on empty space pans once the pointer moves more than 4 px; a shorter move is a click.
+function startPan(e,deselects){
+ viewRun=null;pan={id:e.pointerId,x:e.clientX,y:e.clientY,from:{...stageView},unit:stageUnit(),moved:false,deselects};
+ stage.setPointerCapture?.(e.pointerId);stage.focus({preventScroll:true});
+}
+function movePan(e){
+ const dx=e.clientX-pan.x,dy=e.clientY-pan.y;
+ if(!pan.moved&&Math.hypot(dx,dy)<=CLICK_SLOP_PX)return;
+ if(!pan.moved){pan.moved=true;$('#app').classList.add('panning');showHover(null)}
+ setView({z:pan.from.z,cx:pan.from.cx-dx*pan.unit,cy:pan.from.cy-dy*pan.unit});
+}
+function endPan(click){
+ const p=pan;pan=null;$('#app').classList.remove('panning');
+ if(p.moved)skipClick=true;else if(click&&p.deselects)deselect();
 }
 function syncScreenAxis(){const g=sceneGeometry(),stage=$('#stage'),ax=stage.querySelector('.axis'),need=!!selected&&Math.abs(g.ax-500)>1,d='M'+g.ax+' 170V740';if(!need){ax?.remove();return}if(ax){ax.setAttribute('d',d);return}const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('class','axis');p.setAttribute('d',d);stage.querySelector('.desk-axis')?.after(p)}
 function refreshHandles(washes=true){syncScreenAxis();const old=$('#stage').querySelector('.handles'),box=document.createElementNS('http://www.w3.org/2000/svg','g');box.innerHTML=handlesSvg(sceneGeometry());const fresh=box.firstElementChild;if(old&&fresh)old.replaceWith(fresh);else if(fresh)$('#stage').append(fresh);else old?.remove();if(washes)syncWashes()}
@@ -1937,10 +2016,11 @@ window.addEventListener('pagehide',()=>{if(cal?.mode==='test')calPost('/api/cali
 // A resized scene moves the object; the card follows it.
 window.addEventListener('resize',placeOpenMenu);
 // A new window size changes the scene scale: labels are drawn again at their type size.
-function rescaleLabels(){if(!drag&&Math.abs(stageUnit()/labelUnit-1)>.01)renderScene()}
-if(typeof ResizeObserver==='function')new ResizeObserver(()=>{rescaleLabels();placeOpenMenu()}).observe($('#stage'));
-// A double click on a lamp opens its card.
+function rescaleLabels(tolerance=.01){if(!drag&&Math.abs(stageUnit()/labelUnit-1)>tolerance)renderScene()}
+if(typeof ResizeObserver==='function')new ResizeObserver(()=>{updateStageViewport();rescaleLabels();placeOpenMenu()}).observe($('#stage'));
+// A double click on a lamp opens its card; on empty space it shows the whole room or the desk.
 $('#stage').addEventListener('dblclick',e=>{
+ if(!e.target.closest('[data-lamp],[data-ghost],[data-select],[data-handle],[data-edit],.obj-chip')){if(!pendingDevice)zoomAction('whole');return}
  const id=lampIdOf(e.target);if(!id||cal||menuOpen)return;
  requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
 });
@@ -2530,13 +2610,14 @@ async function connectLayout(retried=false){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
   }
-  serverReady=true;offlineNotice=false;
+  serverReady=true;offlineNotice=false;keepView();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
  }catch{
   if(generation!==roomGeneration)return;
   // Without the room list the page edits one room, which has Sync.
   if(!roomsKnown){roomsKnown=true;followSync()}
+  keepView();
   serverReady=false;setDraftState('error');if(!offlineNotice)tell('Light Studio server is unavailable. The layout is kept in this browser.');offlineNotice=true;
   clearTimeout(retryTimer);retryTimer=setTimeout(connectLayout,RETRY_MS);
  }
@@ -2703,6 +2784,39 @@ stage.addEventListener('pointerdown',event=>{
  event.preventDefault();event.stopImmediatePropagation();skipClick=true;placeDevice(pendingDevice,placementPosition(event));
 },true);
 stage.addEventListener('pointerdown',()=>showHover(null),true);
+// Two fingers pinch the room around their middle. A press that becomes a pinch moves no object.
+const touchPair=()=>{const [a,b]=[...touches.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)||1}};
+stage.addEventListener('pointerdown',e=>{
+ if(e.pointerType!=='touch')return;
+ touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(touches.size!==2||!stageView)return;
+ e.preventDefault();e.stopImmediatePropagation();skipClick=true;
+ if(pan){pan=null;$('#app').classList.remove('panning')}
+ if(drag){const before=drag.before;drag=null;restore(before);endDragView()}
+ viewRun=null;pinch=touchPair();stage.setPointerCapture?.(e.pointerId);
+},true);
+stage.addEventListener('pointermove',e=>{
+ if(!touches.has(e.pointerId))return;
+ touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(!pinch||touches.size<2)return;
+ e.stopImmediatePropagation();
+ const next=touchPair();
+ zoomAt(point({clientX:pinch.x,clientY:pinch.y}),stageView.z*next.d/pinch.d);
+ const u=stageUnit();setView({...stageView,cx:stageView.cx-(next.x-pinch.x)*u,cy:stageView.cy-(next.y-pinch.y)*u});
+ pinch=next;
+},true);
+const dropTouch=e=>{touches.delete(e.pointerId);if(pinch&&touches.size<2)pinch=null};
+document.addEventListener('pointerup',dropTouch,true);document.addEventListener('pointercancel',dropTouch,true);
+// The wheel and a trackpad pinch (ctrl + wheel) zoom around the pointer; a two-finger
+// trackpad scroll pans.
+stage.addEventListener('wheel',e=>{
+ if(!stageView||cal||editingLabel)return;
+ e.preventDefault();if(drag||pinch)return;viewRun=null;
+ const line=e.deltaMode===1,dy=(e.deltaY||0)*(line?16:1),dx=(e.deltaX||0)*(line?16:1);
+ const mouse=line||!e.ctrlKey&&dx===0&&Math.abs(dy)>=100&&Number.isInteger(dy);
+ if(e.ctrlKey||mouse){zoomAt(point(e),stageView.z*Math.exp(-dy*(e.ctrlKey?.012:.0015)));return}
+ const u=stageUnit();setView({...stageView,cx:stageView.cx+dx*u,cy:stageView.cy+dy*u});
+},{passive:false});
 stage.addEventListener('pointerdown',e=>{
  // The power mark of an off lamp is a button: its press neither selects nor drags the
  // lamp, and its click (below) switches the lamp on.
@@ -2713,10 +2827,10 @@ stage.addEventListener('pointerdown',e=>{
  const grip=e.target.closest('[data-handle]');
  // The lamp card stays open until its chip or Esc closes it: a stray click must not lose
  // a setting. Another lamp takes the card over, except during a calibration.
- if(menuOpen&&!grip&&!keepsCard(e)){e.preventDefault();skipClick=true;return}
+ if(menuOpen&&!grip&&!keepsCard(e)){e.preventDefault();skipClick=true;if(!lampIdOf(e.target)&&!e.target.closest('[data-select]'))startPan(e,false);return}
  if(grip){e.preventDefault();skipClick=true;drag={handle:grip.dataset.handle,before:snapshot(),moved:false};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);return}
  const node=e.target.closest(LAMP_NODES)||e.target.closest('[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group');
- if(!node){if(e.target.closest('[data-select]'))return;deselect();return}
+ if(!node){if(e.target.closest('[data-select]'))return;startPan(e,true);return}
  const card=boxCard==='info';
  selected=node.dataset.select||node.dataset.lamp||node.dataset.ghost;
  const l=movableFixture();if(!l)return;
@@ -2743,6 +2857,7 @@ function keepsCard(e){
  selected=id;render();refreshCard();return false;
 }
 stage.addEventListener('pointermove',e=>{
+ if(pan&&e.pointerId===pan.id){movePan(e);return}
  if(!drag)return;if(drag.handle){dragHandle(drag.handle,point(e));placeOpenMenu();return}
  if(drag.fixed)return;
  const l=movableFixture();if(!l)return;const p=point(e),place=()=>[l.x,l.h,depthOf(l)].join(),old=place();
@@ -2761,12 +2876,14 @@ stage.addEventListener('pointermove',e=>{
  drag.moved=place()!==[drag.x,drag.h,drag.d].join();
  renderScene();refreshHandles();renderInspector();placeOpenMenu();
 });
-stage.addEventListener('pointerup',()=>{
+stage.addEventListener('pointerup',e=>{
+ if(pan&&e.pointerId===pan.id){endPan(true);return}
  if(!drag)return;const before=drag.before,clicked=!drag.moved&&selected==='box',card=drag.card;drag=null;
  if(clicked){if(card)closeBoxCard();else openBoxCard(['ready','offline'].includes(box.state)?'info':'connect')}recordChange(before);endDragView();render();stage.querySelector(selectionFocus())?.focus({preventScroll:true});
 });
-stage.addEventListener('pointercancel',()=>{if(drag){const before=drag.before;drag=null;restore(before)}endDragView()});
+stage.addEventListener('pointercancel',e=>{if(pan&&e.pointerId===pan.id)endPan(false);if(drag){const before=drag.before;drag=null;restore(before)}endDragView()});
 stage.addEventListener('keydown',e=>{
+ if(zoomKey(e))return;
  const id=e.target.dataset.lamp||(e.target.dataset.select==='monitor'?'monitor':e.target.dataset.select);
  if(e.key==='Enter'||e.key===' '){e.preventDefault();if(id)select(id);if(id==='box')openBoxCard(['ready','offline'].includes(box.state)?'info':'connect');return}
  if(!e.key.startsWith('Arrow')||!id||id==='zone')return;
@@ -2789,7 +2906,7 @@ stage.addEventListener('keydown',e=>{
 });
 stage.addEventListener('pointermove',event=>{if(pendingDevice)paintPlacementGhost(placementPosition(event))});
 stage.addEventListener('pointermove',e=>{
- if(drag){if(hoverKey)showHover(null);return}
+ if(drag||pan||pinch){if(hoverKey)showHover(null);return}
  const node=e.target.closest('#stage [data-lamp],#stage [data-ghost],#stage [data-select]');
  const key=node?(node.dataset.lamp||node.dataset.ghost||node.dataset.select):null;
  if(key!==hoverKey||(key&&!stage.querySelector('#hover-tag')&&key!==selected))showHover(key);
@@ -2832,6 +2949,7 @@ panel.addEventListener('mouseover',e=>{const row=e.target.closest('[data-list-la
 panel.addEventListener('mouseleave',()=>markLamp(null));
 panel.addEventListener('keydown',e=>{const row=e.target.closest('[data-list-lamp]');if(row&&e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();select(row.dataset.listLamp);paintPanel()}if(row&&e.target===row&&['Delete','Backspace'].includes(e.key)){e.preventDefault();e.stopPropagation();askRemove(row.dataset.listLamp)}});
 $('#list-toggle').addEventListener('click',toggleList);
+$('#zoom').addEventListener('click',e=>{const b=e.target.closest('[data-zoom]');if(b&&!b.disabled)zoomAction(b.dataset.zoom)});
 $('#undo').addEventListener('click',undo);
 $('#redo').addEventListener('click',redo);
 $('#empty-add').addEventListener('click',e=>{e.stopPropagation();openAdd()});
@@ -3050,7 +3168,7 @@ function applyRoomChrome(){
 function enterRoom(id){
  roomGeneration++;currentRoom=id;store.set(ROOM_KEY,id);KEY=draftKey(id);
  clearTimeout(retryTimer);clearTimeout(saveTimer);serverReady=false;revision=null;pendingLayout=null;editGeneration=0;offlineNotice=false;
- past=[];future=[];selected=null;
+ past=[];future=[];selected=null;releaseView();
  const m=fromLayout(readJson(KEY));({room,environment,lamps}=m||{...defaults(),room:roomName(id)});
  serverBaseline=readJson(KEY+'-base')||pack();lastPersisted=JSON.stringify(pack());
  for(const l of lamps)if(linkable(l.id)&&liveSnapshot?.connected===true)l.unbound=!enrolled.has(l.id);

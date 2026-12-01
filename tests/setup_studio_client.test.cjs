@@ -1419,17 +1419,18 @@ test('version 8 keeps the desk id and place; a room with only lamps or a hanging
  assert.equal(json(app,'zonePoints("sync")[3].x'),10+70,'u=1 is the right edge of the desk at x 110');
  const moved=json(app,'pack()');
  assert.equal(moved.furniture[0].x,110);assert.deepEqual(moved.syncZone,offset.syncZone);
- // A display added to the desk stands in its middle; the stage widens to the desk.
+ // A display added to the desk stands in its middle; the desk view (Show the whole room
+ // toggles back to it) widens to the desk.
  app.run('environment.display=false;render();addFurniture("monitor")');
  assert.equal(json(app,'pack()').screen.positionCm.x,110);
  app.run('environment.deskX=200;render()');
- const view=app.stage.getAttribute('viewBox').split(' ').map(Number);
- assert.ok(view[0]+view[2]>=500+(200+70)*3.3,'the desk at x 300 is inside the stage');
- // In a room without lamps the stage fits a 65-inch display on a narrow desk at x 300,
+ const view=json(app,'(()=>{const r=roomBox(),v=deskView(r),w=r.w/v.z,h=r.h/v.z;return [v.cx-w/2,v.cy-h/2,w,h]})()');
+ assert.ok(view[0]+view[2]>=500+(200+70)*3.3,'the desk at x 300 is inside the desk view');
+ // In a room without lamps the desk view fits a 65-inch display on a narrow desk at x 300,
  // whose resize handle lies beyond the desk.
  app.run('lamps=[];environment.width=80;environment.deskX=200;environment.inches=65;environment.display=false;render();addFurniture("monitor")');
- const wide=app.stage.getAttribute('viewBox').split(' ').map(Number);
- assert.ok(wide[0]+wide[2]>=500+(200+json(app,'monitorWidthCm(65)')/2)*3.3+30,'the display and its handle are inside the stage');
+ const wide=json(app,'(()=>{const r=roomBox(),v=deskView(r),w=r.w/v.z,h=r.h/v.z;return [v.cx-w/2,v.cy-h/2,w,h]})()');
+ assert.ok(wide[0]+wide[2]>=500+(200+json(app,'monitorWidthCm(65)')/2)*3.3+30,'the display and its handle are inside the desk view');
  app.run('environment.width=140');
  // A desk is added at the room axis; a display that would miss its top moves onto it.
  app.run('environment.inches=32;environment.deskX=10;strip().x=400;removeFurniture("desk");addFurniture("desk")');
@@ -3442,4 +3443,189 @@ test('on the desk top, a light behind the monitor or the Sync Box is drawn befor
  }
  assert.ok(docIndex(app,app.$('.desk-group'))<docIndex(app,app.lamp('play-center')),'the desk is still under them');
  assert.ok(docIndex(app,app.lamp('hue-monitor'))>docIndex(app,app.$('.monitor-group')),'the strip still wraps the monitor');
+});
+
+// ---------------------------------------------------------- pan and zoom --
+const viewBox=app=>{const [x,y,w,h]=app.stage.getAttribute('viewBox').split(' ').map(Number);return {x,y,w,h}};
+const zoom=app=>app.run('stageView.z');
+const inView=(box,x,y)=>x>=box.x-1e-6&&x<=box.x+box.w+1e-6&&y>=box.y-1e-6&&y<=box.y+box.h+1e-6;
+// The whole room: the floor to its front (300 cm deep) across its width and the wall to the ceiling.
+function roomCorners(app){return [at(app,-300,0,300),at(app,300,0,300),at(app,-300,300,0),at(app,300,300,0),at(app,-300,300,300),at(app,300,300,300)]}
+
+test('the page opens zoomed on the desk',async()=>{
+ const app=await harness();await app.advance(1000);
+ const box=viewBox(app),g=json(app,'sceneGeometry()'),seat=json(app,'environment.seat');
+ assert.ok(zoom(app)>1&&zoom(app)<=4,'zoomed in: '+zoom(app));
+ assert.ok(inView(box,g.left,g.top)&&inView(box,g.left+g.w,g.top),'the whole desk top is in view');
+ assert.ok(inView(box,g.cx-g.mw/2,g.cy-g.mh/2)&&inView(box,g.cx+g.mw/2,g.cy+g.mh/2),'so is the display');
+ const foot=at(app,seat.x,0,seat.d);
+ assert.ok(inView(box,foot.x,foot.y),'and the floor at the seat');
+ assert.ok(roomCorners(app).some(p=>!inView(box,p.x,p.y)),'not the whole room');
+});
+
+test('Zoom in, Zoom out and Show the whole room buttons',async()=>{
+ const app=await harness();await app.advance(1000);
+ const [zin,zout,whole]=['#zoom-in','#zoom-out','#zoom-whole'].map(s=>app.$(s));
+ app.run('annotateTooltips()');
+ assert.deepEqual([zin,zout,whole].map(b=>[b.getAttribute('aria-label'),b.dataset.tooltip]),[['Zoom in','Zoom in'],['Zoom out','Zoom out'],['Show the whole room','Show the whole room']]);
+ assert.ok(zin.closest('.zoom'),'one group');
+ const z0=zoom(app),c0=json(app,'[stageView.cx,stageView.cy]');
+ await app.click(zin);await app.advance(80);
+ assert.ok(zoom(app)>z0&&zoom(app)<Math.min(4,z0*1.4),'it animates');
+ await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-Math.min(4,z0*1.4))<1e-9,'one step is x1.4');
+ await app.click(whole);await app.advance(300);
+ assert.equal(zoom(app),1,'the whole room');
+ const box=viewBox(app);
+ for(const p of roomCorners(app))assert.ok(inView(box,p.x,p.y),'the whole room is in view: '+JSON.stringify(p));
+ assert.equal(zout.disabled,true,'no zoom out at 1x');assert.equal(zin.disabled,false);
+ await app.click(whole);await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'and back to the desk');
+ assert.deepEqual(json(app,'[stageView.cx,stageView.cy]').map(v=>+v.toFixed(6)),c0.map(v=>+v.toFixed(6)));
+ for(let i=0;i<6;i++){await app.click(zin);await app.advance(300)}
+ assert.equal(zoom(app),4,'up to 4x');assert.equal(zin.disabled,true,'no zoom in at 4x');assert.equal(zout.disabled,false);
+ await app.click(zout);await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-4/1.4)<1e-9,'one step out');
+ // Two quick presses zoom twice.
+ await app.click(whole);await app.advance(300);
+ await app.click(zin);await app.advance(50);await app.click(zin);await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-1.96)<1e-9,'two quick steps: '+zoom(app));
+ await app.click(zin);await app.advance(300);await app.click(zin);await app.advance(300);await app.click(zin);await app.advance(300);await app.click(zin);await app.advance(300);
+ await app.click(zout);await app.advance(300);
+ // Zooming steps around the view centre.
+ const c=json(app,'[stageView.cx,stageView.cy]');await app.click(zout);await app.advance(300);
+ assert.deepEqual(json(app,'[stageView.cx,stageView.cy]').map(v=>+v.toFixed(6)),c.map(v=>+v.toFixed(6)));
+ const still=await harness({reducedMotion:true});await still.advance(1000);
+ const s0=zoom(still);await still.click(still.$('#zoom-in'));
+ assert.ok(Math.abs(zoom(still)-Math.min(4,s0*1.4))<1e-9,'at once with reduced motion');
+});
+
+test('the wheel zooms around the pointer between 1x and 4x',async()=>{
+ const app=await harness();await app.advance(1000);
+ const z0=zoom(app),before=viewBox(app),p={x:before.x+before.w*.3,y:before.y+before.h*.6};
+ const e=app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:0,deltaY:-100,deltaMode:0});await app.advance(40);
+ assert.equal(e.defaultPrevented,true,'the page does not scroll');
+ assert.ok(zoom(app)>z0,'a wheel step up zooms in');
+ const after=viewBox(app);
+ assert.ok(Math.abs((p.x-after.x)/after.w-.3)<1e-6&&Math.abs((p.y-after.y)/after.h-.6)<1e-6,'the point under the pointer stays under it');
+ for(let i=0;i<40;i++)app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:0,deltaY:-100,deltaMode:0});await app.advance(40);
+ assert.equal(zoom(app),4,'at most 4x');
+ for(let i=0;i<80;i++)app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:0,deltaY:3,deltaMode:1});await app.advance(40);
+ assert.equal(zoom(app),1,'at least 1x');
+ const box=viewBox(app);for(const q of roomCorners(app))assert.ok(inView(box,q.x,q.y),'the whole room');
+ // A trackpad pinch (ctrl + wheel) zooms too; a two-finger scroll pans.
+ app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:0,deltaY:-40,ctrlKey:true});await app.advance(40);
+ const z1=zoom(app);assert.ok(z1>1.5,'pinch zooms in: '+z1);
+ const c=json(app,'[stageView.cx,stageView.cy]');
+ app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:12.5,deltaY:-7.5,deltaMode:0});await app.advance(40);
+ assert.equal(zoom(app),z1,'a scroll keeps the zoom');
+ assert.deepEqual(json(app,'[stageView.cx,stageView.cy]').map(v=>+v.toFixed(6)),[c[0]+12.5,c[1]-7.5].map(v=>+v.toFixed(6)),'and pans');
+ // Two fingers on a touch screen pinch around their middle.
+ const z2=zoom(app),v2=viewBox(app),m={x:v2.x+v2.w/2,y:v2.y+v2.h/2};
+ app.dispatch(app.stage,'pointerdown',{pointerId:7,pointerType:'touch',clientX:m.x-50,clientY:m.y});
+ app.dispatch(app.stage,'pointerdown',{pointerId:8,pointerType:'touch',clientX:m.x+50,clientY:m.y});
+ app.dispatch(app.stage,'pointermove',{pointerId:8,pointerType:'touch',clientX:m.x+75,clientY:m.y});await app.advance(40);
+ assert.ok(Math.abs(zoom(app)-z2*1.25)<1e-6,'fingers 1.25 times apart zoom 1.25 times: '+zoom(app));
+ app.dispatch(app.stage,'pointerup',{pointerId:8,pointerType:'touch'});app.dispatch(app.stage,'pointerup',{pointerId:7,pointerType:'touch'});await app.settle();
+ assert.equal(app.run('drag'),null,'no object moved');
+});
+
+test('dragging empty space pans and a short click still deselects',async()=>{
+ const app=await harness();await app.advance(1000);
+ app.run('select("play-left")');await app.click(app.$('#zoom-in'));await app.advance(300);
+ const v0=viewBox(app),c0=json(app,'[stageView.cx,stageView.cy]');
+ app.dispatch(app.stage,'pointerdown',{clientX:500,clientY:500});
+ app.dispatch(app.stage,'pointermove',{clientX:503,clientY:502.5,buttons:1});await app.advance(40);
+ assert.deepEqual(viewBox(app),v0,'a move of 4 px or less is still a click');
+ app.dispatch(app.stage,'pointerup',{clientX:503,clientY:502.5});app.dispatch(app.stage,'click');await app.settle();
+ assert.equal(app.run('selected'),null,'the click deselects');
+ app.run('select("play-left")');
+ app.dispatch(app.stage,'pointerdown',{clientX:500,clientY:500});
+ app.dispatch(app.stage,'pointermove',{clientX:540,clientY:470,buttons:1});await app.advance(40);
+ assert.deepEqual(json(app,'[stageView.cx,stageView.cy]').map(v=>+v.toFixed(6)),[c0[0]-40,c0[1]+30].map(v=>+v.toFixed(6)),'the room follows the pointer');
+ assert.ok(app.$('#app').classList.contains('panning'));
+ app.dispatch(app.stage,'pointerup',{clientX:540,clientY:470});app.dispatch(app.stage,'click');await app.settle();
+ assert.equal(app.run('selected'),'play-left','a pan keeps the selection');
+ assert.equal(app.$('#app').classList.contains('panning'),false);
+ assert.equal(app.posts.length,0,'a pan changes no layout');
+ // The room stays in view however far the pointer goes.
+ const room=json(app,'roomBox()');
+ app.dispatch(app.stage,'pointerdown',{clientX:500,clientY:500});
+ app.dispatch(app.stage,'pointermove',{clientX:-50000,clientY:-50000,buttons:1});await app.advance(40);
+ let box=viewBox(app);
+ assert.ok(Math.abs(box.x+box.w-(room.x+room.w))<1e-3&&Math.abs(box.y+box.h-(room.y+room.h))<1e-3,'at the room front right corner');
+ app.dispatch(app.stage,'pointermove',{clientX:50000,clientY:50000,buttons:1});await app.advance(40);
+ box=viewBox(app);
+ assert.ok(Math.abs(box.x-room.x)<1e-3&&Math.abs(box.y-room.y)<1e-3,'at the room top left corner');
+ app.dispatch(app.stage,'pointerup',{clientX:50000,clientY:50000});await app.settle();
+ // A press on a light still drags the light.
+ await dragFrom(app,app.lamp('play-center').querySelector('.hit'),at(app,0,40,20),at(app,10,40,20));
+ assert.equal(lampAt(app,'play-center').x,10);
+});
+
+test('keys + − 0 work when the stage has focus',async()=>{
+ const app=await harness();await app.advance(1000);
+ const z0=zoom(app);
+ await app.press(app.document.body,'+');await app.advance(300);
+ assert.equal(zoom(app),z0,'not without focus on the stage');
+ app.stage.focus();await app.press(app.stage,'+');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-Math.min(4,z0*1.4))<1e-9,'+ zooms in');
+ await app.press(app.stage,'-');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'- zooms out');
+ await app.press(app.stage,'=',{metaKey:true});await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'the browser keeps its own zoom keys');
+ app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'0');await app.advance(300);
+ assert.equal(zoom(app),1,'0 shows the whole room, also from a focused light');
+ await app.press(app.lamp('play-left'),'0');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'and the desk again');
+});
+
+test('double-click on empty space toggles the whole room and the desk',async()=>{
+ const app=await harness();await app.advance(1000);
+ const z0=zoom(app);
+ app.dispatch(app.stage,'dblclick');await app.advance(300);
+ assert.equal(zoom(app),1,'the whole room');
+ app.dispatch(app.stage,'dblclick');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'the desk');
+ app.run('select("play-left")');
+ app.dispatch(app.lamp('play-left'),'dblclick');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'a double click on a light opens its card, the view stays');
+ assert.equal(app.$('#object-menu').hidden,false);
+});
+
+test('a followed layout keeps the pan and zoom',async()=>{
+ const app=await harness({layout:depthRoom()});await app.advance(1000);
+ await app.click(app.$('#zoom-in'));await app.advance(300);
+ app.dispatch(app.stage,'pointerdown',{clientX:500,clientY:500});app.dispatch(app.stage,'pointermove',{clientX:530,clientY:520,buttons:1});app.dispatch(app.stage,'pointerup',{clientX:530,clientY:520});await app.advance(40);
+ const view=viewBox(app);
+ const remote=structuredClone(app.server.layout);
+ Object.assign(remote.devices.find(r=>r.id==='govee-left').positionCm,{x:-200,depth:280});
+ app.server.layout=remote;app.server.revision='r9';
+ await app.advance(3000);
+ assert.deepEqual(lampAt(app,'govee-left'),{x:-300,h:json(app,'lamps.find(l=>l.id==="govee-left").h'),d:280},'the change arrived');
+ assert.deepEqual(viewBox(app),view,'the view stays');
+ // An unmoved view stays too: it is the owner's once the room is loaded.
+ const plain=await harness({layout:depthRoom()});await plain.advance(1000);
+ const opened=viewBox(plain);
+ plain.server.layout=structuredClone(remote);plain.server.revision='r9';await plain.advance(3000);
+ assert.equal(json(plain,'lamps.find(l=>l.id==="govee-left").d'),280);
+ assert.deepEqual(viewBox(plain),opened);
+});
+
+test('labels keep their screen size when zoomed',async()=>{
+ const app=await harness();await app.advance(1000);
+ // The stage is 1000 px wide on the screen.
+ app.stage.getScreenCTM=()=>({a:1000/viewBox(app).w,inverse:()=>({})});
+ app.run('select("play-left")');await app.advance(100);
+ const scale=()=>+app.stage.querySelector('.obj-chip').getAttribute('transform').match(/scale\(([\d.]+)\)/)[1];
+ const tag=()=>+app.stage.querySelector('.tag').closest('g[transform]').getAttribute('transform').match(/scale\(([\d.]+)\)/)[1];
+ const w0=viewBox(app).w;
+ assert.ok(Math.abs(scale()-w0/1000)<1e-3&&Math.abs(tag()-w0/1000)<1e-3,'one unit per pixel before');
+ await app.click(app.$('#zoom-in'));await app.advance(300);
+ const w1=viewBox(app).w;assert.ok(w1<w0);
+ assert.ok(Math.abs(scale()-w1/1000)<1e-3,'the chip keeps its size: '+scale()+' vs '+w1/1000);
+ assert.ok(Math.abs(tag()-w1/1000)<1e-3,'so does a dimension tag');
+ app.dispatch(app.stage,'wheel',{clientX:500,clientY:500,deltaX:0,deltaY:100,deltaMode:0});await app.advance(40);
+ const w2=viewBox(app).w;assert.ok(w2>w1);
+ assert.ok(Math.abs(scale()-w2/1000)<1e-3,'after a wheel step too');
 });

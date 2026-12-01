@@ -54,10 +54,17 @@ h1,h2,p{margin:0}
 .history{position:absolute;right:30px;bottom:25px;display:flex;padding:6px;gap:2px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);z-index:6}
 .history button{height:37px;width:37px;display:grid;place-items:center;color:var(--muted)}
 .history button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+/* Zoom: a column of icon buttons above undo and redo, right edges aligned. */
+.zoom{position:absolute;right:30px;bottom:84px;display:flex;flex-direction:column;gap:4px;padding:4px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);z-index:6}
+.zoom button{height:32px;width:32px;display:grid;place-items:center;color:var(--muted)}
+.zoom button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+.zoom svg{width:18px;height:18px}
+.stage:focus:not(:focus-visible){outline:none}
+.app.panning,.app.panning .stage{cursor:grabbing}
 .toast{position:absolute;bottom:95px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--line);padding:11px 16px;box-shadow:var(--shadow);z-index:12;opacity:0;pointer-events:none;transition:opacity .15s}
 .toast.show{opacity:1}
-@media(max-width:850px){.stage{inset:80px 15px 100px;width:calc(100% - 30px);height:calc(100% - 180px)}.list-control{left:18px}.history{right:18px}}
-@media(max-width:550px){.app{min-height:650px}.mark{gap:2px}.mark i{width:2px}.stage{inset:94px 0 105px;width:100%;height:calc(100% - 199px)}.list-control{left:12px;bottom:20px}.list-toggle{width:43px;height:45px;padding:0;justify-content:center}.list-toggle .count,.list-toggle .list-word{display:none}.sync-bar{bottom:20px}.history{bottom:20px;right:12px;padding:4px;gap:0}.history button{height:35px;width:29px}.history button svg{width:15px;height:15px}.toast{bottom:158px;max-width:calc(100% - 30px);white-space:nowrap}}
+@media(max-width:850px){.stage{inset:80px 15px 100px;width:calc(100% - 30px);height:calc(100% - 180px)}.list-control{left:18px}.history,.zoom{right:18px}}
+@media(max-width:550px){.app{min-height:650px}.mark{gap:2px}.mark i{width:2px}.stage{inset:94px 0 105px;width:100%;height:calc(100% - 199px)}.list-control{left:12px;bottom:20px}.list-toggle{width:43px;height:45px;padding:0;justify-content:center}.list-toggle .count,.list-toggle .list-word{display:none}.sync-bar{bottom:20px}.history{bottom:20px;right:12px;padding:4px;gap:0}.zoom{bottom:73px;right:12px}.history button{height:35px;width:29px}.history button svg{width:15px;height:15px}.toast{bottom:158px;max-width:calc(100% - 30px);white-space:nowrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Live light eases between Sync updates (about 20 a second), so colour changes read as motion, not steps. */
 @property --beam{syntax:'<color>';inherits:true;initial-value:#b5c7e6}
@@ -207,8 +214,8 @@ body{font-family:Commissioner,system-ui,sans-serif;font-size:var(--fs-ui);font-f
 .tag-text{font-size:var(--fs-small)}
 
 /* Radii: panels 8, controls 5, pills 3 */
-.list-toggle,.history,.object-menu,.toast{border-radius:var(--r-panel)}
-.history button,.placement-hint,.card .card-name,.card .card-alert,.ui-tooltip,.dim-input{border-radius:var(--r-ctl)}
+.list-toggle,.history,.zoom,.object-menu,.toast{border-radius:var(--r-panel)}
+.history button,.zoom button,.placement-hint,.card .card-name,.card .card-alert,.ui-tooltip,.dim-input{border-radius:var(--r-ctl)}
 .switch,.switch i{border-radius:3px}
 .obj-chip>rect{rx:5px;ry:5px;stroke:#0e223533}
 .lamp .outline,.furniture-select{rx:4px;ry:4px}
@@ -435,8 +442,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .calibrating #stage .cal-keep [data-sync-power],.calibrating #stage [data-wash-for].cal-keep,.calibrating #stage [data-wash-for].cal-keep>g{opacity:1!important}
 .calibrating #stage .cal-keep linearGradient stop{stop-color:#ffe6c4!important;stop-opacity:1!important}
 .calibrating #stage .cal-keep [data-beam],.calibrating #stage [data-wash-for].cal-keep{--beam:#ffe6c4!important}
-.calibrating #stage,.calibrating #sync-box,.calibrating .list-control,.calibrating .history{pointer-events:none}
-.calibrating #sync-box,.calibrating .list-control,.calibrating .history{opacity:.35}
+.calibrating #stage,.calibrating #sync-box,.calibrating .list-control,.calibrating .history,.calibrating .zoom{pointer-events:none}
+.calibrating #sync-box,.calibrating .list-control,.calibrating .history,.calibrating .zoom{opacity:.35}
 
 #object-menu .card-select select:focus{outline:none}
 #object-menu .card-select select:focus-visible{box-shadow:0 0 0 2px var(--soft)}
