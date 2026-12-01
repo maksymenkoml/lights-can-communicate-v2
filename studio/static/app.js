@@ -301,11 +301,15 @@ function clampMovable(l){
 // it (narrowed or removed), on the highest top below where it stood. A drag resolves every
 // step from the riders and the piece as they were when it began, so narrowing and widening
 // back within one drag leaves a lamp where it was.
-const BAR_REACH=30;
+// A Play (bar) stands on a piece when it is in front of the back edge (one at the back edge is
+// on the wall behind it) and near the top: up to 50 cm below it (older layouts saved the Plays
+// low) and 30 cm above it.
+const BAR_BELOW=50,BAR_ABOVE=30;
+const barOn=(p,l)=>l.form==='bar'&&Math.abs(l.x-p.x)<=p.width/2&&(l.d??0)>pieceBack(p)&&(l.d??0)<=pieceFront(p)&&l.h>=p.height-BAR_BELOW&&l.h<=p.height+BAR_ABOVE;
 function surfaceBelow(x,d,h){return Math.max(0,...[deskPiece(),...(environment.cabinets??[])].filter(p=>covers(p,x,d)&&p.height<=h).map(p=>p.height))}
 function ridersOf(get){
  const p0=get();if(!p0)return {list:[]};
- const on=l=>covers(p0,l.x,l.d)&&(l.form==='table'?l.h===p0.height:l.form==='bar'&&l.h<=p0.height+BAR_REACH),desk=p0.kind==='desk';
+ const on=l=>l.form==='table'?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
  return {x0:p0.x,d0:pieceBack(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:l.form==='table'})),
   screen:desk&&environment.display?{x:strip().x,d:strip().d??0}:null,box:desk&&environment.box?{x:environment.box.x}:null};
 }
@@ -708,7 +712,7 @@ function placeDims(o){
   const nx=-(F2.y-W2.y)/len*5*u,ny=(F2.x-W2.x)/len*5*u;
   lines+='<path class="dim" data-dim="d" d="M'+pt(W2.x,W2.y)+'L'+pt(F2.x,F2.y)+'"/><path class="dim" data-dim="d-tick" d="M'+pt(W2.x-nx,W2.y-ny)+'L'+pt(W2.x+nx,W2.y+ny)+'M'+pt(F2.x-nx,F2.y-ny)+'L'+pt(F2.x+nx,F2.y+ny)+'"/>';
  }
- let labels=tagSvg((o.axis+W.x)/2,771,Math.abs(dx)+' cm','x',dx);
+ let labels=tagSvg((o.axis+W.x)/2,771,Math.abs(dx)+' cm','x',Math.abs(dx));
  const depthText=o.d+' cm';
  if(F2.y-W2.y>=34*u)labels+=tagSvg((W2.x+F2.x)/2+outer*9*u,(W2.y+F2.y)/2,depthText,'d',o.d,outer>0?'start':'end');
  else{
@@ -1368,6 +1372,9 @@ function applyLabelEdit(edit,v){
  if(edit==='gap'){changeField('h',v+monitorHalfCm()+deskTop());return}
  changeField(edit,v);
 }
+// The left-right number of a light or the seat is a distance from the screen axis: an edit
+// keeps the side it is on (right of the axis when it is on it).
+function alongAxis(l,value){const s=strip().x;return s+(l.x<s?-1:1)*Math.abs(value)}
 function changeField(key,value){
  if(!Number.isFinite(value))return;
  const before=snapshot(),l=movableFixture();
@@ -1379,10 +1386,10 @@ function changeField(key,value){
  }else if(selected==='monitor'){
   if(key==='inches')environment.inches=clamp(Math.round(value),...DISPLAY_INCHES);else strip()[key]=value;
   clampFixture(strip());
- }else if(selected==='seat'&&l){l[key]=key==='x'?value+strip().x:value;clampSeat(l)}
+ }else if(selected==='seat'&&l){l[key]=key==='x'?alongAxis(l,value):value;clampSeat(l)}
  else if(l?.kind==='cabinet'){
   keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(value),lo,hi)}});
- }else if(l&&!followsMonitor(l)){l[key]=key==='x'?value+(l.form==='strip'?0:strip().x):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
+ }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
  recordChange(before);renderScene();renderHistory();
 }
 function dragHandle(kind,p){

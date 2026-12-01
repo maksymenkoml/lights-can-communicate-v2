@@ -3310,3 +3310,33 @@ test('the monitor gap is measured at the screen depth',async()=>{
  const ys=pathPoints(gap.getAttribute('d')).map(p=>p[1]),top=at(app,s.x,85,s.d).y;
  assert.ok(ys.some(y=>Math.abs(y-top)<.01),'from the desk top at the screen depth, not at the desk back edge');
 });
+
+test('only a Play standing on the desk rides it: not one on the wall behind it, on the floor under it or high above it',async()=>{
+ const layout=flat();
+ const row=id=>layout.devices.find(r=>r.id===id).positionCm;
+ Object.assign(row('play-left'),{height:100,depth:0});// on the wall behind the desk's back edge
+ Object.assign(row('play-center'),{height:5,depth:30});// on the floor under the desk
+ Object.assign(row('play-right'),{height:120,depth:30});// more than 30 cm above the 85 cm top
+ const app=await harness({layout});await app.advance(1000);
+ const before=json(app,'lamps.filter(l=>l.form==="bar").map(({id,x,h,d})=>({id,x,h,d}))');
+ await dragFrom(app,app.stage.querySelector('.desk-group .desk-top'),at(app,0,85,70),at(app,30,85,90));
+ assert.deepEqual(json(app,'[environment.deskX,environment.deskDepth]'),[30,20],'the desk moved');
+ assert.deepEqual(json(app,'lamps.filter(l=>l.form==="bar").map(({id,x,h,d})=>({id,x,h,d}))'),before,'none of them rides');
+ // A Play on the top, in front of the back edge, still rides.
+ app.run('Object.assign(lamps.find(l=>l.id==="play-right"),{x:30,h:90,d:40});render()');
+ await app.press(app.stage.querySelector('[data-select="desk"]'),'ArrowDown',{shiftKey:true});
+ assert.equal(lampAt(app,'play-right').d,45);
+});
+
+test('an edited left-right number keeps the side of the screen axis',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ app.run('select("play-left")');
+ const label=app.stage.querySelector('.handles [data-edit="x"]');
+ assert.equal(label.textContent,'30 cm');assert.equal(label.dataset.value,'30','the editor opens with the number shown');
+ app.run('applyLabelEdit("x",50)');assert.equal(lampAt(app,'play-left').x,-50,'still left of the axis');
+ app.run('select("play-right")');app.run('applyLabelEdit("x",50)');assert.equal(lampAt(app,'play-right').x,50,'still right of it');
+ app.run('select("seat");environment.seat.x=-40;render()');
+ assert.equal(app.stage.querySelector('.handles [data-edit="x"]').dataset.value,'40');
+ app.run('applyLabelEdit("x",60)');assert.equal(app.run('environment.seat.x'),-60,'the seat too');
+ app.run('applyLabelEdit("x",-70)');assert.equal(app.run('environment.seat.x'),-70,'a typed sign is read as a distance');
+});
