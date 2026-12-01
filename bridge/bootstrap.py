@@ -835,8 +835,11 @@ def restart_after_response(wsgi_app):
     """Restart the gateway once the final answer of a request that asked for it has
     been sent and closed by the server, whatever response Flask sent."""
     def application(environ, start_response):
-        return ClosingIterator(wsgi_app(environ, start_response),
-                               lambda: environ.get(RESTART_KEY) and restart_gateway())
+        # Flask has run every hook (and any error handling) when wsgi_app returns.
+        answer = wsgi_app(environ, start_response)
+        if environ.get(RESTART_KEY):
+            return ClosingIterator(answer, restart_gateway)
+        return answer
     return application
 
 
