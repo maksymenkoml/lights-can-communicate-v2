@@ -310,25 +310,18 @@ def _perimeter_distance(point):
     return 4 - u
 
 
-def _perimeter_point(distance):
-    """The inverse of ``_perimeter_distance`` for a distance in [0, 4)."""
-    if distance < 1:
-        return 0, distance
-    if distance < 2:
-        return distance - 1, 1
-    if distance < 3:
-        return 1, 3 - distance
-    return 4 - distance, 0
-
-
-def _sample(frame, point):
-    distance = _perimeter_distance(point)
+def _sample_at(frame, distance):
+    """The capture colour at a perimeter distance in [0, 4]."""
     for (start, first), (end, last) in zip(_PALETTE, _PALETTE[1:]):
         if start <= distance <= end:
             fraction = (distance - start) / (end - start)
             return tuple(round(a + (b - a) * fraction)
                          for a, b in zip(frame[first], frame[last]))
     raise ValueError("Expected a screen-perimeter sample")
+
+
+def _sample(frame, point):
+    return _sample_at(frame, _perimeter_distance(point))
 
 
 def _window_sample(frame, point, spread):
@@ -340,9 +333,8 @@ def _window_sample(frame, point, spread):
     if spread <= 0:
         return _sample(frame, point)
     centre = _perimeter_distance(point)
-    colors = [_sample(frame, _perimeter_point(
-        (centre - spread + 2 * spread * step / (_WINDOW_STEPS - 1)) % 4))
-        for step in range(_WINDOW_STEPS)]
+    colors = [_sample_at(frame, (centre - spread + 2 * spread * step / (_WINDOW_STEPS - 1)) % 4)
+              for step in range(_WINDOW_STEPS)]
     return tuple(round(sum(color[channel] for color in colors) / _WINDOW_STEPS)
                  for channel in range(3))
 

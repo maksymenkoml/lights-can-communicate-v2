@@ -555,7 +555,7 @@ function seenPoint(x,h,depth){
  const p=seatProjection(x+DESK_CENTER,h,depth,packSeat(environment));
  return p?syncPoint(p[0],p[1],DESK_CENTER):[.5,1];
 }
-// Mirrors _perimeter_distance and _perimeter_point: clockwise from the bottom-left corner.
+// Mirrors _perimeter_distance and its inverse: clockwise from the bottom-left corner.
 function perimeterDistance([u,v]){return u===0?v:v===1?1+u:u===1?3-v:4-u}
 function perimeterPoint(t){return t<1?[0,t]:t<2?[t-1,1]:t<3?[1,3-t]:[4-t,0]}
 // Python's float modulo by 4 and round(): halves go to the even neighbour.
@@ -1013,7 +1013,7 @@ function sceneItems(){
  for(const l of activeLamps())items.push({key:drawDepth(l.x,l.d||0,l.h),d:l.d||0,lamp:l.id,svg:()=>lampSvg(l)});
  return items.map((item,i)=>({...item,i})).sort((a,b)=>a.key-b.key||!!b.piece-!!a.piece||a.d-b.d||a.i-b.i);
 }
-function sceneObjectsSvg(){return sceneItems().map(item=>item.svg()).join('')}
+function sceneObjectsSvg(items=sceneItems()){return items.map(item=>item.svg()).join('')}
 // Screen shapes for the X-ray: a wall-units rectangle drawn at depth d (as camera.depth moves
 // it) and a polygon of room places.
 function wallCover(d,{x,y,w,h}){const k=camera.scale(d),p=(px,py)=>[num(k*px+CAMERA_X*(1-k)),num(k*py+HORIZON_Y*(1-k))];return [p(x,y),p(x+w,y),p(x+w,y+h),p(x,y+h)]}
@@ -1157,8 +1157,8 @@ function occlusion(l,items=sceneItems()){
 // The ghost is the light's own drawing without its wall light, glow and ids (the gradients stay
 // with the light, so live colours reach both), and it is pressed and dragged like the light.
 // It sits over the objects, under the marks and labels.
-function layerGhosts(){
- const stage=$('#stage'),NS='http://www.w3.org/2000/svg',items=sceneItems();
+function layerGhosts(items=sceneItems()){
+ const stage=$('#stage'),NS='http://www.w3.org/2000/svg';
  stage.querySelector('#xray')?.remove();
  const layer=document.createElementNS(NS,'g');layer.id='xray';
  const defs=document.createElementNS(NS,'defs');layer.append(defs);
@@ -1253,11 +1253,12 @@ function syncZones(l,{cx,cy,mw,mh}){
  });
 }
 // The smoothing window on the screen edge: from one end of the window to the other along the
-// perimeter, through every corner it wraps round (the whole edge once it spans it all).
+// perimeter, through every corner it wraps round. The window is at most half an edge each
+// way (syncSpread at the back of the room), so it never closes on itself.
 function windowBand(point,spread){
- const centre=perimeterDistance(point),half=Math.min(spread,2),start=centre-half,end=centre+half,points=[perimeterPoint(wrap4(start))];
+ const centre=perimeterDistance(point),start=centre-spread,end=centre+spread,points=[perimeterPoint(wrap4(start))];
  for(let corner=Math.floor(start)+1;corner<end;corner++)points.push(perimeterPoint(wrap4(corner)));
- points.push(half<2?perimeterPoint(wrap4(end)):points[0]);
+ points.push(perimeterPoint(wrap4(end)));
  return points;
 }
 function bandMarkup(l,z,i){return z.band?'<path class="sync-window" data-k="'+l.id+':w'+i+'" stroke="'+z.c+'" d="M'+z.band.map(p=>p.join(' ')).join('L')+'"/>':''}
@@ -1337,8 +1338,10 @@ function renderBaseScene(){
  // The wall with its light and the lines drawn on it, then the floor and the light on it,
  // the objects far first, the marks under the lights and the labels.
  out+=roomWallSvg()+'<path class="desk-axis" d="M500 120V740"/>';if(selected&&Math.abs(g.ax-500)>1)out+='<path class="axis" d="M'+g.ax+' 170V740"/>';
- out+=syncVisibilitySvg()+roomFloorSvg()+sceneObjectsSvg()+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
- $('#stage').innerHTML=out;layerGhosts();applyFocus();
+ // One drawing order for the objects and their X-ray ghosts.
+ const items=sceneItems();
+ out+=syncVisibilitySvg()+roomFloorSvg()+sceneObjectsSvg(items)+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
+ $('#stage').innerHTML=out;layerGhosts(items);applyFocus();
 }
 const RAY_MS=280;
 let rayBorn=new Map(),rayGhosts=[];
@@ -1585,18 +1588,21 @@ function paintLive(){
  const stage=$('#stage');
  for(const l of activeLamps()){
   const colors=liveColors(l),beam=beamColor(colors);
-  // The light and its X-ray ghost; the ghost has no gradients of its own, it uses the light's.
-  for(const node of stage.querySelectorAll('[data-lamp="'+l.id+'"],[data-ghost="'+l.id+'"]')){
-   setAttr(node.querySelector('.xray-outline'),'stroke',beam);
-   setVar(node.querySelector('[data-beam]'),'--beam',beam);setVar(node.querySelector('[data-beam]'),'--wash-boost',String(washBoost(colors)));
-   const level=lampLevel(colors);
-   node.querySelectorAll('[data-sync-power]').forEach(g=>setAttr(g,'opacity',opacityText(level)));
-   const stops=node.querySelectorAll('[id="lens-'+l.id+'"] stop');
-   const washStopNodes=node.querySelectorAll('[id="wash-'+l.id+'"] stop');
+  const level=lampLevel(colors),lamp=stage.querySelector('[data-lamp="'+l.id+'"]');
+  // The gradients live on the light only; its X-ray ghost uses them.
+  if(lamp){
+   const stops=lamp.querySelectorAll('[id="lens-'+l.id+'"] stop');
+   const washStopNodes=lamp.querySelectorAll('[id="wash-'+l.id+'"] stop');
    if(washStopNodes.length)washStops(colors,l.zones).forEach((z,i)=>{setAttr(washStopNodes[i],'stop-color',z.color);setAttr(washStopNodes[i],'stop-opacity',z.opacity)});
    if(l.form==='strip')stripStops(colors).forEach((c,i)=>{const z=zoneStop(c,level);setAttr(stops[i],'stop-color',z.color);setAttr(stops[i],'stop-opacity',z.opacity)});
    else if(l.zones>1){const cs=(colors||Array.from({length:l.zones},()=>[0,0,0])).slice().reverse();cs.forEach((c,i)=>{const z=zoneStop(c,level);for(const stop of [stops[2*i],stops[2*i+1]]){setAttr(stop,'stop-color',z.color);setAttr(stop,'stop-opacity',z.opacity)}})}
    else{setAttr(stops[1],'stop-color',beam);setAttr(stops[2],'stop-color',beam)}
+  }
+  // The light and its X-ray ghost share the beam, power, outline and badge.
+  for(const node of stage.querySelectorAll('[data-lamp="'+l.id+'"],[data-ghost="'+l.id+'"]')){
+   setAttr(node.querySelector('.xray-outline'),'stroke',beam);
+   setVar(node.querySelector('[data-beam]'),'--beam',beam);setVar(node.querySelector('[data-beam]'),'--wash-boost',String(washBoost(colors)));
+   node.querySelectorAll('[data-sync-power]').forEach(g=>setAttr(g,'opacity',opacityText(level)));
    const badge=node.querySelector('[data-badge]');
    if(badge){const p=livePower(l),m=lampBadge(l,p),b=m?.b;badge.classList.toggle('off',!!m?.off);badge.classList.toggle('switch-on',!!m?.off&&p.can&&!p.busy);badge.classList.toggle('busy',!!m?.off&&!!p.busy);setAttr(badge,'visibility',b?'visible':'hidden');setVar(badge,'--h-color',b?levelColor[blockerLevel(b)]:'var(--bad)');setAttr(badge,'data-tooltip',badgeTip(p,m))}
   }

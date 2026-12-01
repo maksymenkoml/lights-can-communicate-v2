@@ -191,25 +191,22 @@ def validate_furniture(value, depth_required=True):
     return result
 
 
-def clamp_to_piece(depth, piece):
-    """Keep ``depth`` between the back and the front edge of ``piece``."""
-    return max(piece["depth"], min(piece["depth"] + piece["deep"], depth))
-
-
 def default_screen_depth(support, furniture):
     """Depth of a screen from before version 9: on a piece it stands 15 cm in front of
-    the piece's back edge (kept on the piece); hanging (``support`` None) it is on the wall."""
+    the piece's back edge; hanging (``support`` None) it is on the wall. A migrated piece
+    is at least 20 cm deep (``PIECE_DEEP``), so the default stays on it."""
     if support is None:
         return 0
     piece = next(piece for piece in furniture if piece["id"] == support)
-    return clamp_to_piece(piece["depth"] + DEPTH_DEFAULTS["screen_on_piece"], piece)
+    return piece["depth"] + DEPTH_DEFAULTS["screen_on_piece"]
 
 
 def default_depth(device, furniture, screen):
     """Depth of a validated row from before version 9 (it has ``positionCm`` x and
     height): the monitor strip takes the screen's depth; a bar (a Play) or a table lamp
-    over a piece stands 20 cm in front of its back edge (kept on the piece), a table lamp
-    only when it stands on the top; any other light is 30 cm from the wall."""
+    over a piece stands 20 cm in front of its back edge (on the piece, see
+    ``default_screen_depth``), a table lamp only when it stands on the top; any other
+    light is 30 cm from the wall."""
     position = device["positionCm"]
     if device["id"] == "hue-monitor" and screen is not None:
         return screen["positionCm"]["depth"] if "positionCm" in screen else screen["depth"]
@@ -218,7 +215,7 @@ def default_depth(device, furniture, screen):
         for piece in furniture:
             if (abs(position["x"] - piece["x"]) <= piece["width"] / 2
                     and (shape == "bar" or position["height"] == piece["height"])):
-                return clamp_to_piece(piece["depth"] + DEPTH_DEFAULTS["on_piece"], piece)
+                return piece["depth"] + DEPTH_DEFAULTS["on_piece"]
     return DEPTH_DEFAULTS["free"]
 
 
@@ -256,7 +253,7 @@ def validate_seat(value, screen):
             raise ValueError("A seat needs a screen")
         return None
     if value is None:
-        return {"x": screen["positionCm"]["x"], **copy.deepcopy(SEAT_DEFAULT)}
+        return {"x": screen["positionCm"]["x"], **SEAT_DEFAULT}
     if not isinstance(value, dict) or set(value) != {"x", "depth", "height"}:
         raise ValueError("Expected the seat position")
     return {"x": on_grid(number(value["x"], -200, 400)),
