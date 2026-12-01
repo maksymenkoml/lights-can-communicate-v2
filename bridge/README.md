@@ -194,8 +194,8 @@ evidence) first.
 `tests/golden/hue/` holds one fixture per client flow: pairing, the resource
 listing, a gallery scene, scene Play and Stop, the event stream with a resumed
 `Last-Event-ID`, and the Entertainment area the Sync Box reads. A fixture lists the
-requests, the answers (status, MIME type, body) and the bridge state after the
-last one. Its `keys` bind each key the flow presents before an answer gives it one:
+requests, the answers (status, MIME type, body, and the `Location` header of a
+redirect) and the bridge state after the last one. Its `keys` bind each key the flow presents before an answer gives it one:
 `probe` (the bridge's probe user) or `invalid` (a key the bridge rejects). The isolated CI job
 replays each flow in a fresh bootstrap on the pinned image and compares the
 normalized answers; a difference fails with the flow and the first differing field.
