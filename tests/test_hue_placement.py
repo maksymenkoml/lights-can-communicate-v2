@@ -162,6 +162,27 @@ class ShownTests(unittest.TestCase):
         self.assertEqual(hue_placement.moved(PLAY, before, moved_by(before, dy=-0.1)),
                          {"x": 60, "height": 100, "depth": 35})
 
+    def test_a_light_at_the_room_edge_shows_inside_the_hue_area(self):
+        # The Hue app refuses a position outside the area, so an edge light that
+        # it echoes back must be inside it.
+        edge_screen = {**SCREEN, "positionCm": {"x": 390, "height": 290, "depth": 300}}
+        top = {**GOVEE, "positionCm": {"x": 400, "height": 300, "depth": 0}}
+        for name, positions in (
+                ("monitor strip", hue_placement.shown(MONITOR, edge_screen, True, 9)),
+                ("floor lamp", hue_placement.shown(top, SCREEN, True, 3)),
+                ("gradient light", hue_placement.shown(
+                    {**PLAY, "positionCm": {"x": -200, "height": 0, "depth": 300}},
+                    SCREEN, True, 7))):
+            with self.subTest(name):
+                self.assertEqual(hue_placement.validate(
+                    {"service_locations": [{"service": {"rid": "left"},
+                                            "positions": positions}]}, SERVICES),
+                    {"1": positions})
+
+    def test_a_place_past_the_room_shows_at_the_hue_area_edge(self):
+        self.assertEqual(hue_placement.to_hue(-260, -20, 330), point(-1, -1, -1))
+        self.assertEqual(hue_placement.to_hue(460, 320, -10), point(1, 1, 1))
+
 
 class MovedTests(unittest.TestCase):
     def check(self, row, gradient, zones, screen=SCREEN, **move):
@@ -199,6 +220,14 @@ class MovedTests(unittest.TestCase):
     def test_a_move_stays_on_the_light_studio_wall(self):
         self.assertEqual(self.check(PLAY, False, 1, dx=2, dz=-2),
                          {"x": 400, "height": 0, "depth": 20})
+
+    def test_a_light_at_the_wall_edge_moves_from_where_the_app_shows_it(self):
+        # The top zone shows at the area's top; an echo stays, a move down moves.
+        top = {**GOVEE, "positionCm": {"x": 400, "height": 300, "depth": 30}}
+        shown = hue_placement.shown(top, SCREEN, gradient=True, zones=3)
+        self.assertIsNone(hue_placement.moved(top, shown, shown))
+        self.assertEqual(hue_placement.moved(top, shown, moved_by(shown, dx=-0.1, dz=-0.2)),
+                         {"x": 370, "height": 270, "depth": 30})
 
     def test_the_monitor_strip_follows_the_screen_not_the_app(self):
         self.assertIsNone(self.check(MONITOR, True, 9, dx=0.3))
