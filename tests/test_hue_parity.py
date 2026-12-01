@@ -348,5 +348,55 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual(steps[7]["status"], 404)
 
 
+@unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
+                     "Requires the pinned public diyHue image")
+class ResourceIntegrityTests(unittest.TestCase):
+    """The resources a Hue bridge lists hold together as on a real bridge."""
+
+    KEY = {"hue-application-key": "<key:1>"}
+
+    def flow(self, name, steps):
+        with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
+            fixture = Path(directory) / f"{name}.json"
+            fixture.write_text(json.dumps({"flow": name, "source": "synthetic",
+                                           "keys": {"<key:1>": "probe"}, "steps": steps}))
+            return [step["response"] for step in replay(fixture)["steps"]]
+
+    def listing(self):
+        answer = self.flow("listing", [{"request": {
+            "method": "GET", "path": "/clip/v2/resource", "headers": self.KEY}}])[0]
+        return answer["body"]["data"]
+
+    def test_each_listed_resource_is_found_by_its_id(self):
+        # The Hue app reads a resource it found in the listing by its id; the
+        # bridge's own resources (its device, services and home) were not found.
+        listed = [item for item in self.listing()
+                  if re.fullmatch(r"<[a-z_]+[:@>].*", item["id"])]
+        self.assertIn("<device:bridge>", [item["id"] for item in listed])
+        answers = self.flow("by-id", [{"request": {
+            "method": "GET", "path": f"/clip/v2/resource/{item['type']}/{item['id']}",
+            "headers": self.KEY}} for item in listed])
+        for item, answer in zip(listed, answers):
+            with self.subTest(resource=item["id"]):
+                self.assertEqual(answer["status"], 200)
+                self.assertEqual(answer["body"], {"errors": [], "data": [item]})
+
+    def test_a_gradient_light_reports_its_mounting_and_pixels(self):
+        # A real bridge reports how a gradient light is mounted; the Hue app does
+        # not place a gradient light whose mounting is not set.
+        gradients = [item for item in self.listing()
+                     if item["type"] == "light" and "gradient" in item]
+        self.assertTrue(gradients)
+        for light in gradients:
+            with self.subTest(light=light["id"]):
+                gradient = light["gradient"]
+                self.assertIn(gradient["mode"], gradient["mode_values"])
+                self.assertIsInstance(gradient["pixel_count"], int)
+                self.assertGreaterEqual(gradient["pixel_count"], gradient["points_capable"])
+                mounting = light["content_configuration"]
+                self.assertEqual(mounting["order"]["status"], "set")
+                self.assertEqual(mounting["orientation"]["status"], "set")
+
+
 if __name__ == "__main__":
     unittest.main()

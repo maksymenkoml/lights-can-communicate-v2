@@ -886,6 +886,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -914,6 +926,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -1028,6 +1045,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -1056,6 +1085,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -1170,6 +1204,18 @@
         "mirek_valid": false
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -1198,6 +1244,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 9,
         "points": [
          {
           "color": {
@@ -2710,6 +2761,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2738,6 +2801,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -2897,6 +2965,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2925,6 +3005,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -3084,6 +3169,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 51.57,
         "min_dim_level": 0.1
@@ -3112,6 +3209,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -3271,6 +3373,18 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "order": {
+         "configurable": false,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": false,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 100.0,
         "min_dim_level": 0.1
@@ -3299,6 +3413,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {

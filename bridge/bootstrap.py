@@ -697,9 +697,34 @@ def advertise_selected_power(lamp, values):
         return original_light_event(lamp, values)
 
 
+def gradient_pixels(lamp, points):
+    try:
+        segments = lamp.getV2Entertainment()["segments"]["segments"]
+        return max(points, sum(segment["length"] for segment in segments))
+    except (KeyError, TypeError):
+        return points
+
+
+def with_gradient_mounting(lamp, result):
+    """A gradient light as a real bridge reports it: its pixels, its one gradient
+    mode, and its mounting set (the Hue app does not place a gradient light whose
+    mounting is not set). The mounting is fixed, as the stream topology is."""
+    gradient = result.get("gradient")
+    if not isinstance(gradient, dict):
+        return result
+    points = gradient.get("points_capable", len(gradient.get("points", [])))
+    gradient.update(mode="interpolated_palette", mode_values=["interpolated_palette"],
+                    pixel_count=gradient_pixels(lamp, points))
+    result["content_configuration"] = {
+        "orientation": {"status": "set", "configurable": False, "orientation": "horizontal"},
+        "order": {"status": "set", "configurable": False, "order": "forward"},
+    }
+    return result
+
+
 def power_aware_light_api(lamp):
     with play_guard.lock:
-        result = original_light_api(lamp)
+        result = with_gradient_mounting(lamp, original_light_api(lamp))
         return power_feedback.constrain_v2(lamp, result) if power_feedback is not None else result
 
 
@@ -1064,6 +1089,40 @@ def settle_revocation(response):
                 print("Hue identity: a removal diyHue refused stays recorded",
                       file=sys.stderr)
     release_revocation_lock()
+    return response
+
+
+RESOURCE_RULE = "/clip/v2/resource/<string:resource>"
+SINGLE_RESOURCE_RULE = "/clip/v2/resource/<string:resource>/<string:resourceid>"
+
+
+# Registered after settle_revocation, so the log and the capture see the answer sent.
+@app.after_request
+def find_listed_resource(response):
+    """Answer a resource the bridge lists by its id, as a real bridge does.
+
+    diyHue finds only lights, groups, scenes and sensors by id: the bridge's own
+    device, its services, its home and the other built-in resources answer an empty
+    list (the bridge home a 500), although the listing has them. An unauthorized
+    request keeps diyHue's answer."""
+    if (request.method != "GET" or request.url_rule is None
+            or request.url_rule.rule != SINGLE_RESOURCE_RULE
+            or response.status_code not in (200, 500)):
+        return response
+    answer = response.get_json(silent=True)
+    if response.status_code == 200 and not (isinstance(answer, dict) and answer.get("data") == []):
+        return response
+    arguments = request.view_args or {}
+    endpoint = next((rule.endpoint for rule in app.url_map.iter_rules()
+                     if rule.rule == RESOURCE_RULE and "GET" in rule.methods), None)
+    listed = app.make_response(app.view_functions[endpoint](resource=arguments["resource"]))
+    found = [item for item in ((listed.get_json(silent=True) or {}).get("data") or [])
+             if isinstance(item, dict) and item.get("id") == arguments["resourceid"]]
+    if listed.status_code != 200 or len(found) != 1:
+        return response
+    response.status_code = 200
+    response.set_data(json.dumps({"errors": [], "data": found}))
+    response.mimetype = "application/json"
     return response
 
 
