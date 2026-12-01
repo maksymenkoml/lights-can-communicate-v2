@@ -3841,6 +3841,26 @@ test('a deep light shows its smoothing window as a band on the screen edge',asyn
  assert.deepEqual([...app.stage.querySelectorAll('#sync-links .sync-window:not(.ray-ghost)')].map(n=>n.dataset.k).sort(),['play-center:w0','play-left:w0']);
 });
 
+test('a strip that wraps the display in place of the Monitor Strip syncs from its own place like the server',async()=>{
+ // bridge/sync_projection classifies by the row: only the Monitor Strip follows the screen.
+ // A substitute strip is drawn round the display but samples from its saved place and depth.
+ const id='device-'+'a'.repeat(32),layout=seatRoom();
+ layout.devices=layout.devices.filter(row=>row.id!=='hue-monitor');
+ layout.devices.push({id,scale:80,positionCm:{x:120,height:125,depth:45},orientation:'horizontal',shape:'strip',name:'Lightstrip',model:'LCX005',zones:9});
+ const room=litRoom(),live=liveOk({lamps:{...room.lamps,[id]:lit(Array(9).fill([200,100,50]))},lights:[enrolledRow(id,{provider:'hue',model:'LCX005',zones:9})]});
+ const app=await harness({layout,syncBox:syncingBox(),live:()=>live});await app.advance(1500);
+ assert.deepEqual(json(app,'[lamps.find(l=>l.id==="'+id+'").form,lamps.find(l=>l.id==="'+id+'").unbound]'),['strip',false],'it wraps the display');
+ // The output of bridge/sync_projection.light_entry for that row in the same room.
+ assert.deepEqual(zonesOf(app,id),entryRows({samples:[[0.9317831547427117,1]],gains:[1],spreads:[0.075]}));
+ // The Sync view shows its window, from its own place.
+ app.run('select("'+id+'")');await app.advance(400);
+ assert.equal(app.stage.querySelectorAll('#sync-links .sync-window:not(.ray-ghost)').length,1,'its band');
+ const start=json(app,'camera.at(20,125+0,45)'),ray=app.stage.querySelector('#sync-links .ray:not(.ray-ghost)').getAttribute('d');
+ assert.ok(ray.startsWith('M'+start.x+' '+start.y+'L'),'the ray starts at its saved place: '+ray);
+ app.run('select("monitor")');await app.advance(400);
+ assert.ok([...app.stage.querySelectorAll('#sync-links .sync-window:not(.ray-ghost)')].some(n=>n.dataset.k===id+':w0'),'the display shows it too');
+});
+
 test('a light at depth 0 shows exactly today\'s rays',async()=>{
  const app=await harness({layout:seatRoom({},{'play-left':{x:35,height:105}}),syncBox:syncingBox(),live:litRoom()});
  assert.equal(app.run('mode'),'sync');

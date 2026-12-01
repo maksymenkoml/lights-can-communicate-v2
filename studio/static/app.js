@@ -636,13 +636,19 @@ function syncSegment(low,high,upper,fade){
 // sync_projection._Projector.light: the point is seen from the seat at the light's depth,
 // the fade stays at the light's own place. A floor light keeps its per-segment fade and
 // projects each segment's lit centroid. The monitor strip follows the screen: no depth.
+// Like light_geometry.geometry_for, only the Monitor Strip has the screen's geometry: a
+// strip that wraps the display in its place samples from its own saved place and depth.
+const followsScreen=l=>l.id===MONITOR;
+function syncPlace(l){return l.barAt?{x:l.barAt.x,h:l.barAt.h,d:l.barAt.d??0}:{x:l.x,h:l.h,d:l.d||0}}
+// Where a zone is on the room: a floor light's segment middle, else where Sync samples it.
+function zoneHeight(l,i){const p=syncPlace(l);return l.form==='floor'?p.h+6+(i+.5)*128/7:sampleHeight({form:l.form,h:p.h})}
 function syncProjection(l){
  // Sync samples the picture on the display: a room without one has no samples.
  if(!environment.display||l.unbound||l.enabled===false||syncRole(l)!=='sync')return [];
- if(l.form==='strip'){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height),spread:0}))}
- const depth=l.d||0,spread=syncSpread(depth);
- if(l.form==='floor'){const b=syncBounds(l.x);return Array.from({length:7},(_,i)=>{const lo=l.h+6+i*128/7,hi=l.h+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(l.x,center,depth),gain,spread}})}
- const h=sampleHeight(l);return [{point:seenPoint(l.x,h,depth),gain:syncGain(l.x,h),spread}];
+ if(followsScreen(l)){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height),spread:0}))}
+ const {x,h:base,d:depth}=syncPlace(l),spread=syncSpread(depth);
+ if(l.form==='floor'){const b=syncBounds(x);return Array.from({length:7},(_,i)=>{const lo=base+6+i*128/7,hi=base+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(x,center,depth),gain,spread}})}
+ const h=zoneHeight(l,0);return [{point:seenPoint(x,h,depth),gain:syncGain(x,h),spread}];
 }
 // Where Sync samples a one-zone lamp: a table lamp's shade, else the lamp's position.
 function sampleHeight(l){return l.form==='table'?l.h+TABLE_LENS_CM:l.h}
@@ -1240,7 +1246,7 @@ function syncScreenSvg({cx,cy,mw,mh}){
 function syncZones(l,{cx,cy,mw,mh}){
  const screen=([u,v])=>[cx+(u-.5)*mw,cy+(.5-v)*mh];
  return syncProjection(l).map((row,i)=>{
-  const {x,y}=camera.at(l.x,l.form==='floor'?l.h+6+(i+.5)*128/7:sampleHeight(l),l.d||0);
+  const p=syncPlace(l),{x,y}=camera.at(p.x,zoneHeight(l,i),p.d);
   if(!row.point||row.gain<=0)return {x,y,on:false};
   const [u,v]=row.point,[sx,sy]=screen(row.point);
   return {x,y,on:true,u,v,sx,sy,c:zoneColor(l,i),band:row.spread>0?windowBand(row.point,row.spread).map(screen):null};
@@ -1261,15 +1267,15 @@ function syncLinksSvg(geo){
  let out='<g id="sync-links" pointer-events="none">';
  if(selected==='monitor'){
   for(const l of lamps){
-   if(l.form==='strip'||l.unbound||l.enabled===false||lampDark(l))continue;
+   if(followsScreen(l)||l.unbound||l.enabled===false||lampDark(l))continue;
    syncZones(l,geo).forEach((z,i)=>{if(z.on)out+=bandMarkup(l,z,i)+rayMarkup(l,z,i)+sampleMarkup(l,z,i)});
   }
   return out+'</g>';
  }
  const l=lamps.find(l=>l.id===selected);if(!l||l.unbound)return '';
  syncZones(l,geo).forEach((z,i)=>{
-  if(!z.on){if(l.form!=='strip')out+='<circle class="zone-off" cx="'+z.x+'" cy="'+z.y+'" r="2.5"/>';return}
-  if(l.form!=='strip')out+=bandMarkup(l,z,i)+rayMarkup(l,z,i);
+  if(!z.on){if(!followsScreen(l))out+='<circle class="zone-off" cx="'+z.x+'" cy="'+z.y+'" r="2.5"/>';return}
+  if(!followsScreen(l))out+=bandMarkup(l,z,i)+rayMarkup(l,z,i);
   out+=sampleMarkup(l,z,i);
  });
  return out+'</g>';
