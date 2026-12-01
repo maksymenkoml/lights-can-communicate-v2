@@ -33,7 +33,7 @@ h1,h2,p{margin:0}
 .seat-ring{fill:none;stroke:var(--edge);stroke-width:1.2;stroke-dasharray:4 5;vector-effect:non-scaling-stroke}
 .seat-group .chair{opacity:.4}
 .seat-eye{fill:var(--accent);stroke:var(--halo);stroke-width:2;vector-effect:non-scaling-stroke}
-.monitor-group,.box-group{cursor:pointer;outline:none}.desk-group,.cabinet-group{cursor:grab;outline:none}.desk-group:active,.cabinet-group:active{cursor:grabbing}
+.monitor-group,.box-group{cursor:pointer;outline:none}.desk-group,.desk-back,.cabinet-group{cursor:grab;outline:none}.desk-group:active,.desk-back:active,.cabinet-group:active{cursor:grabbing}
 .seat-group{outline:none}.seat-hit{fill:transparent;cursor:grab}.seat-hit:active{cursor:grabbing}.seat-group.chosen .seat-ring{stroke:var(--accent);stroke-dasharray:none}
 .box-body{fill:#1c2431;stroke:#465468;stroke-width:1}
 .box-led{fill:#3b4657;transition:fill .3s ease}
@@ -104,7 +104,7 @@ h1,h2,p{margin:0}
 .ui-tooltip{position:fixed;z-index:1000;max-width:min(270px,calc(100vw - 20px));padding:8px 11px;border:1px solid #ffffff17;font-weight:400;letter-spacing:0;pointer-events:none;opacity:0;transition:opacity 100ms ease;white-space:normal}
 .ui-tooltip.visible{opacity:1}
 
-.lamp,.light-mark,.seat-group,.desk-group,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
+.lamp,.light-mark,.seat-group,.desk-group,.desk-back,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
 .handles{pointer-events:none}
 .handle{pointer-events:all;outline:none}
 .handle .knob{fill:var(--surface);stroke:var(--accent);vector-effect:non-scaling-stroke}

@@ -328,7 +328,7 @@ function keepRiders(get,edit){
  const start=drag?drag.riders??=ridersOf(get):ridersOf(get);
  edit();seatRiders(get,start);
 }
-function selectionFocus(){return ['monitor','box','desk','seat'].includes(selected)||isCabinet(selected)?'[data-select="'+selected+'"]':'[data-lamp="'+selected+'"]'}
+function selectionFocus(){return ['monitor','box','desk','seat'].includes(selected)||isCabinet(selected)?'[data-select="'+selected+'"][tabindex]':'[data-lamp="'+selected+'"]'}
 function snapshot(){return JSON.stringify({lamps,environment})}
 function remember(){past.push(snapshot());future=[];if(past.length>40)past.shift()}
 function recordChange(before){if(snapshot()===before)return;past.push(before);if(past.length>40)past.shift();future=[]}
@@ -984,9 +984,10 @@ function roomFloorSvg(){
   +'<path class="room-edge" d="M'+spot(-X,0,D)+'L'+spot(-X,0,0)+'L'+spot(X,0,0)+'L'+spot(X,0,D)+'M'+spot(-X,0,0)+'L'+spot(-X,H,0)+'M'+spot(X,0,0)+'L'+spot(X,H,0)+'"/></g>';
 }
 // The objects of the room, far first. A piece is drawn at its front edge, over what stands
-// under its top; whatever stands on or above a piece's top inside its footprint (a light, the
-// display, the Sync Box) is drawn after the piece; the rest goes by its depth: a light by its
-// base, the chair at the seat. Among objects raised to the same piece front, the piece comes
+// under its top; the desk's back legs and crossbar are drawn apart at their own depth, so a
+// light under the top in front of them is drawn over them. Whatever stands on or above a
+// piece's top inside its footprint (a light, the display, the Sync Box) is drawn after the
+// piece; the rest goes by its depth: a light by its base, the chair at the seat. Among objects raised to the same piece front, the piece comes
 // first and the rest go by their own depth (d), so a light behind the monitor on the desk top
 // is still drawn before it. Each item that hides what is drawn before it gives its shapes on
 // the screen (cover), which the X-ray reads.
@@ -994,7 +995,11 @@ function drawDepth(x,d,h){let k=d;for(const p of [deskPiece(),...(environment.ca
 function sceneItems(){
  const g=wallGeometry(),s=strip(),items=[];
  for(const c of environment.cabinets??[])items.push({key:pieceFront(c),piece:true,d:pieceBack(c),svg:()=>cabinetSvg(c),cover:()=>cabinetCover(c)});
- if(environment.desk)items.push({key:pieceFront(deskPiece()),piece:true,d:pieceBack(deskPiece()),svg:()=>deskSvg(g),cover:()=>deskCover(g)});
+ if(environment.desk){
+  const s=deskShape(g);
+  items.push({key:s.back,piece:true,d:s.d0,svg:()=>deskBackSvg(g),cover:()=>deskBackCover(g)});
+  items.push({key:s.d1,piece:true,d:s.d0,svg:()=>deskSvg(g),cover:()=>deskFrontCover(g)});
+ }
  if(environment.display)items.push({key:drawDepth(s.x,s.d??0,s.h),d:s.d??0,svg:()=>displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g)),cover:()=>displayCover(g)});
  if(syncHere())items.push({key:drawDepth(boxX(),boxDepth(),deskTop()),d:boxDepth(),svg:syncBoxSvg,cover:boxCover});
  // The chair lets the lights behind it show through: it hides none of them.
@@ -1008,22 +1013,27 @@ function sceneObjectsSvg(){return sceneItems().map(item=>item.svg()).join('')}
 function wallCover(d,{x,y,w,h}){const k=camera.scale(d),p=(px,py)=>[num(k*px+CAMERA_X*(1-k)),num(k*py+HORIZON_Y*(1-k))];return [p(x,y),p(x+w,y),p(x+w,y+h),p(x,y+h)]}
 function roomCover(places){return places.map(([x,h,d])=>{const p=camera.at(x,h,d);return [num(p.x),num(p.y)]})}
 // The desk: a tabletop from its back edge to its front, the wall drawing of its front edge
-// and legs moved to their depths. deskSvg draws these shapes; deskCover gives them on the screen.
+// and legs moved to their depths. It is two scene items: deskBackSvg draws the floor shadow,
+// the back legs and the crossbar, deskSvg the front legs, the top and the edge; deskBackCover
+// and deskFrontCover give their shapes on the screen.
 function deskShape({w,left,top}){
  const right=left+w,d0=environment.deskDepth??0,d1=d0+(environment.deskDeep??PIECE_DEEP.desk.fallback),ht=environment.height,x0=(environment.deskX??0)-environment.width/2,x1=x0+environment.width;
  const legs=[left+15,right-27].map(x=>({x,y:top+13,w:12,h:740-top-15,foot:{x:x-9,y:736,w:30,h:4}}));
  return {d0,d1,x0,x1,ht,legs,back:d0+4,front:d1-4,bar:{x:left+17,y:top+23,w:w-34,h:5},edge:{x:left,y:top,w,h:16},top:[[x0,ht,d0],[x1,ht,d0],[x1,ht,d1],[x0,ht,d1]]};
 }
-function deskCover(g){
- const s=deskShape(g),legs=d=>s.legs.flatMap(l=>[wallCover(d,l),wallCover(d,l.foot)]);
- return [...legs(s.back),wallCover(s.back,s.bar),...legs(s.front),roomCover(s.top),wallCover(s.d1,s.edge)];
+const deskLegCovers=(s,d)=>s.legs.flatMap(l=>[wallCover(d,l),wallCover(d,l.foot)]);
+function deskBackCover(g){const s=deskShape(g);return [...deskLegCovers(s,s.back),wallCover(s.back,s.bar)]}
+function deskFrontCover(g){const s=deskShape(g);return [...deskLegCovers(s,s.front),roomCover(s.top),wallCover(s.d1,s.edge)]}
+function deskLegsSvg(s,top){return s.legs.map(l=>'<rect x="'+l.x+'" y="'+l.y+'" width="'+l.w+'" height="'+l.h+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(l.x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+l.foot.x+'" y="'+l.foot.y+'" width="'+l.foot.w+'" height="'+l.foot.h+'" rx="2" fill="var(--furniture-metal)"/>').join('')}
+// The back of the desk is pressed like the desk; the front part keeps the keyboard focus.
+function deskBackSvg(g){
+ const s=deskShape(g),{d0,d1,x0,x1}=s;
+ const shadow='<path class="furniture-shadow" d="M'+spot(x0-3,0,d0)+'L'+spot(x1+3,0,d0)+'L'+spot(x1+6,0,d1+6)+'L'+spot(x0-6,0,d1+6)+'Z" fill="#172334" opacity=".14" filter="url(#furniture-shadow)"/>';
+ return '<g class="desk-back'+(selected==='desk'?' chosen':'')+'" data-select="desk" aria-hidden="true">'+shadow+'<g'+camera.depth(s.back)+'>'+deskLegsSvg(s,g.top)+'<rect x="'+s.bar.x+'" y="'+s.bar.y+'" width="'+s.bar.w+'" height="'+s.bar.h+'" rx="2" fill="var(--furniture-metal)" opacity=".55"/></g></g>';
 }
 function deskSvg(g){
  const {w,left,top}=g,right=left+w,s=deskShape(g),{d0,d1,x0,x1,ht}=s;
- const legs=s.legs.map(l=>'<rect x="'+l.x+'" y="'+l.y+'" width="'+l.w+'" height="'+l.h+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(l.x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+l.foot.x+'" y="'+l.foot.y+'" width="'+l.foot.w+'" height="'+l.foot.h+'" rx="2" fill="var(--furniture-metal)"/>').join('');
- let desk='<path class="furniture-shadow" d="M'+spot(x0-3,0,d0)+'L'+spot(x1+3,0,d0)+'L'+spot(x1+6,0,d1+6)+'L'+spot(x0-6,0,d1+6)+'Z" fill="#172334" opacity=".14" filter="url(#furniture-shadow)"/>';
- desk+='<g'+camera.depth(s.back)+'>'+legs+'<rect x="'+s.bar.x+'" y="'+s.bar.y+'" width="'+s.bar.w+'" height="'+s.bar.h+'" rx="2" fill="var(--furniture-metal)" opacity=".55"/></g>';
- desk+='<g'+camera.depth(s.front)+'>'+legs+'</g>';
+ let desk='<g'+camera.depth(s.front)+'>'+deskLegsSvg(s,top)+'</g>';
  desk+='<path class="desk-top" d="M'+s.top.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
  desk+='<g'+camera.depth(d1)+'><rect x="'+s.edge.x+'" y="'+s.edge.y+'" width="'+s.edge.w+'" height="'+s.edge.h+'" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/><path d="M'+(left+8)+' '+(top+8)+'H'+(right-8)+'M'+(left+17)+' '+(top+11)+'H'+(right-28)+'" stroke="#70451f" stroke-opacity=".12" stroke-width=".6"/></g>';
  const deskHit='<path d="M'+spot(x0-1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht-10,d1)+'L'+spot(x0-1.5,ht-10,d1)+'Z" fill="transparent"/>';
@@ -1297,7 +1307,7 @@ function applyFocus(){
  if(selected==='monitor'&&mode==='sync')lamps.forEach(l=>{if(!l.unbound&&l.enabled!==false&&!lampDark(l)&&syncSummary(l).active)keep.add(l.id)});
  // The strip wraps the monitor, so a chosen strip keeps it.
  if(selected&&selected===wrapOf(lamps)?.id)keep.add('monitor');
- const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.light-mark,.seat-group,.desk-group,.cabinet-group,.monitor-group,.box-group');
+ const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.light-mark,.seat-group,.desk-group,.desk-back,.cabinet-group,.monitor-group,.box-group');
  nodes.forEach(n=>{
   const key=focusKey(n),want=on&&!keep.has(key)?.22:1,was=focusState.has(key)?focusState.get(key):want;
   next.set(key,want);n.style.transition='none';n.style.opacity=was;if(was!==want)changed.push([n,want]);
@@ -2439,9 +2449,10 @@ function markLamp(id){
  const stage=$('#stage');stage.querySelectorAll('.list-hover').forEach(n=>n.classList.remove('list-hover'));stage.querySelector('#list-mark')?.remove();
  if(!id)return;
  const q=CSS.escape(id),lamp=stage.querySelector('[data-lamp="'+q+'"]');if(lamp){lamp.classList.add('list-hover');stage.querySelector('[data-ghost="'+q+'"]')?.classList.add('list-hover');return}
- const piece=stage.querySelector('[data-select="'+q+'"]');if(!piece)return;piece.classList.add('list-hover');
+ // The desk is drawn in two parts; the frame goes round both.
+ const parts=[...stage.querySelectorAll('[data-select="'+q+'"]')];if(!parts.length)return;parts.forEach(n=>n.classList.add('list-hover'));
  let box=null;
- piece.querySelectorAll('rect,path,ellipse,circle,line,polygon,polyline').forEach(n=>{
+ parts.flatMap(n=>[...n.querySelectorAll('rect,path,ellipse,circle,line,polygon,polyline')]).forEach(n=>{
   if(n.closest('.furniture-select,[class*="hit"],.contact-shadow,.render-wash,.render-bloom,[filter]')||n.getAttribute('fill')==='transparent')return;
   const r=n.getBoundingClientRect();if(!r.width&&!r.height)return;
   box=box?{l:Math.min(box.l,r.left),t:Math.min(box.t,r.top),r:Math.max(box.r,r.right),b:Math.max(box.b,r.bottom)}:{l:r.left,t:r.top,r:r.right,b:r.bottom};

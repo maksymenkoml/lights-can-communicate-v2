@@ -3445,6 +3445,30 @@ test('on the desk top, a light behind the monitor or the Sync Box is drawn befor
  assert.ok(docIndex(app,app.lamp('hue-monitor'))>docIndex(app,app.$('.monitor-group')),'the strip still wraps the monitor');
 });
 
+test('the desk\'s back legs stay behind a light standing in front of them',async()=>{
+ const layout=canonical(saved());// the Govees at the desk corners, 30 cm from the wall
+ Object.assign(layout.devices.find(r=>r.id==='govee-left').positionCm,{x:27});// room x -73, in front of the left back leg
+ const app=await harness({layout});await app.advance(1000);
+ const back=app.$('.desk-back'),lamp=app.lamp('govee-left');
+ assert.ok(back,'the back legs and the crossbar are drawn on their own');
+ assert.equal(back.dataset.select,'desk','a press on them chooses the desk');
+ assert.ok(docIndex(app,back)<docIndex(app,lamp),'before the floor lamp in front of them');
+ assert.ok(docIndex(app,lamp)<docIndex(app,app.$('.desk-group')),'the top and the front legs after it');
+ // The back parts as drawn and the front parts (front legs, top, edge), on the screen.
+ const parts=json(app,'(s=>({back:[...s.legs.flatMap(l=>[wallCover(s.back,l),wallCover(s.back,l.foot)]),wallCover(s.back,s.bar)],front:[...s.legs.flatMap(l=>[wallCover(s.front,l),wallCover(s.front,l.foot)]),roomCover(s.top),wallCover(s.d1,s.edge)]}))(deskShape(wallGeometry()))');
+ for(const id of ['govee-left','govee-right']){
+  const o=json(app,'occlusion(lamps.find(l=>l.id==="'+id+'"))'),pts=json(app,'lampSamples(lamps.find(l=>l.id==="'+id+'"))');
+  const same=(p,q)=>JSON.stringify(p)===JSON.stringify(q);
+  assert.ok(!o.polygons.some(p=>parts.back.some(q=>same(p,q))),id+': the back legs hide nothing of it');
+  const behindFront=pts.filter(p=>parts.front.some(q=>inside(p,q))).length/pts.length;
+  assert.ok(Math.abs(o.hidden-behindFront)<.01,id+': hidden only where the top and the front legs cover it ('+o.hidden+' vs '+behindFront+')');
+  assert.equal(!!app.stage.querySelector('[data-ghost="'+id+'"]'),behindFront>0,id+': a ghost only when something hides it');
+ }
+ // Under the top, behind the front legs, a light is still hidden by them.
+ app.run('Object.assign(lamps.find(l=>l.id==="govee-left"),{x:-60,d:50});render()');
+ assert.ok(json(app,'occlusion(lamps.find(l=>l.id==="govee-left"))').hidden>0,'the top and the front legs hide a light under the desk');
+});
+
 // ---------------------------------------------------------- pan and zoom --
 const viewBox=app=>{const [x,y,w,h]=app.stage.getAttribute('viewBox').split(' ').map(Number);return {x,y,w,h}};
 const zoom=app=>app.run('stageView.z');
