@@ -2615,9 +2615,16 @@ function applyModel(m){
  if(selected&&!present(selected))selected=null;
  lastPersisted=JSON.stringify(pack());
 }
+// The drawing form of a layout row, as fromLayout gives it, and whether the row rides a piece
+// of the same layout, as ridersOf decides for the room on the page.
+function rowForm(row){const m=MIGRATED.find(s=>s.id===row.id);return formOf(row.id,m?m.shape:SHAPES.includes(row.shape)?row.shape:'bar')}
+function ridesPiece(p,row){
+ const form=rowForm(row),{x,height,depth}=row.positionCm;
+ return form==='table'?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
+}
 function mergeLayouts(base,local,remote){
  // Older files read as version 8, so an older baseline is no local change by itself.
- const result=currentLayout(remote),equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const result=currentLayout(remote),theirs=clone(result),equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  [base,local]=[base,local].map(currentLayout);
  const field=(out,key,b,l)=>{if(!equal(b,l)){if(l===undefined)delete out[key];else out[key]=clone(l);}};
  field(result,'room',base.room,local.room);
@@ -2661,6 +2668,22 @@ function mergeLayouts(base,local,remote){
   field(target,'enabled',previous.enabled===false?false:undefined,current.enabled===false?false:undefined);
   field(target,'syncRole',previous.syncRole!=='sync'?previous.syncRole:undefined,current.syncRole!=='sync'?current.syncRole:undefined);
   for(const key of ['x','height','depth'])field(target.positionCm,key,previous.positionCm[key],current.positionCm[key]);
+ }
+ // A light that rides a piece in the base and on both sides moves with the piece: its place
+ // relative to the piece merges like a field, and it stays on the merged piece. So a piece
+ // edit here and a piece move there do not leave the light behind.
+ for(const p of result.furniture){
+  const pieces=[base,local,theirs].map(l=>l.furniture.find(q=>q.id===p.id));if(pieces.some(q=>!q))continue;
+  const reach=Math.floor(p.width/2/STEP)*STEP;
+  for(const target of result.devices){
+   const rows=[base,local,theirs].map(l=>l.devices.find(d=>d.id===target.id));
+   if(rows.some(r=>!r)||!rows.every((r,i)=>ridesPiece(pieces[i],r)))continue;
+   const offset=(axis,at)=>{const [b,l,r]=rows.map((row,i)=>row.positionCm[axis]-at(pieces[i]));return b===l?r:l};
+   const pos=target.positionCm;
+   pos.x=clamp(p.x+clamp(offset('x',q=>q.x),-reach,reach),DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);
+   pos.depth=ontoPiece(p.depth+offset('depth',pieceBack),p);
+   if(rowForm(target)==='table')pos.height=p.height;
+  }
  }
  return result;
 }

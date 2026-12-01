@@ -3333,6 +3333,29 @@ test('a merge keeps every piece inside the room',async()=>{
  for(const p of [desk,cabinet,far])assert.ok(p.depth+p.deep<=300,p.id+' fits');
 });
 
+test('a merge keeps a light on the piece it rides when both sides moved them',async()=>{
+ const app=await harness();await app.advance(100);
+ const merge=(base,local,remote)=>json(app,'mergeLayouts('+JSON.stringify(base)+','+JSON.stringify(local)+','+JSON.stringify(remote)+')');
+ const base=json(app,'pack()'),desk=base.furniture[0],row=l=>l.devices.find(d=>d.id==='play-left').positionCm;
+ Object.assign(desk,{depth:10,deep:80});Object.assign(row(base),{x:desk.x,height:desk.height,depth:85});
+ const local=structuredClone(base),remote=structuredClone(base);
+ // Here the desk is cut to 40 cm front to back, which brings the Play to its new front;
+ // there the desk moves 100 cm back from the wall and takes the Play with it.
+ local.furniture[0].deep=40;row(local).depth=50;
+ remote.furniture[0].depth=110;row(remote).depth=185;
+ let merged=merge(base,local,remote);
+ assert.deepEqual([merged.furniture[0].depth,merged.furniture[0].deep],[110,40]);
+ assert.equal(row(merged).depth,150,'the Play stays at the front of the merged desk');
+ // A move of the Play along the desk here and of the desk there: both hold.
+ const along=structuredClone(base);row(along).depth=60;row(along).x=desk.x+20;
+ remote.furniture[0].x=desk.x-30;row(remote).x=desk.x-30;
+ merged=merge(base,along,remote);
+ assert.deepEqual([row(merged).x,row(merged).depth],[desk.x-10,160],'the Play keeps its place on the desk');
+ // A Play taken off the desk here keeps the place it was given.
+ const off=structuredClone(base);row(off).depth=250;
+ assert.equal(row(merge(base,off,remote)).depth,250);
+});
+
 test('a desk added under a display seats the display on it, depth included',async()=>{
  const app=await harness();await app.advance(100);
  app.run('removeFurniture("desk");strip().d=0;render()');
