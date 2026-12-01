@@ -399,7 +399,9 @@ function markSyncStart(){syncStartedAt=performance.now();clearTimeout(syncStartT
 function hueRuntimeStatus(){
  if(liveState()!=='hue-runtime')return null;
  const name=typeof liveSnapshot.sync.reason==='string'?liveSnapshot.sync.reason:'';
- return {level:'bad',short:"hue bridge can't start",label:"Hue bridge can't start",detail:'The Hue runtime changed'+(name?' ('+name+')':'')};
+ // The gateway also stops when its record of removed pairings can't be read.
+ const detail=name==='revocation record'?"The pairing removal record can't be read (state/hue-revoked.json)":'The Hue runtime changed'+(name?' ('+name+')':'');
+ return {level:'bad',short:"hue bridge can't start",label:"Hue bridge can't start",detail};
 }
 function cornerStatus(){
  const stopped=hueRuntimeStatus();if(stopped)return stopped;

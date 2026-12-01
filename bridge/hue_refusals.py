@@ -4,7 +4,7 @@ The contract (hue_contract) marks the routes a tested client uses as supported, 
 ``supported_requests`` adds narrower requests on a generic route (a pairing removal
 on diyHue's generic v1 delete). Every other request passes to diyHue and is logged as
 unsupported. With enforcement on (core.json ``gateway.hue_enforce``), an unsupported
-write gets a Hue error and never reaches diyHue; reads always pass.
+write on a Hue path gets a Hue error and never reaches diyHue; reads always pass.
 """
 
 WRITES = frozenset(("PUT", "POST", "DELETE", "PATCH"))
@@ -30,10 +30,10 @@ class Refusals:
                            for key, value in item["view_args"].items())
                    for item in self.requests)
 
-    def refused(self, rule, method, view_args):
-        """Whether enforcement refuses the request: a served, unsupported write."""
-        return rule is not None and method in WRITES and not self.supported(rule, method,
-                                                                             view_args)
+
+def hue_path(path):
+    """Whether ``path`` belongs to the Hue v1 or v2 API."""
+    return path == "/api" or path.startswith(("/api/", "/clip/v2/"))
 
 
 def refusal(path, method):

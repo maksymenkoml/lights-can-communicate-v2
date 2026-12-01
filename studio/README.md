@@ -303,8 +303,9 @@ hold (`live-output-hold`) reports Not syncing without contacting the adapter.
 When the gateway's start-up guard found that the diyHue runtime no longer has a
 name the bridge patches (`hue-runtime.json` in the state folder), the status reads
 "Hue bridge can't start" in red, with or without a box, and its tooltip names the
-changed name ("The Hue runtime changed (Light._setV1State)"). It clears once a
-start passes the guard.
+changed name ("The Hue runtime changed (Light._setV1State)"). The gateway stops the
+same way when its record of removed pairings (`state/hue-revoked.json`) cannot be
+read; the tooltip then names that file. It clears once a start passes the guard.
 
 ## Sync Box
 

@@ -146,16 +146,20 @@ To remove a pairing, delete the API user through the bridge (v1
 `DELETE /api/<key>/config/whitelist/<user>`); deleting diyHue's files alone brings
 the pairings back from the snapshot. diyHue answers that delete before its
 debounced save, so the gateway first records the removed user in
-`state/hue-revoked.json` (mode 0600, SHA-256 digests of the user name and its create
-date, never the keys; a later pairing that gets the same name has another create
-date and stays). At every start it removes a recorded user that `config.yaml` or the
+`state/hue-revoked.json` (mode 0600, SHA-256 digests of the user names, never the
+keys). Pairing removals run one at a time; when diyHue does not carry one out, its
+record is withdrawn. A new pairing that diyHue gives a recorded name (it builds Hue
+Essentials names from part of a time-based uuid) gets a fresh name before the answer.
+At every start the gateway removes a recorded user that `config.yaml` or the
 snapshot still holds, and that user's rooms and scenes pass to the bridge's own
 user, as diyHue's delete passes them on. The removal of the bridge's own user is not
 recorded: that user comes back at every start. The request log masks the removed
-user, which is a key as well. When the record cannot be written (or an existing
-record cannot be read), the delete gets a Hue error 901 with status 503, diyHue does
-not run it and the key stays valid; an unreadable record is kept for the owner to
-inspect.
+user, which is a key as well. When the record cannot be written, the delete gets a
+Hue error 901 with status 503, diyHue does not run it and the key stays valid. When
+the record exists but cannot be read, the gateway does not start, the same way as a
+changed runtime (`hue-runtime.json`, exit status 78), and Light Studio shows "Hue
+bridge can't start" with the file named; repair or remove the file, then restart the
+container.
 
 ### Refusals
 
@@ -163,7 +167,8 @@ Every request that the contract does not support (no supported route and no
 supported request above) is logged in `state/requests.jsonl` with
 `"unsupported": true` and, by default, passes to diyHue as before. With
 `gateway.hue_enforce` on in `core.json`, an unsupported write (`PUT`, `POST`,
-`DELETE`, `PATCH`) from a Hue client gets a Hue error instead and never reaches diyHue: on
+`DELETE`, `PATCH`) from a Hue client on a Hue path (`/api`, `/clip/v2/`), also one
+that no route serves, gets a Hue error instead and never reaches diyHue: on
 v1 an error list with type 4 and the address without the key, on v2 status 405
 with `errors`. The log marks it `"refused": true`. Reads always pass. Requests with
 the bridge's own key are project traffic and are never refused.

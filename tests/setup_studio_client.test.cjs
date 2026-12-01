@@ -2730,3 +2730,11 @@ test('a Hue bridge stopped by a changed runtime is the corner status, with or wi
   assert.equal(app.run('cornerStatus().detail'),'The Hue runtime changed (Light._setV1State)');
  }
 });
+
+test('a Hue bridge stopped by an unreadable pairing removal record names the file',async()=>{
+ const live={version:1,connected:false,mode:'hue-runtime',sync:{state:'hue-runtime',reason:'revocation record'},lamps:{},lights:[]};
+ const app=await harness({live});
+ await app.settle();
+ assert.equal(app.$('#sync-status span').textContent,"Hue bridge can't start");
+ assert.equal(app.run('cornerStatus().detail'),"The pairing removal record can't be read (state/hue-revoked.json)");
+});

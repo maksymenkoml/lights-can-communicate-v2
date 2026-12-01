@@ -24,10 +24,9 @@ from pathlib import Path
 SNAPSHOT_FILE = "hue-identity.json"
 # The snapshot as it was before a start that found lost diyHue files.
 PREVIOUS_FILE = "hue-identity.prev.json"
-# Revoked API users, as SHA-256 digests of their user name and create date: the record
-# of a whitelist delete that holds even when diyHue's config.yaml or the snapshot still
-# has the user. The create date tells a later pairing that gets the same name apart
-# (diyHue names Hue Essentials users from part of a time-based uuid).
+# Revoked API users, as SHA-256 digests of their user names (the keys clients present):
+# the record of a whitelist delete that holds even when diyHue's config.yaml or the
+# snapshot still has the user. The pairing flow never issues a recorded name again.
 REVOKED_FILE = "hue-revoked.json"
 REVOKED_LIMIT = 10000
 # diyHue's own list of resources whose objects a deleted user's ownership passes from.
@@ -79,12 +78,17 @@ def _replace(path, content):
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
-    # The rename itself survives a power loss only once the folder is on disk.
-    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    # The rename itself survives a power loss only once the folder is on disk. The
+    # new file is already in place, so a failure here is only noted: the write
+    # stands for every later read.
     try:
-        os.fsync(folder)
-    finally:
-        os.close(folder)
+        folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
+    except OSError as error:
+        _note(f"{path.name}: folder not synced: {type(error).__name__}")
 
 
 def write(state, snapshot):
@@ -402,8 +406,13 @@ def install(bridge_config, state):
 _revocations = threading.Lock()
 
 
-def _digest(username, user):
-    return hashlib.sha256(f"{username}\n{user.create_date}".encode()).hexdigest()
+def _digest(username):
+    return hashlib.sha256(username.encode()).hexdigest()
+
+
+def is_revoked(digests, username):
+    """Whether ``username`` is in the record's ``digests``."""
+    return _digest(username) in digests
 
 
 def revoked(state):
@@ -425,14 +434,15 @@ def revoked(state):
     return set(data["revoked"])
 
 
-def revoke(state, user):
-    """Record the API ``user`` as revoked before diyHue deletes it; False when the
-    record could not be written (or an existing record cannot be read)."""
+def _change(state, user, add):
     with _revocations:
         digests = revoked(state)
         if digests is None:
             return False
-        digests.add(_digest(user.username, user))
+        if add:
+            digests.add(_digest(user.username))
+        else:
+            digests.discard(_digest(user.username))
         if len(digests) > REVOKED_LIMIT:
             _note("revocation not recorded: over the record limit")
             return False
@@ -440,9 +450,21 @@ def revoke(state, user):
         try:
             _replace(Path(state) / REVOKED_FILE, content)
         except OSError as error:
-            _note(f"revocation not recorded: {type(error).__name__}")
+            _note(f"revocation record not written: {type(error).__name__}")
             return False
         return True
+
+
+def revoke(state, user):
+    """Record the API ``user`` as revoked before diyHue deletes it; False when the
+    record could not be written (or an existing record cannot be read)."""
+    return _change(state, user, True)
+
+
+def unrevoke(state, user):
+    """Withdraw the record of ``user`` after diyHue did not delete it; False when the
+    record could not be written."""
+    return _change(state, user, False)
 
 
 def drop_revoked(config, digests, heir):
@@ -450,7 +472,7 @@ def drop_revoked(config, digests, heir):
     delete, their objects pass to ``heir``, which itself always stays. Return the
     removed user names."""
     dropped = [name for name, user in config["apiUsers"].items()
-               if user is not heir and _digest(name, user) in digests]
+               if user is not heir and _digest(name) in digests]
     users = {id(config["apiUsers"][name]) for name in dropped}
     for resource in OWNED:
         for item in config.get(resource, {}).values():

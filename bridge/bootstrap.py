@@ -36,7 +36,7 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 import hue_parity  # noqa: E402
-from hue_refusals import Refusals, refusal  # noqa: E402
+from hue_refusals import WRITES, Refusals, hue_path, refusal  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
 # with its defaults and the users come back from the snapshot.
@@ -365,6 +365,14 @@ if api_key not in config["apiUsers"]:
 # objects pass to the bridge's own user, as diyHue's delete passes them on; the start
 # save below writes the files without it.
 revoked_users = hue_identity.revoked(state)
+if revoked_users is None:
+    # Without the record a removed pairing could come back from a stale config.yaml
+    # or snapshot; the bridge stays stopped, like a changed runtime, until the owner
+    # repairs or removes the file.
+    print("Hue identity: state/hue-revoked.json cannot be read; not starting",
+          file=sys.stderr)
+    report(state, ["hue-revoked.json:revocation record:unreadable"])
+    sys.exit(GUARD_EXIT)
 revoked_names = set()
 if revoked_users:
     revoked_names = set(hue_identity.drop_revoked(config, revoked_users,
@@ -772,17 +780,21 @@ def request_key():
 @app.before_request
 def refuse_unsupported():
     rule = request.url_rule.rule if request.url_rule is not None else None
-    arguments = request.view_args or {}
-    g.hue_unsupported = not hue_refusals.supported(rule, request.method, arguments)
-    # The bridge's own user is project traffic, not a Hue client.
-    if (not hue_enforce or not hue_refusals.refused(rule, request.method, arguments)
-            or request_key() == api_key):
+    g.hue_unsupported = not hue_refusals.supported(rule, request.method,
+                                                   request.view_args or {})
+    # A write that no route serves is refused too, but only on a Hue path; the
+    # bridge's own user is project traffic, not a Hue client.
+    if (not hue_enforce or not g.hue_unsupported or request.method not in WRITES
+            or not hue_path(request.path) or request_key() == api_key):
         return None
     g.hue_refused = True
     body, status = refusal(request.path, request.method)
     response = jsonify(body)
     response.status_code = status
     return response
+
+
+revocation_lock = threading.Lock()
 
 
 @app.before_request
@@ -797,13 +809,19 @@ def record_revocation():
     if not (request.method == "DELETE" and arguments.get("resource") == "config"
             and arguments.get("resourceid") == "whitelist"):
         return None
+    # One pairing removal at a time, from the check to diyHue's answer, so a removal
+    # recorded here is the one diyHue carries out (see settle_revocation).
+    revocation_lock.acquire()
+    g.revocation_lock = revocation_lock
     users = config["apiUsers"]
     # Only a delete diyHue would carry out; any other gets diyHue's own answer. The
     # bridge's own user comes back at every start, so its removal is not recorded.
     if (arguments.get("param") not in users or arguments.get("param") == api_key
             or (arguments.get("username") not in users and request.remote_addr != "127.0.0.1")):
         return None
-    if hue_identity.revoke(state, users[arguments["param"]]):
+    user = users[arguments["param"]]
+    if hue_identity.revoke(state, user):
+        g.revoked_user = user
         return None
     response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
                                    "description": "The pairing removal could not be "
@@ -826,6 +844,51 @@ def hold_scene_power():
         return response
     g.scene_power_lock = scene_power_lock
     return None
+
+
+@app.after_request
+def settle_revocation(response):
+    """Withdraw a recorded removal that diyHue did not carry out, and never let a new
+    pairing get a removed name (the name is the key the removed client still has)."""
+    user = g.pop("revoked_user", None)
+    if user is not None and "success" not in json.dumps(response.get_json(silent=True)):
+        if not hue_identity.unrevoke(state, user):
+            print("Hue identity: a removal diyHue refused stays recorded", file=sys.stderr)
+    if request.method == "POST" and request.path in ("/api", "/api/"):
+        renew_revoked_pairing(response)
+    return response
+
+
+def renew_revoked_pairing(response):
+    answer = response.get_json(silent=True)
+    if not (isinstance(answer, list) and answer and isinstance(answer[0], dict)
+            and isinstance(answer[0].get("success"), dict)):
+        return
+    name = answer[0]["success"].get("username")
+    users = config["apiUsers"]
+    digests = hue_identity.revoked(state)
+    if not isinstance(name, str) or name not in users or not digests \
+            or not hue_identity.is_revoked(digests, name):
+        return
+    prefix = "hueess" if name.startswith("hueess") else ""
+    while True:
+        fresh = uuid.uuid4().hex
+        fresh = prefix + fresh[-26:] if prefix else fresh
+        if fresh not in users and not hue_identity.is_revoked(digests, fresh):
+            break
+    user = users.pop(name)
+    user.username = fresh
+    users[fresh] = user
+    configManager.bridgeConfig.mark_dirty("config")
+    answer[0]["success"]["username"] = fresh
+    response.set_data(json.dumps(answer))
+
+
+@app.teardown_request
+def release_revocation(error=None):
+    lock = g.pop("revocation_lock", None)
+    if lock is not None:
+        lock.release()
 
 
 @app.teardown_request

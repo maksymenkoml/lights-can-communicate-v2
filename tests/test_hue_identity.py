@@ -22,6 +22,7 @@ from hue_identity import (  # noqa: E402
     drop_revoked,
     group_id,
     install,
+    is_revoked,
     keep_previous,
     lost,
     lost_users,
@@ -33,6 +34,7 @@ from hue_identity import (  # noqa: E402
     revoked,
     saved_scenes,
     set_aside_unloadable_settings,
+    unrevoke,
     write,
 )
 
@@ -431,16 +433,37 @@ class RevocationTests(unittest.TestCase):
         self.assertFalse(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
         self.assertEqual(path.read_text(), "not json")
 
-    def test_a_new_pairing_that_gets_a_revoked_name_stays(self):
-        # diyHue names Hue Essentials users from 26 characters of a time-based uuid,
-        # so a later pairing can get a revoked name; its create date differs.
+    def test_a_revoked_name_stays_revoked_whatever_its_record_says(self):
+        # The name is the key a client presents; the pairing flow never issues a
+        # revoked name again (see is_revoked).
         old = User("hueess" + "c" * 26, "Hue Essentials", None, create_date="2026-11-30T10:00:00")
         self.assertTrue(revoke(self.state, old))
-        new = User(old.username, "Hue Essentials", None, create_date="2026-11-30T10:05:00")
+        self.assertTrue(is_revoked(revoked(self.state), old.username))
+        self.assertFalse(is_revoked(revoked(self.state), "d" * 32))
+        same = User(old.username, "Hue Essentials", None, create_date="2026-11-30T10:05:00")
         heir = User("p" * 32, "probe", None)
-        config = diyhue(users=[new, heir])
-        self.assertEqual(drop_revoked(config, revoked(self.state), heir), [])
-        self.assertIn(new.username, config["apiUsers"])
+        config = diyhue(users=[same, heir])
+        self.assertEqual(drop_revoked(config, revoked(self.state), heir), [old.username])
+
+    def test_a_revocation_can_be_withdrawn_when_diyhue_did_not_delete(self):
+        app, other = User("a" * 32, "Hue#iPhone", None), User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, app))
+        self.assertTrue(revoke(self.state, other))
+        self.assertTrue(unrevoke(self.state, app))
+        self.assertFalse(is_revoked(revoked(self.state), app.username))
+        self.assertTrue(is_revoked(revoked(self.state), other.username))
+
+    def test_a_record_renamed_into_place_counts_when_the_folder_sync_fails(self):
+        real = os.fsync
+
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(5, "I/O error")
+            return real(fd)
+
+        with unittest.mock.patch("hue_identity.os.fsync", side_effect=fsync):
+            self.assertTrue(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        self.assertTrue(is_revoked(revoked(self.state), "a" * 32))
 
     def test_the_heir_is_never_dropped(self):
         heir = User("p" * 32, "probe", None)

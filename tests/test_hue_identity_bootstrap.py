@@ -94,7 +94,38 @@ def fixture_request(g):
         result = client.delete(f"/api/{app_user}/config/whitelist/{g['api_key']}").get_json()
         assert "success" in json.dumps(result), result
         persist(g)
+    elif phase == "revoke-lost":
+        # The user disappears while diyHue handles the delete (a concurrent removal);
+        # diyHue fails, so the removal must not stay recorded.
+        identity = g["hue_identity"]
+        real = identity.revoke
+        def revoke(state_folder, user):
+            recorded = real(state_folder, user)
+            config["apiUsers"].pop(user.username, None)
+            return recorded
+        identity.revoke = revoke
+        user = next(name for name, user in config["apiUsers"].items()
+                    if user.name == "Hue#iPhone")
+        response = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}")
+        assert "success" not in json.dumps(response.get_json(silent=True)), response.data
+    elif phase == "repair":
+        # diyHue generates the name of a removed pairing again.
+        import uuid
+        reused = (state / "reuse-name").read_text()
+        real_uuid1 = uuid.uuid1
+        uuid.uuid1 = lambda *args: uuid.UUID(hex=reused)
+        try:
+            config["config"]["linkbutton"]["lastlinkbuttonpushed"] = time.time()
+            paired = client.post("/api/", json={"devicetype": "Hue#iPhone"}).get_json()
+        finally:
+            uuid.uuid1 = real_uuid1
+        (state / "response-repair.json").write_text(json.dumps(paired))
+        persist(g)
     elif phase in ("revoke", "revoke-refused"):
+        if phase == "revoke-refused":
+            def unwritable(*args):
+                raise OSError(28, "No space left on device")
+            g["hue_identity"]._replace = unwritable
         # The owner removes the app's pairing; the bridge stops before diyHue's
         # debounced save, so config.yaml and the snapshot still hold the key.
         user = next(name for name, user in config["apiUsers"].items()
@@ -137,6 +168,11 @@ assert replace.count == 1
 namespace = {"__name__": "__main__", "__file__": source, "__fixture_main": fixture_main}
 try:
     exec(compile(tree, source, "exec"), namespace)
+except SystemExit as error:
+    # The bootstrap's own stop (the runtime guard's status) keeps its exit status.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(error.code if isinstance(error.code, int) else 1)
 except BaseException:
     traceback.print_exc()
     sys.stdout.flush()
@@ -157,12 +193,15 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.driver = Path(self.folder.name) / "tmp_identity_driver.py"
         self.driver.write_text(DRIVER)
 
-    def start(self, phase):
+    def run_phase(self, phase):
         source = Path(__file__).resolve().parents[1] / "bridge/bootstrap.py"
-        process = subprocess.run(
+        return subprocess.run(
             [sys.executable, "-B", str(self.driver), phase, str(self.state), str(source)],
             capture_output=True, text=True, timeout=60, cwd=self.state,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
+    def start(self, phase):
+        process = self.run_phase(phase)
         self.assertEqual(process.returncode, 0, process.stderr[-2500:])
         return json.loads((self.state / f"facts-{phase}.json").read_text())
 
@@ -226,10 +265,46 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.assertIn(probe, again["users"])
         self.assertEqual(sorted(again["scenes"]), sorted(seeded["scenes"]))
 
+    def test_an_unreadable_record_stops_the_bridge_until_it_is_repaired(self):
+        seeded = self.start("seed")
+        user = self.app_user(seeded)
+        self.start("revoke")
+        record = self.state / "hue-revoked.json"
+        kept = record.read_text()
+        record.write_text("not json")
+        stopped = self.run_phase("again")
+        self.assertEqual(stopped.returncode, 78, stopped.stderr[-2500:])
+        self.assertFalse((self.state / "facts-again.json").exists())
+        status = json.loads((self.state / "hue-runtime.json").read_text())
+        self.assertEqual(status["problems"], ["hue-revoked.json:revocation record:unreadable"])
+        self.assertEqual(record.read_text(), "not json")
+        record.write_text(kept)
+        self.assertNotIn(user, self.start("again")["users"])
+        self.assertFalse((self.state / "hue-runtime.json").exists())
+
+    def test_a_removal_that_diyhue_does_not_carry_out_is_withdrawn(self):
+        seeded = self.start("seed")
+        user = self.app_user(seeded)
+        self.start("revoke-lost")
+        self.assertEqual(json.loads((self.state / "hue-revoked.json").read_text())["revoked"], [])
+        self.assertIn(user, self.start("again")["users"])
+
+    def test_a_new_pairing_never_gets_a_removed_name(self):
+        seeded = self.start("seed")
+        user = self.app_user(seeded)
+        self.start("revoke")
+        (self.state / "reuse-name").write_text(user)
+        again = self.start("repair")
+        paired = json.loads((self.state / "response-repair.json").read_text())
+        name = paired[0]["success"]["username"]
+        self.assertNotEqual(name, user)
+        self.assertIn(name, again["users"])
+        self.assertNotIn(user, again["users"])
+        self.assertNotIn(user, self.start("again")["users"])
+
     def test_a_revocation_that_cannot_be_recorded_is_refused(self):
         seeded = self.start("seed")
         user = self.app_user(seeded)
-        (self.state / "hue-revoked.json").write_text("not json")
         refused = self.start("revoke-refused")
         response = json.loads((self.state / "response-revoke-refused.json").read_text())
         self.assertEqual(response["status"], 503)

@@ -277,9 +277,6 @@ class CaptureTests(unittest.TestCase):
                 self.assertNotIn("127.0.0.1", recorded)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 @unittest.skipUnless(Path("/opt/hue-emulator/HueEmulator3.py").exists(),
                      "Requires the pinned public diyHue image")
@@ -308,6 +305,8 @@ class RefusalTests(unittest.TestCase):
                     {"request": {"method": "DELETE", "path": self.SCENE, "headers": app}},
                     # The bridge's own user is project traffic, never refused.
                     {"request": {"method": "PUT", "path": "/api/<key:3>/lights/2/state",
+                                 "body": {"on": False}}},
+                    {"request": {"method": "PATCH", "path": "/api/<key:1>/lights/1/state",
                                  "body": {"on": False}}}]}))
             result, log = replay(fixture, enforce=enforce)
         steps = [step["response"] for step in result["steps"]]
@@ -324,8 +323,12 @@ class RefusalTests(unittest.TestCase):
                          "method, DELETE, not available for resource, "
                          "/clip/v2/resource/scene/<new:1>")
         self.assertIn("success", json.dumps(steps[6]["body"]))
+        # A write that no route serves on a Hue path is refused in the Hue format too.
+        self.assertEqual(steps[7]["status"], 200)
+        self.assertEqual(steps[7]["body"][0]["error"]["type"], 4)
         refused = [(event["method"], event["path"]) for event in log if event.get("refused")]
-        self.assertEqual(refused, [("PUT", "/api/<key>/lights/1/state"), ("DELETE", self.SCENE)])
+        self.assertEqual(refused, [("PUT", "/api/<key>/lights/1/state"), ("DELETE", self.SCENE),
+                                   ("PATCH", "/api/<key>/lights/1/state")])
 
     def test_without_enforcement_unsupported_requests_are_only_logged(self):
         steps, log = self.flow(enforce=False)
@@ -341,3 +344,9 @@ class RefusalTests(unittest.TestCase):
                      and event["path"] == "/api/"]
         self.assertTrue(supported)
         self.assertNotIn("unsupported", supported[0])
+        # A method no route serves keeps Flask's answer when only observed.
+        self.assertEqual(steps[7]["status"], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

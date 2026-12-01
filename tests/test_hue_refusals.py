@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
 from hue_contract import CONTRACT  # noqa: E402
-from hue_refusals import Refusals, refusal  # noqa: E402
+from hue_refusals import Refusals, hue_path, refusal  # noqa: E402
 
 ELEMENT_PARAM = "/api/<string:username>/<string:resource>/<string:resourceid>/<string:param>/"
 ELEMENT = "/api/<string:username>/<string:resource>/<string:resourceid>"
@@ -31,15 +31,18 @@ class SupportTests(unittest.TestCase):
         self.assertFalse(self.refusals.supported(
             ELEMENT_PARAM, "DELETE", {**whitelist, "resource": "groups", "resourceid": "1"}))
 
-    def test_only_unsupported_writes_are_refused(self):
-        self.assertTrue(self.refusals.refused(ELEMENT_PARAM, "PUT", {}))
-        self.assertTrue(self.refusals.refused("/clip/v2/resource/<string:resource>/"
-                                              "<string:resourceid>", "DELETE", {}))
-        self.assertFalse(self.refusals.refused(ELEMENT, "GET", {}))
-        self.assertFalse(self.refusals.refused(V2_ITEM, "PUT", {}))
-        # A request that no route serves gets Flask's own answer.
+    def test_unsupported_routes_and_unrouted_requests(self):
+        self.assertFalse(self.refusals.supported(ELEMENT_PARAM, "PUT", {}))
+        self.assertFalse(self.refusals.supported(ELEMENT, "GET", {}))
         self.assertFalse(self.refusals.supported(None, "PUT", {}))
-        self.assertFalse(self.refusals.refused(None, "PUT", {}))
+
+    def test_hue_paths(self):
+        self.assertTrue(hue_path("/api/key/lights/1/state"))
+        self.assertTrue(hue_path("/api"))
+        self.assertTrue(hue_path("/clip/v2/resource/light/1"))
+        self.assertFalse(hue_path("/probe/link"))
+        self.assertFalse(hue_path("/apiary"))
+        self.assertFalse(hue_path("/"))
 
 
 class RefusalTests(unittest.TestCase):
