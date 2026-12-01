@@ -3295,6 +3295,25 @@ test('a merge whose result has no screen drops the seat',async()=>{
  assert.equal(merged.screen,undefined);assert.equal(merged.seat,undefined,'the server refuses a seat without a screen');
 });
 
+test('a merge keeps every piece inside the room',async()=>{
+ const app=await harness();await app.advance(100);
+ const merge=(base,local,remote)=>json(app,'mergeLayouts('+JSON.stringify(base)+','+JSON.stringify(local)+','+JSON.stringify(remote)+')');
+ const base=json(app,'pack()');
+ base.furniture.push({id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:0,deep:40});
+ const local=structuredClone(base),remote=structuredClone(base);
+ // Here the size front to back grows; there the piece moves back from the wall.
+ local.furniture[0].deep=120;remote.furniture[0].depth=250;
+ local.furniture[1].deep=80;remote.furniture[1].depth=280;
+ const [desk,cabinet]=merge(base,local,remote).furniture;
+ assert.deepEqual([desk.depth,desk.deep],[250,50],'the desk keeps the moved depth and is cut to the room');
+ assert.deepEqual([cabinet.depth,cabinet.deep],[280,20],'a nightstand as well');
+ // When even the smallest size does not fit, the piece comes forward.
+ local.furniture[0].deep=120;remote.furniture[0].depth=290;
+ const far=merge(base,local,remote).furniture[0];
+ assert.deepEqual([far.depth,far.deep],[260,40],'the desk at its smallest size, its front at 300 cm');
+ for(const p of [desk,cabinet,far])assert.ok(p.depth+p.deep<=300,p.id+' fits');
+});
+
 test('a desk added under a display seats the display on it, depth included',async()=>{
  const app=await harness();await app.advance(100);
  app.run('removeFurniture("desk");strip().d=0;render()');

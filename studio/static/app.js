@@ -2623,6 +2623,13 @@ function mergeLayouts(base,local,remote){
   const target=result.furniture.find(p=>p.id===id),previous=was.get(id);
   if(target&&previous)for(const key of ['x','width','height','depth','deep'])field(target,key,previous[key],piece[key]);
  }
+ // A size front to back and a depth merged from two sides can reach past the room: the size
+ // is cut to fit behind the depth within its kind's range, then the piece comes forward.
+ for(const p of result.furniture){
+  const range=PIECE_DEEP[p.kind]?.range;if(!range||!Number.isFinite(p.depth)||!Number.isFinite(p.deep))continue;
+  p.deep=Math.max(range[0],Math.min(range[1],ROOM_DEPTH-p.depth,p.deep));
+  p.depth=Math.max(0,Math.min(p.depth,ROOM_DEPTH-p.deep));
+ }
  const old=new Map(base.devices.map(d=>[d.id,d])),mine=new Map(local.devices.map(d=>[d.id,d]));
  for(const [id]of old)if(!mine.has(id))result.devices=result.devices.filter(d=>d.id!==id);
  for(const [id,current]of mine){
