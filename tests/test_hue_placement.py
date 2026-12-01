@@ -29,17 +29,6 @@ APP_PLACEMENT = {"service_locations": [
 SERVICES = {"left": ("1", True), "play": ("4", False)}
 
 
-class DefaultTests(unittest.TestCase):
-    def test_a_gradient_light_is_placed_by_its_first_and_last_channel(self):
-        self.assertEqual(hue_placement.default([2, 3, 4], gradient=True), [2, 4])
-
-    def test_a_gradient_light_with_one_channel_keeps_two_positions(self):
-        self.assertEqual(hue_placement.default([0], gradient=True), [0, 0])
-
-    def test_another_light_is_placed_at_its_channel(self):
-        self.assertEqual(hue_placement.default([12], gradient=False), [12])
-
-
 class ValidateTests(unittest.TestCase):
     def test_the_app_placement_is_accepted_per_light(self):
         self.assertEqual(hue_placement.validate(APP_PLACEMENT, SERVICES), {
@@ -57,9 +46,10 @@ class ValidateTests(unittest.TestCase):
             "not a number at all": {"positions": [point(float("nan"), 0, 0)] * 2},
             "two positions for a single light": {"rid": "play",
                                                  "positions": [point(0, 0, 0)] * 2},
-            "outside the area": {"positions": [point(0, 1.5, 0)]},
-            "not a number": {"positions": [{"x": "0", "y": 0, "z": 0}]},
-            "a missing axis": {"positions": [{"x": 0, "y": 0}]},
+            # A single light, so the count passes and the position is checked.
+            "outside the area": {"rid": "play", "positions": [point(0, 1.5, 0)]},
+            "not a number": {"rid": "play", "positions": [{"x": "0", "y": 0, "z": 0}]},
+            "a missing axis": {"rid": "play", "positions": [{"x": 0, "y": 0}]},
             "no positions": {"positions": []},
         }
         for name, change in cases.items():

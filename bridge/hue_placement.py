@@ -23,12 +23,6 @@ class InvalidPlacement(ValueError):
     """A placement the Hue app would not send."""
 
 
-def default(channels, gradient):
-    """The channels that place a light: a gradient light from its first to its last
-    channel, any other light at its first channel."""
-    return [channels[0], channels[-1]] if gradient else [channels[0]]
-
-
 def _position(value):
     if not isinstance(value, dict) or set(AXES) - set(value):
         raise InvalidPlacement("A position needs x, y and z")

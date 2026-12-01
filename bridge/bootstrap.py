@@ -300,9 +300,12 @@ def desk_place(slot):
     light's capture channels."""
     if slot in desk_placement:
         return [dict(position) for position in desk_placement[slot]]
+    # A gradient light from its first to its last channel, any other light at its
+    # first channel.
+    channels = SLOT_CHANNELS[slot]
     gradient = config["lights"][slot].modelid in GRADIENT_MODELS
-    return [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel]))
-            for channel in hue_placement.default(SLOT_CHANNELS[slot], gradient)]
+    endpoints = (channels[0], channels[-1]) if gradient else (channels[0],)
+    return [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel])) for channel in endpoints]
 
 
 if include_entertainment:
