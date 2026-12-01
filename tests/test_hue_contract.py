@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
 from hue_contract import CONTRACT  # noqa: E402
+from hue_refusals import Refusals  # noqa: E402
 
 from lights_can_communicate_v2_core import config  # noqa: E402
 from lights_can_communicate_v2_core.services import GATEWAY_MODULES  # noqa: E402
@@ -225,6 +226,34 @@ class ContractTests(unittest.TestCase):
             with self.subTest(module=name):
                 self.assertIn(name, GATEWAY_MODULES)
                 self.assertIn(f"./{name}.py:/probe/{name}.py:ro", compose)
+
+
+@unittest.skipUnless(UPSTREAM.exists(), "Requires the pinned public diyHue image")
+class CapturedClientTests(unittest.TestCase):
+    def test_every_captured_client_request_is_supported(self):
+        # The owner capture session shows what the Hue app and the Sync Box send; each
+        # of those requests is in the contract, so enforcement never refuses them.
+        from werkzeug.routing import Map, Rule
+
+        urls = Map([Rule(route["rule"], methods=[route["method"]], endpoint=route["rule"])
+                    for route in CONTRACT["routes"]]).bind("bridge")
+        refusals = Refusals(CONTRACT)
+        captured = {}
+        for path in sorted((ROOT / "tests/golden/hue").glob("*.json")):
+            data = json.loads(path.read_text())
+            if data["source"] == "capture":
+                captured[path.stem] = data
+        self.assertEqual(set(captured), {"hue-app-session", "sync-box-session"})
+        for flow, data in captured.items():
+            for step in data["steps"]:
+                if "request" not in step or step.get("setup"):
+                    continue
+                sent = step["request"]
+                with self.subTest(flow=flow, method=sent["method"], path=sent["path"]):
+                    # A placeholder stands for one path segment of this bridge.
+                    path = re.sub(r"<[^<>]*>", "X", sent["path"])
+                    rule, _ = urls.match(path, method=sent["method"])
+                    self.assertTrue(refusals.supported(rule, sent["method"], {}), rule)
 
 
 @unittest.skipUnless(UPSTREAM.exists(), "Requires the pinned public diyHue image")

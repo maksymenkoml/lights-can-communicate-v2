@@ -1,0 +1,2343 @@
+{
+ "description": "The Hue Sync Box 8K session recorded on the owner's bridge on 2026-12-01: the root redirect, the v1 config, the auth probe it repeats every few seconds, the Entertainment area read, then Sync started and stopped. The box was paired before the capture; the replay pairs it first with a client key, as the box does, because only a user with a client key may stream. The stream itself (DTLS) is out of scope.",
+ "flow": "sync-box-session",
+ "source": "capture",
+ "state": [
+  {
+   "channels": [
+    {
+     "channel_id": 0,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 1,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 2,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 3,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 4,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 5,
+     "members": [
+      {
+       "index": 3,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.2,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 6,
+     "members": [
+      {
+       "index": 4,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 7,
+     "members": [
+      {
+       "index": 5,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.2,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 8,
+     "members": [
+      {
+       "index": 6,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 9,
+     "members": [
+      {
+       "index": 7,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 10,
+     "members": [
+      {
+       "index": 8,
+       "service": {
+        "rid": "<entertainment:/lights/3>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 11,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/4>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.2,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 12,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/5>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 13,
+     "members": [
+      {
+       "index": 0,
+       "service": {
+        "rid": "<entertainment:/lights/6>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.2,
+      "y": 0.8,
+      "z": -0.4
+     }
+    },
+    {
+     "channel_id": 14,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 15,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/1>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": -0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    },
+    {
+     "channel_id": 16,
+     "members": [
+      {
+       "index": 1,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0
+     }
+    },
+    {
+     "channel_id": 17,
+     "members": [
+      {
+       "index": 2,
+       "service": {
+        "rid": "<entertainment:/lights/2>",
+        "rtype": "entertainment"
+       }
+      }
+     ],
+     "position": {
+      "x": 0.4,
+      "y": 0.8,
+      "z": 0.4
+     }
+    }
+   ],
+   "configuration_type": "monitor",
+   "id": "<entertainment_configuration:/groups/90>",
+   "id_v1": "/groups/90",
+   "light_services": [
+    {
+     "rid": "<light:/lights/1>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/2>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/3>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/4>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/5>",
+     "rtype": "light"
+    },
+    {
+     "rid": "<light:/lights/6>",
+     "rtype": "light"
+    }
+   ],
+   "locations": {
+    "service_locations": [
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/1>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/2>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.4,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": -0.4
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": -0.4,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": -0.2,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.2,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0.4
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": 0
+       },
+       {
+        "x": 0.4,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/3>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": -0.2,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": -0.2,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/4>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/5>",
+       "rtype": "entertainment"
+      }
+     },
+     {
+      "equalization_factor": 1,
+      "position": {
+       "x": 0.2,
+       "y": 0.8,
+       "z": -0.4
+      },
+      "positions": [
+       {
+        "x": 0.2,
+        "y": 0.8,
+        "z": -0.4
+       }
+      ],
+      "service": {
+       "rid": "<entertainment:/lights/6>",
+       "rtype": "entertainment"
+      }
+     }
+    ]
+   },
+   "metadata": {
+    "name": "Desk Sync"
+   },
+   "name": "Desk Sync",
+   "status": "inactive",
+   "stream_proxy": {
+    "mode": "auto",
+    "node": {
+     "rid": "<entertainment:/lights/1>",
+     "rtype": "entertainment"
+    }
+   },
+   "type": "entertainment_configuration"
+  }
+ ],
+ "state_types": [
+  "entertainment_configuration"
+ ],
+ "steps": [
+  {
+   "request": {
+    "headers": {
+     "X-Probe-Token": "<probe-token>"
+    },
+    "method": "POST",
+    "path": "/probe/link"
+   },
+   "response": {
+    "body": {
+     "pairing_window_seconds": 30
+    },
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
+  },
+  {
+   "request": {
+    "body": {
+     "devicetype": "<client>",
+     "generateclientkey": true
+    },
+    "method": "POST",
+    "path": "/api/"
+   },
+   "response": {
+    "body": [
+     {
+      "success": {
+       "clientkey": "<key:2>",
+       "username": "<key:1>"
+      }
+     }
+    ],
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/"
+   },
+   "response": {
+    "body": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/login?next=%2F\">/login?next=%2F</a>. If not, click the link.\n",
+    "location": "/login?next=%2F",
+    "mimetype": "text/html",
+    "status": 302
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/api/config"
+   },
+   "response": {
+    "body": {
+     "apiversion": "1.78.0",
+     "bridgeid": "<bridgeid>",
+     "datastoreversion": "126",
+     "factorynew": false,
+     "mac": "<mac>",
+     "modelid": "BSB002",
+     "name": "Lights Can Communicate v2",
+     "replacesbridgeid": null,
+     "starterkitid": "",
+     "swversion": "1978545030"
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/auth/v1"
+   },
+   "response": {
+    "body": {},
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/entertainment_configuration"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "channels": [
+        {
+         "channel_id": 0,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 1,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 2,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 3,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 4,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 5,
+         "members": [
+          {
+           "index": 3,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 6,
+         "members": [
+          {
+           "index": 4,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 7,
+         "members": [
+          {
+           "index": 5,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 8,
+         "members": [
+          {
+           "index": 6,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 9,
+         "members": [
+          {
+           "index": 7,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 10,
+         "members": [
+          {
+           "index": 8,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 11,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/4>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 12,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/5>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 13,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/6>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 14,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 15,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 16,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 17,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        }
+       ],
+       "configuration_type": "monitor",
+       "id": "<entertainment_configuration:/groups/90>",
+       "id_v1": "/groups/90",
+       "light_services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        }
+       ],
+       "locations": {
+        "service_locations": [
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/1>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/2>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/3>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/4>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/5>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/6>",
+           "rtype": "entertainment"
+          }
+         }
+        ]
+       },
+       "metadata": {
+        "name": "Desk Sync"
+       },
+       "name": "Desk Sync",
+       "status": "inactive",
+       "stream_proxy": {
+        "mode": "auto",
+        "node": {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       },
+       "type": "entertainment_configuration"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "action": "start"
+    },
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "PUT",
+    "path": "/clip/v2/resource/entertainment_configuration/<entertainment_configuration:/groups/90>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "rid": "<entertainment_configuration:/groups/90>",
+       "rtype": "entertainment_configuration"
+      }
+     ]
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/entertainment_configuration"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "active_streamer": {
+        "rid": "<key:1>",
+        "rtype": "auth_v1"
+       },
+       "channels": [
+        {
+         "channel_id": 0,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 1,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 2,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 3,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 4,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 5,
+         "members": [
+          {
+           "index": 3,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 6,
+         "members": [
+          {
+           "index": 4,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 7,
+         "members": [
+          {
+           "index": 5,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 8,
+         "members": [
+          {
+           "index": 6,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 9,
+         "members": [
+          {
+           "index": 7,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 10,
+         "members": [
+          {
+           "index": 8,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 11,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/4>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 12,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/5>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 13,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/6>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 14,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 15,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 16,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 17,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        }
+       ],
+       "configuration_type": "monitor",
+       "id": "<entertainment_configuration:/groups/90>",
+       "id_v1": "/groups/90",
+       "light_services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        }
+       ],
+       "locations": {
+        "service_locations": [
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/1>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/2>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/3>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/4>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/5>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/6>",
+           "rtype": "entertainment"
+          }
+         }
+        ]
+       },
+       "metadata": {
+        "name": "Desk Sync"
+       },
+       "name": "Desk Sync",
+       "status": "active",
+       "stream_proxy": {
+        "mode": "auto",
+        "node": {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       },
+       "type": "entertainment_configuration"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/auth/v1"
+   },
+   "response": {
+    "body": {},
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "action": "stop"
+    },
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "PUT",
+    "path": "/clip/v2/resource/entertainment_configuration/<entertainment_configuration:/groups/90>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "rid": "<entertainment_configuration:/groups/90>",
+       "rtype": "entertainment_configuration"
+      }
+     ]
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/entertainment_configuration"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "channels": [
+        {
+         "channel_id": 0,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 1,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 2,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 3,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 4,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 5,
+         "members": [
+          {
+           "index": 3,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 6,
+         "members": [
+          {
+           "index": 4,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 7,
+         "members": [
+          {
+           "index": 5,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 8,
+         "members": [
+          {
+           "index": 6,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 9,
+         "members": [
+          {
+           "index": 7,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 10,
+         "members": [
+          {
+           "index": 8,
+           "service": {
+            "rid": "<entertainment:/lights/3>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 11,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/4>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 12,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/5>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 13,
+         "members": [
+          {
+           "index": 0,
+           "service": {
+            "rid": "<entertainment:/lights/6>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.2,
+          "y": 0.8,
+          "z": -0.4
+         }
+        },
+        {
+         "channel_id": 14,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 15,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/1>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": -0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        },
+        {
+         "channel_id": 16,
+         "members": [
+          {
+           "index": 1,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0
+         }
+        },
+        {
+         "channel_id": 17,
+         "members": [
+          {
+           "index": 2,
+           "service": {
+            "rid": "<entertainment:/lights/2>",
+            "rtype": "entertainment"
+           }
+          }
+         ],
+         "position": {
+          "x": 0.4,
+          "y": 0.8,
+          "z": 0.4
+         }
+        }
+       ],
+       "configuration_type": "monitor",
+       "id": "<entertainment_configuration:/groups/90>",
+       "id_v1": "/groups/90",
+       "light_services": [
+        {
+         "rid": "<light:/lights/1>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/2>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/3>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/4>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/5>",
+         "rtype": "light"
+        },
+        {
+         "rid": "<light:/lights/6>",
+         "rtype": "light"
+        }
+       ],
+       "locations": {
+        "service_locations": [
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/1>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/2>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.4,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": -0.4
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": -0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0.4
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": 0
+           },
+           {
+            "x": 0.4,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/3>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": -0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": -0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/4>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/5>",
+           "rtype": "entertainment"
+          }
+         },
+         {
+          "equalization_factor": 1,
+          "position": {
+           "x": 0.2,
+           "y": 0.8,
+           "z": -0.4
+          },
+          "positions": [
+           {
+            "x": 0.2,
+            "y": 0.8,
+            "z": -0.4
+           }
+          ],
+          "service": {
+           "rid": "<entertainment:/lights/6>",
+           "rtype": "entertainment"
+          }
+         }
+        ]
+       },
+       "metadata": {
+        "name": "Desk Sync"
+       },
+       "name": "Desk Sync",
+       "status": "inactive",
+       "stream_proxy": {
+        "mode": "auto",
+        "node": {
+         "rid": "<entertainment:/lights/1>",
+         "rtype": "entertainment"
+        }
+       },
+       "type": "entertainment_configuration"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   }
+  }
+ ]
+}
