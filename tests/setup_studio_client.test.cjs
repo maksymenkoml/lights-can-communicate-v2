@@ -3340,3 +3340,91 @@ test('an edited left-right number keeps the side of the screen axis',async()=>{
  app.run('applyLabelEdit("x",60)');assert.equal(app.run('environment.seat.x'),-60,'the seat too');
  app.run('applyLabelEdit("x",-70)');assert.equal(app.run('environment.seat.x'),-70,'a typed sign is read as a distance');
 });
+
+// ------------------------------------------------------------------ X-ray --
+// play-right under the desk top, 10 cm from the wall (room x 50, behind the desk's front edge).
+function hiddenPlay(){
+ const layout=flat();
+ Object.assign(layout.devices.find(r=>r.id==='play-right').positionCm,{x:150,height:70,depth:10});
+ return layout;
+}
+const inside=(pt,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];if((yi>pt[1])!==(yj>pt[1])&&pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi)c=!c}return c};
+
+test('a light behind the desk front is drawn again as a see-through ghost',async()=>{
+ let answer=liveOk({lamps:{'play-right':lit([[255,0,0]])}});
+ const app=await harness({layout:hiddenPlay(),live:()=>answer,syncBox:syncingBox()});await app.advance(1000);
+ const lamp=app.lamp('play-right'),desk=app.$('.desk-group');
+ assert.ok(docIndex(app,lamp)<docIndex(app,desk),'the desk is drawn over the Play under its top');
+ const o=json(app,'occlusion(lamps.find(l=>l.id==="play-right"))');
+ assert.equal(o.hidden,1,'seen from above, the top and the front edge hide the whole Play');
+ const side=json(app,'occlusion(lamps.find(l=>l.id==="govee-left"))');
+ assert.ok(side.hidden>0&&side.hidden<1,'the front leg hides part of a floor lamp at the desk corner: '+side.hidden);
+ assert.ok(app.stage.querySelector('[data-ghost="govee-left"]'),'a partly hidden light has a ghost too');
+ const corner=at(app,-80,85,70);
+ assert.ok(o.polygons.some(p=>p.some(([x,y])=>Math.abs(x-corner.x)<.01&&Math.abs(y-corner.y)<.01)),'the desk top as drawn covers it');
+ const middle=at(app,50,70,10);
+ assert.ok(o.polygons.some(p=>inside([middle.x,middle.y+3],p)),'the desk front covers the lower half of its body');
+ const ghost=app.stage.querySelector('[data-ghost="play-right"]');
+ assert.ok(ghost,'a ghost');
+ assert.ok(docIndex(app,ghost)>docIndex(app,desk),'drawn over the desk');
+ assert.ok(docIndex(app,ghost)<docIndex(app,app.$('#light-marks')),'under the marks and labels');
+ const clip=/^url\(#(.+)\)$/.exec(ghost.getAttribute('clip-path'))[1],shape=app.stage.querySelector('[id="'+clip+'"]');
+ assert.equal(shape.localName,'clipPath','clipped');
+ assert.equal(shape.querySelectorAll('polygon').length,o.polygons.length,'to the covering polygons');
+ const body=ghost.querySelector('.xray-body');
+ assert.ok(Math.abs(+body.getAttribute('opacity')-.55)<.01,'see-through');
+ assert.equal(body.getAttribute('transform'),lamp.getAttribute('transform'),'where the light is drawn');
+ assert.ok(body.querySelector('.lens-off')&&body.querySelector('[data-beam]'),'the light drawn again');
+ assert.equal(body.querySelector('.render-wash'),null,'without its wall light');
+ assert.equal(ghost.querySelector('[id]:not(clipPath)'),null,'no repeated ids');
+ assert.equal(ghost.hasAttribute('tabindex'),false,'the light itself keeps the focus');
+ const outline=()=>ghost.querySelector('.xray-outline').getAttribute('stroke');
+ assert.equal(outline(),'#ff0000','an outline in its colour');
+ answer=liveOk({lamps:{'play-right':lit([[0,128,0]])}});await app.advance(200);
+ assert.equal(app.stage.querySelector('[data-ghost="play-right"]'),ghost,'not rebuilt');
+ assert.equal(outline(),'#00ff00','the outline follows the live colour');
+ assert.equal(body.querySelector('[data-beam]').style.getPropertyValue('--beam'),'#00ff00','so does the light');
+});
+
+test('a fully visible light has no ghost',async()=>{
+ const layout=hiddenPlay();
+ Object.assign(layout.devices.find(r=>r.id==='play-center').positionCm,{height:90,depth:40});// on the desk top
+ const app=await harness({layout});await app.advance(1000);
+ for(const id of ['play-left','play-center'])assert.equal(json(app,'occlusion(lamps.find(l=>l.id==="'+id+'"))').hidden,0,id);
+ assert.equal(app.stage.querySelector('[data-ghost="play-left"]'),null,'a Play in front of the wall, clear of the desk');
+ assert.equal(app.stage.querySelector('[data-ghost="play-center"]'),null,'a Play standing on the desk top is drawn after it');
+ assert.ok(docIndex(app,app.lamp('play-center'))>docIndex(app,app.$('.desk-group')));
+ assert.ok(app.stage.querySelector('[data-ghost="play-right"]'));
+});
+
+test('dragging the ghost moves the light',async()=>{
+ const app=await harness({layout:hiddenPlay()});await app.advance(1000);
+ const ghost=app.stage.querySelector('[data-ghost="play-right"]');
+ await dragFrom(app,ghost.querySelector('.hit'),at(app,50,70,10),at(app,60,70,40),4);
+ assert.equal(app.run('selected'),'play-right');
+ assert.deepEqual(lampAt(app,'play-right'),{x:60,h:70,d:40});
+ await app.advance(300);
+ assert.equal(app.posts.length,1,'one save');
+ assert.deepEqual(app.posts[0].body.devices.find(r=>r.id==='play-right').positionCm,{x:160,height:70,depth:40});
+ app.run('undo()');
+ assert.deepEqual(lampAt(app,'play-right'),{x:50,h:70,d:10},'one undo');
+ assert.equal(app.run('past.length'),0);
+});
+
+test('the ghost follows selection dimming',async()=>{
+ const app=await harness({layout:hiddenPlay()});await app.advance(1000);
+ const ghost=()=>app.stage.querySelector('[data-ghost="play-right"]');
+ app.run('select("play-left")');await app.advance(100);
+ assert.equal(+ghost().style.opacity,.22,'dimmed with its light');
+ assert.equal(+app.lamp('play-right').style.opacity,.22);
+ app.run('select("play-right")');await app.advance(100);
+ assert.equal(+ghost().style.opacity,1);
+ assert.ok(ghost().classList.contains('chosen'),'the chosen light shows its selection outline over the desk');
+ assert.ok(ghost().querySelector('.xray-select .outline'),'at full strength');
+ app.run('deselect()');await app.advance(100);
+ app.dispatch(ghost().querySelector('.hit'),'pointerdown',{clientX:at(app,50,70,10).x,clientY:at(app,50,70,10).y});
+ assert.ok(ghost().classList.contains('chosen')&&app.lamp('play-right').classList.contains('chosen'),'a press on the ghost chooses the light');
+ app.dispatch(app.stage,'pointerup');await app.settle();
+ app.run('cal={mode:"test",lamp:"play-right",reference:"play-left"};paintCalibration()');
+ assert.ok(ghost().classList.contains('cal-keep'),'calibration keeps it lit with its light');
+});

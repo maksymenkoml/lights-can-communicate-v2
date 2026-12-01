@@ -936,52 +936,86 @@ function roomFloorSvg(){
   +'<path class="floor-grid" d="'+grid+'"/>'
   +'<path class="room-edge" d="M'+spot(-X,0,D)+'L'+spot(-X,0,0)+'L'+spot(X,0,0)+'L'+spot(X,0,D)+'M'+spot(-X,0,0)+'L'+spot(-X,H,0)+'M'+spot(X,0,0)+'L'+spot(X,H,0)+'"/></g>';
 }
-// The objects of the room, far first: a piece by its back edge, a light by its base, the
-// display and the Sync Box where they stand on the desk, the chair at the seat.
-function sceneObjectsSvg(){
- const g=wallGeometry(),items=[];
- for(const c of environment.cabinets??[])items.push([c.depth??0,cabinetSvg(c)]);
- if(environment.desk)items.push([environment.deskDepth??0,deskSvg(g)]);
- if(environment.display)items.push([strip().d??0,displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g))]);
- if(syncHere())items.push([boxDepth(),syncBoxSvg()]);
- if(environment.display)items.push([environment.seat.d,seatSvg()]);
- for(const l of activeLamps())items.push([l.d||0,lampSvg(l)]);
- return items.map((item,i)=>[...item,i]).sort((a,b)=>a[0]-b[0]||a[2]-b[2]).map(item=>item[1]).join('');
+// The objects of the room, far first. A piece is drawn at its front edge, over what stands
+// under its top; whatever stands on or above a piece's top inside its footprint (a light, the
+// display, the Sync Box) is drawn after the piece; the rest goes by its depth: a light by its
+// base, the chair at the seat. Each item that hides what is drawn before it gives its shapes
+// on the screen (cover), which the X-ray reads.
+function drawDepth(x,d,h){let k=d;for(const p of [deskPiece(),...(environment.cabinets??[])])if(p&&covers(p,x,d)&&h>=p.height)k=Math.max(k,pieceFront(p));return k}
+function sceneItems(){
+ const g=wallGeometry(),s=strip(),items=[];
+ for(const c of environment.cabinets??[])items.push({key:pieceFront(c),svg:()=>cabinetSvg(c),cover:()=>cabinetCover(c)});
+ if(environment.desk)items.push({key:pieceFront(deskPiece()),svg:()=>deskSvg(g),cover:()=>deskCover(g)});
+ if(environment.display)items.push({key:drawDepth(s.x,s.d??0,s.h),svg:()=>displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g)),cover:()=>displayCover(g)});
+ if(syncHere())items.push({key:drawDepth(boxX(),boxDepth(),deskTop()),svg:syncBoxSvg,cover:boxCover});
+ // The chair lets the lights behind it show through: it hides none of them.
+ if(environment.display)items.push({key:environment.seat.d,svg:seatSvg});
+ for(const l of activeLamps())items.push({key:drawDepth(l.x,l.d||0,l.h),lamp:l.id,svg:()=>lampSvg(l)});
+ return items.map((item,i)=>({...item,i})).sort((a,b)=>a.key-b.key||a.i-b.i);
 }
+function sceneObjectsSvg(){return sceneItems().map(item=>item.svg()).join('')}
+// Screen shapes for the X-ray: a wall-units rectangle drawn at depth d (as camera.depth moves
+// it) and a polygon of room places.
+function wallCover(d,{x,y,w,h}){const k=camera.scale(d),p=(px,py)=>[num(k*px+CAMERA_X*(1-k)),num(k*py+HORIZON_Y*(1-k))];return [p(x,y),p(x+w,y),p(x+w,y+h),p(x,y+h)]}
+function roomCover(places){return places.map(([x,h,d])=>{const p=camera.at(x,h,d);return [num(p.x),num(p.y)]})}
 // The desk: a tabletop from its back edge to its front, the wall drawing of its front edge
-// and legs moved to their depths.
-function deskSvg({w,left,top}){
+// and legs moved to their depths. deskSvg draws these shapes; deskCover gives them on the screen.
+function deskShape({w,left,top}){
  const right=left+w,d0=environment.deskDepth??0,d1=d0+(environment.deskDeep??PIECE_DEEP.desk.fallback),ht=environment.height,x0=(environment.deskX??0)-environment.width/2,x1=x0+environment.width;
- const legs=xs=>xs.map(x=>'<rect x="'+x+'" y="'+(top+13)+'" width="12" height="'+(740-top-15)+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+(x-9)+'" y="736" width="30" height="4" rx="2" fill="var(--furniture-metal)"/>').join('');
+ const legs=[left+15,right-27].map(x=>({x,y:top+13,w:12,h:740-top-15,foot:{x:x-9,y:736,w:30,h:4}}));
+ return {d0,d1,x0,x1,ht,legs,back:d0+4,front:d1-4,bar:{x:left+17,y:top+23,w:w-34,h:5},edge:{x:left,y:top,w,h:16},top:[[x0,ht,d0],[x1,ht,d0],[x1,ht,d1],[x0,ht,d1]]};
+}
+function deskCover(g){
+ const s=deskShape(g),legs=d=>s.legs.flatMap(l=>[wallCover(d,l),wallCover(d,l.foot)]);
+ return [...legs(s.back),wallCover(s.back,s.bar),...legs(s.front),roomCover(s.top),wallCover(s.d1,s.edge)];
+}
+function deskSvg(g){
+ const {w,left,top}=g,right=left+w,s=deskShape(g),{d0,d1,x0,x1,ht}=s;
+ const legs=s.legs.map(l=>'<rect x="'+l.x+'" y="'+l.y+'" width="'+l.w+'" height="'+l.h+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(l.x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+l.foot.x+'" y="'+l.foot.y+'" width="'+l.foot.w+'" height="'+l.foot.h+'" rx="2" fill="var(--furniture-metal)"/>').join('');
  let desk='<path class="furniture-shadow" d="M'+spot(x0-3,0,d0)+'L'+spot(x1+3,0,d0)+'L'+spot(x1+6,0,d1+6)+'L'+spot(x0-6,0,d1+6)+'Z" fill="#172334" opacity=".14" filter="url(#furniture-shadow)"/>';
- desk+='<g'+camera.depth(d0+4)+'>'+legs([left+15,right-27])+'<rect x="'+(left+17)+'" y="'+(top+23)+'" width="'+(w-34)+'" height="5" rx="2" fill="var(--furniture-metal)" opacity=".55"/></g>';
- desk+='<g'+camera.depth(d1-4)+'>'+legs([left+15,right-27])+'</g>';
- desk+='<path class="desk-top" d="M'+spot(x0,ht,d0)+'L'+spot(x1,ht,d0)+'L'+spot(x1,ht,d1)+'L'+spot(x0,ht,d1)+'Z" fill="url(#wood-top)"/>';
- desk+='<g'+camera.depth(d1)+'><rect x="'+left+'" y="'+top+'" width="'+w+'" height="16" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/><path d="M'+(left+8)+' '+(top+8)+'H'+(right-8)+'M'+(left+17)+' '+(top+11)+'H'+(right-28)+'" stroke="#70451f" stroke-opacity=".12" stroke-width=".6"/></g>';
+ desk+='<g'+camera.depth(s.back)+'>'+legs+'<rect x="'+s.bar.x+'" y="'+s.bar.y+'" width="'+s.bar.w+'" height="'+s.bar.h+'" rx="2" fill="var(--furniture-metal)" opacity=".55"/></g>';
+ desk+='<g'+camera.depth(s.front)+'>'+legs+'</g>';
+ desk+='<path class="desk-top" d="M'+s.top.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
+ desk+='<g'+camera.depth(d1)+'><rect x="'+s.edge.x+'" y="'+s.edge.y+'" width="'+s.edge.w+'" height="'+s.edge.h+'" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/><path d="M'+(left+8)+' '+(top+8)+'H'+(right-8)+'M'+(left+17)+' '+(top+11)+'H'+(right-28)+'" stroke="#70451f" stroke-opacity=".12" stroke-width=".6"/></g>';
  const deskHit='<path d="M'+spot(x0-1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht-10,d1)+'L'+spot(x0-1.5,ht-10,d1)+'Z" fill="transparent"/>';
  return '<g class="desk-group '+(selected==='desk'?'chosen':'')+'" data-select="desk" tabindex="0" role="button" aria-label="Desk">'+desk+'<path class="furniture-select"'+camera.depth(d0)+' d="M'+left+' '+(top-6)+'H'+right+'"/>'+deskHit+'</g>';
 }
 // The display at the screen's depth; on a desk it stands on the tabletop, else it hangs.
-function displaySvg({cx,cy,mw,mh,top}){
- const bottom=cy+mh/2,mx=cx-mw/2,my=cy-mh/2;
- // The diagonal measures the picture, so the bezel is drawn outside it and Sync samples sit on the picture's edge.
- const B=BEZEL,stand=environment.desk?'<path d="M'+cx+' '+(bottom+B)+'v'+Math.max(0,top-bottom-B-9)+'" stroke="var(--furniture-metal)" stroke-width="5"/><path d="M'+cx+' '+(top-10)+'l-31 7h62Z" fill="var(--furniture-metal)"/>':'';
- const monitor='<rect x="'+(mx-B)+'" y="'+(my-B)+'" width="'+(mw+2*B)+'" height="'+(mh+2*B)+'" rx="7" fill="#445367" stroke="#77879b" stroke-width="1"/><rect x="'+mx+'" y="'+my+'" width="'+mw+'" height="'+mh+'" rx="3" fill="url(#glass-face)"/><path d="M'+(mx+3)+' '+(my+1)+'H'+(mx+mw-3)+'" stroke="#eaf5ff" stroke-opacity=".4"/>'+stand+'<circle cx="'+cx+'" cy="'+(my+mh+B/2)+'" r=".9" fill="#c8d7e9" opacity=".5"/>';
+// The diagonal measures the picture, so the bezel is drawn outside it and Sync samples sit on
+// the picture's edge. On a desk a stem (5 units wide) and a foot hold it on the top.
+function displayShape({cx,cy,mw,mh,top}){
+ const bottom=cy+mh/2,B=BEZEL;
+ return {d:strip().d??0,bezel:{x:cx-mw/2-B,y:cy-mh/2-B,w:mw+2*B,h:mh+2*B},stem:environment.desk?{x:cx-2.5,y:bottom+B,w:5,h:Math.max(0,top-bottom-B-9)}:null,foot:environment.desk?[[cx,top-10],[cx-31,top-3],[cx+31,top-3]]:null};
+}
+function displayCover(g){
+ const s=displayShape(g),k=camera.scale(s.d),p=([x,y])=>[num(k*x+CAMERA_X*(1-k)),num(k*y+HORIZON_Y*(1-k))];
+ return [wallCover(s.d,s.bezel),...(s.stem?[wallCover(s.d,s.stem),s.foot.map(p)]:[])];
+}
+function displaySvg(g){
+ const {cx,cy,mw,mh}=g,mx=cx-mw/2,my=cy-mh/2,s=displayShape(g),B=BEZEL;
+ const stand=s.stem?'<path d="M'+cx+' '+s.stem.y+'v'+s.stem.h+'" stroke="var(--furniture-metal)" stroke-width="'+s.stem.w+'"/><path d="M'+s.foot[0].join(' ')+'l'+(s.foot[1][0]-s.foot[0][0])+' '+(s.foot[1][1]-s.foot[0][1])+'h'+(s.foot[2][0]-s.foot[1][0])+'Z" fill="var(--furniture-metal)"/>':'';
+ const monitor='<rect x="'+s.bezel.x+'" y="'+s.bezel.y+'" width="'+s.bezel.w+'" height="'+s.bezel.h+'" rx="7" fill="#445367" stroke="#77879b" stroke-width="1"/><rect x="'+mx+'" y="'+my+'" width="'+mw+'" height="'+mh+'" rx="3" fill="url(#glass-face)"/><path d="M'+(mx+3)+' '+(my+1)+'H'+(mx+mw-3)+'" stroke="#eaf5ff" stroke-opacity=".4"/>'+stand+'<circle cx="'+cx+'" cy="'+(my+mh+B/2)+'" r=".9" fill="#c8d7e9" opacity=".5"/>';
  return '<g class="monitor-group '+(selected==='monitor'?'chosen':'')+(selected&&selected===wrapOf(lamps)?.id?' paired':'')+'" data-select="monitor" tabindex="0" role="button" aria-label="Display"'+camera.depth(strip().d??0)+'>'+monitor+'<rect class="furniture-select" x="'+(mx-3-BEZEL)+'" y="'+(my-3-BEZEL)+'" width="'+(mw+6+2*BEZEL)+'" height="'+(mh+6+2*BEZEL)+'" rx="9"/></g>';
 }
 // A cabinet: a wood top from its back edge to its front over a front with one drawer and a
 // plinth, at any width and height.
+// cabinetSvg draws these shapes; cabinetCover gives the solid ones on the screen (the plinth
+// shadow is see-through).
+function cabinetShape(c){
+ const w=c.width*3.3,left=500+c.x*3.3-w/2,top=740-c.height*3.3,d0=c.depth??0,d1=d0+(c.deep??PIECE_DEEP.cabinet.fallback),x0=c.x-c.width/2,x1=c.x+c.width/2;
+ return {w,left,top,d0,d1,x0,x1,body:{x:left+2,y:top+10,w:w-4,h:732-top-10},edge:{x:left,y:top,w,h:14},top:[[x0,c.height,d0],[x1,c.height,d0],[x1,c.height,d1],[x0,c.height,d1]]};
+}
+function cabinetCover(c){const s=cabinetShape(c);return [roomCover(s.top),wallCover(s.d1,s.body),wallCover(s.d1,s.edge)]}
 function cabinetSvg(c){
- const w=c.width*3.3,left=500+c.x*3.3-w/2,right=left+w,top=740-c.height*3.3,cx=left+w/2,body=732-top-14,dh=Math.min(18*3.3,body*.4),pw=Math.min(34,w*.4);
- const d0=c.depth??0,d1=d0+(c.deep??PIECE_DEEP.cabinet.fallback),x0=c.x-c.width/2,x1=c.x+c.width/2;
+ const sh=cabinetShape(c),{w,left,top,d0,d1,x0,x1}=sh,right=left+w,cx=left+w/2,body=732-top-14,dh=Math.min(18*3.3,body*.4),pw=Math.min(34,w*.4);
  let s='<path class="furniture-shadow" d="M'+spot(x0-2,0,d0)+'L'+spot(x1+2,0,d0)+'L'+spot(x1+4,0,d1+4)+'L'+spot(x0-4,0,d1+4)+'Z" fill="#172334" opacity=".16" filter="url(#furniture-shadow)"/>';
- s+='<path class="cabinet-top" d="M'+spot(x0,c.height,d0)+'L'+spot(x1,c.height,d0)+'L'+spot(x1,c.height,d1)+'L'+spot(x0,c.height,d1)+'Z" fill="url(#wood-top)"/>';
+ s+='<path class="cabinet-top" d="M'+sh.top.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
  let f='<rect x="'+(left+6)+'" y="732" width="'+(w-12)+'" height="8" fill="#2b3442" opacity=".5"/>';
- f+='<rect x="'+(left+2)+'" y="'+(top+10)+'" width="'+(w-4)+'" height="'+(732-top-10)+'" rx="2" fill="var(--wood-front)"/>';
+ f+='<rect x="'+sh.body.x+'" y="'+sh.body.y+'" width="'+sh.body.w+'" height="'+sh.body.h+'" rx="2" fill="var(--wood-front)"/>';
  f+='<rect x="'+(left+5)+'" y="'+(top+16)+'" width="'+(w-10)+'" height="'+(dh-3)+'" rx="2" fill="var(--wood-top)" fill-opacity=".3" stroke="#5a3d22" stroke-opacity=".25"/>';
  f+='<rect x="'+(cx-pw/2)+'" y="'+(top+14.5+dh/2-2.5)+'" width="'+pw+'" height="5" rx="2.5" fill="var(--furniture-metal)"/>';
  if(body-dh>8)f+='<rect x="'+(left+5)+'" y="'+(top+16+dh)+'" width="'+(w-10)+'" height="'+(732-top-19-dh)+'" rx="2" fill="none" stroke="#5a3d22" stroke-opacity=".2"/>';
- f+='<rect x="'+left+'" y="'+top+'" width="'+w+'" height="14" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/>';
+ f+='<rect x="'+sh.edge.x+'" y="'+sh.edge.y+'" width="'+sh.edge.w+'" height="'+sh.edge.h+'" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/>';
  return '<g class="cabinet-group'+(selected===c.id?' chosen':'')+'" data-select="'+c.id+'" tabindex="0" role="button" aria-label="'+CABINET.name+'">'+s+'<g'+camera.depth(d1)+'>'+f+'</g><path class="furniture-select"'+camera.depth(d0)+' d="M'+left+' '+(top-6)+'H'+right+'"/></g>';
 }
 // The Sync Box on the desktop of its room, halfway between the desk's back and front edges.
@@ -989,10 +1023,11 @@ function cabinetSvg(c){
 // ready, lit while it syncs.
 function boxLed(){return box.syncing===true?'sync':box.state==='ready'?'ready':'off'}
 function boxDepth(){return environment.desk?(environment.deskDepth??0)+(environment.deskDeep??PIECE_DEEP.desk.fallback)/2:0}
+function boxShape(){const top=740-deskTop()*3.3,bx=500+boxX()*3.3,w=BOX_W*3.3,h=BOX_H*3.3;return {bx,x:bx-w/2,y:top-h,w,h}}
+function boxCover(){return [wallCover(boxDepth(),boxShape())]}
 function syncBoxSvg(){
  if(!syncHere())return '';
- const top=740-deskTop()*3.3;
- const bx=500+boxX()*3.3,w=BOX_W*3.3,h=BOX_H*3.3,x=bx-w/2,y=top-h;
+ const {bx,x,y,w,h}=boxShape();
  return '<g class="box-group'+(selected==='box'?' chosen':'')+'" data-select="box" data-led="'+boxLed()+'" tabindex="0" role="button" aria-label="Sync Box"'+camera.depth(boxDepth())+'>'
   +'<rect x="'+(x-5)+'" y="'+(y-10)+'" width="'+(w+10)+'" height="'+(h+12)+'" fill="transparent"/>'
   +'<rect class="box-body" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/>'
@@ -1027,6 +1062,63 @@ function lightMarksSvg(){
   out+='</g>';
  }
  return out+'</g>';
+}
+// X-ray: a light that furniture hides, even partly, is drawn again over that furniture,
+// clipped to its shapes, see-through and outlined in its own colour. What hides a light is
+// read from the drawing: the shapes of the furniture drawn after it (sceneItems) that cover
+// points on its body.
+const XRAY_OPACITY=.55;
+function insidePolygon([x,y],poly){
+ let inside=false;
+ for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)inside=!inside}
+ return inside;
+}
+// Points on a light's body as lampSvg draws it, on the screen.
+function lampSamples(l){
+ const o=lampOrigin(l),pts=[],line=(x0,y0,x1,y1,n)=>{for(let i=0;i<=n;i++)pts.push([x0+(x1-x0)*i/n,y0+(y1-y0)*i/n])},grid=(x0,x1,y0,y1,nx,ny)=>{for(let j=0;j<=ny;j++)line(x0,y0+(y1-y0)*j/ny,x1,y0+(y1-y0)*j/ny,nx)};
+ if(l.form==='floor')grid(-6,6,-222,218,2,22);
+ else if(l.form==='table')grid(-24,24,-84,-2,4,6);
+ else if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16,X=w+11,T=-h-11;line(-X,h,-X,T,8);line(-X,T,X,T,16);line(X,T,X,h,8)}
+ else{grid(-40,40,-11,11,8,2);if(l.vertical)pts.forEach(p=>{const [x,y]=p;p[0]=y;p[1]=-x})}
+ return pts.map(([x,y])=>[o.x+x*o.k,o.y+y*o.k]);
+}
+// How much of a light is hidden (0..1) and the screen polygons of what hides it.
+function occlusion(l,items=sceneItems()){
+ const at=items.findIndex(item=>item.lamp===l.id),covers=at<0?[]:items.slice(at+1).filter(item=>item.cover).map(item=>item.cover());
+ const pts=lampSamples(l),used=new Set();let hidden=0;
+ for(const p of pts){let hit=false;covers.forEach((polys,i)=>{if(polys.some(q=>insidePolygon(p,q))){hit=true;used.add(i)}});if(hit)hidden++}
+ return {hidden:pts.length?num(hidden/pts.length):0,polygons:covers.filter((_,i)=>used.has(i)).flat()};
+}
+// The ghost is the light's own drawing without its wall light, glow and ids (the gradients stay
+// with the light, so live colours reach both), and it is pressed and dragged like the light.
+// It sits over the objects, under the marks and labels.
+function layerGhosts(){
+ const stage=$('#stage'),NS='http://www.w3.org/2000/svg',items=sceneItems();
+ stage.querySelector('#xray')?.remove();
+ const layer=document.createElementNS(NS,'g');layer.id='xray';
+ const defs=document.createElementNS(NS,'defs');layer.append(defs);
+ for(const l of activeLamps()){
+  const node=stage.querySelector('[data-lamp="'+l.id+'"]'),o=node&&occlusion(l,items);if(!o?.hidden)continue;
+  const clip=document.createElementNS(NS,'clipPath');clip.id='xray-clip-'+l.id;clip.setAttribute('clipPathUnits','userSpaceOnUse');
+  clip.innerHTML=o.polygons.map(q=>'<polygon points="'+q.map(p=>p.join(',')).join(' ')+'"/>').join('');defs.append(clip);
+  const copy=node.cloneNode(true),beam=copy.querySelector('[data-beam]');
+  beam?.querySelector(':scope > g[data-sync-power]')?.remove();
+  copy.querySelectorAll('defs,.render-bloom').forEach(n=>n.remove());
+  copy.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));
+  const ghost=document.createElementNS(NS,'g');ghost.setAttribute('class','lamp xray-ghost'+(selected===l.id?' chosen':''));
+  ghost.dataset.ghost=l.id;ghost.setAttribute('clip-path','url(#'+clip.id+')');ghost.setAttribute('aria-hidden','true');
+  const body=document.createElementNS(NS,'g');body.setAttribute('class','xray-body');body.setAttribute('opacity',String(XRAY_OPACITY));body.setAttribute('transform',node.getAttribute('transform'));
+  const outline=copy.querySelector(':scope > .outline');outline?.remove();
+  body.append(...copy.childNodes);
+  const b=lampBox(l);
+  body.insertAdjacentHTML('beforeend','<rect class="xray-outline" x="'+b.left+'" y="'+b.top+'" width="'+(b.right-b.left)+'" height="'+(b.bottom-b.top)+'" rx="8" fill="none" stroke="'+(beam?.style.getPropertyValue('--beam')||NEUTRAL_BEAM)+'" stroke-width="1.2" vector-effect="non-scaling-stroke" pointer-events="none"/>');
+  // The selection outline, dashed, at full strength over the furniture.
+  const chosen=document.createElementNS(NS,'g');chosen.setAttribute('class','xray-select');chosen.setAttribute('transform',node.getAttribute('transform'));chosen.setAttribute('pointer-events','none');
+  if(outline){outline.setAttribute('stroke-dasharray','5 4');chosen.append(outline)}
+  ghost.append(body,chosen);layer.append(ghost);
+ }
+ if(!layer.querySelector('[data-ghost]'))return;
+ const marks=stage.querySelector('#light-marks');if(marks)marks.before(layer);else stage.append(layer);
 }
 // The monitor picture in the Sync view: a soft gradient of the strip's emitted colours
 // while Sync runs; otherwise a fixed radial demo picture that the lamps preview.
@@ -1135,7 +1227,7 @@ function sceneGeometry(){
 
 // ------------------------------------------------------------ render --
 let focusState=new Map(),skipClick=false,menuOpen=false;
-function focusKey(n){return n.dataset.lamp||n.dataset.washFor||n.dataset.markFor||n.dataset.select||n.dataset.seat}
+function focusKey(n){return n.dataset.lamp||n.dataset.ghost||n.dataset.washFor||n.dataset.markFor||n.dataset.select||n.dataset.seat}
 function applyFocus(){
  const on=!!selected,keep=new Set([selected]);
  if(cal?.mode==='test')keep.add(cal.reference);
@@ -1169,7 +1261,7 @@ function renderBaseScene(){
  // the objects far first, the marks under the lights and the labels.
  out+=roomWallSvg()+'<path class="desk-axis" d="M500 120V740"/>';if(selected&&Math.abs(g.ax-500)>1)out+='<path class="axis" d="M'+g.ax+' 170V740"/>';
  out+=syncVisibilitySvg()+roomFloorSvg()+sceneObjectsSvg()+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
- $('#stage').innerHTML=out;applyFocus();
+ $('#stage').innerHTML=out;layerGhosts();applyFocus();
 }
 const RAY_MS=280;
 let rayBorn=new Map(),rayGhosts=[];
@@ -1318,19 +1410,22 @@ function statusKey(){
 function paintLive(){
  const stage=$('#stage');
  for(const l of activeLamps()){
-  const node=stage.querySelector('[data-lamp="'+l.id+'"]');if(!node)continue;
   const colors=liveColors(l),beam=beamColor(colors);
-  setVar(node.querySelector('[data-beam]'),'--beam',beam);setVar(node.querySelector('[data-beam]'),'--wash-boost',String(washBoost(colors)));
-  const level=lampLevel(colors);
-  node.querySelectorAll('[data-sync-power]').forEach(g=>setAttr(g,'opacity',opacityText(level)));
-  const stops=node.querySelectorAll('[id="lens-'+l.id+'"] stop');
-  const washStopNodes=node.querySelectorAll('[id="wash-'+l.id+'"] stop');
-  if(washStopNodes.length)washStops(colors,l.zones).forEach((z,i)=>{setAttr(washStopNodes[i],'stop-color',z.color);setAttr(washStopNodes[i],'stop-opacity',z.opacity)});
-  if(l.form==='strip')stripStops(colors).forEach((c,i)=>{const z=zoneStop(c,level);setAttr(stops[i],'stop-color',z.color);setAttr(stops[i],'stop-opacity',z.opacity)});
-  else if(l.zones>1){const cs=(colors||Array.from({length:l.zones},()=>[0,0,0])).slice().reverse();cs.forEach((c,i)=>{const z=zoneStop(c,level);for(const stop of [stops[2*i],stops[2*i+1]]){setAttr(stop,'stop-color',z.color);setAttr(stop,'stop-opacity',z.opacity)}})}
-  else{setAttr(stops[1],'stop-color',beam);setAttr(stops[2],'stop-color',beam)}
-  const badge=node.querySelector('[data-badge]');
-  if(badge){const p=livePower(l),m=lampBadge(l,p),b=m?.b;badge.classList.toggle('off',!!m?.off);badge.classList.toggle('switch-on',!!m?.off&&p.can&&!p.busy);badge.classList.toggle('busy',!!m?.off&&!!p.busy);setAttr(badge,'visibility',b?'visible':'hidden');setVar(badge,'--h-color',b?levelColor[blockerLevel(b)]:'var(--bad)');setAttr(badge,'data-tooltip',badgeTip(p,m))}
+  // The light and its X-ray ghost; the ghost has no gradients of its own, it uses the light's.
+  for(const node of stage.querySelectorAll('[data-lamp="'+l.id+'"],[data-ghost="'+l.id+'"]')){
+   setAttr(node.querySelector('.xray-outline'),'stroke',beam);
+   setVar(node.querySelector('[data-beam]'),'--beam',beam);setVar(node.querySelector('[data-beam]'),'--wash-boost',String(washBoost(colors)));
+   const level=lampLevel(colors);
+   node.querySelectorAll('[data-sync-power]').forEach(g=>setAttr(g,'opacity',opacityText(level)));
+   const stops=node.querySelectorAll('[id="lens-'+l.id+'"] stop');
+   const washStopNodes=node.querySelectorAll('[id="wash-'+l.id+'"] stop');
+   if(washStopNodes.length)washStops(colors,l.zones).forEach((z,i)=>{setAttr(washStopNodes[i],'stop-color',z.color);setAttr(washStopNodes[i],'stop-opacity',z.opacity)});
+   if(l.form==='strip')stripStops(colors).forEach((c,i)=>{const z=zoneStop(c,level);setAttr(stops[i],'stop-color',z.color);setAttr(stops[i],'stop-opacity',z.opacity)});
+   else if(l.zones>1){const cs=(colors||Array.from({length:l.zones},()=>[0,0,0])).slice().reverse();cs.forEach((c,i)=>{const z=zoneStop(c,level);for(const stop of [stops[2*i],stops[2*i+1]]){setAttr(stop,'stop-color',z.color);setAttr(stop,'stop-opacity',z.opacity)}})}
+   else{setAttr(stops[1],'stop-color',beam);setAttr(stops[2],'stop-color',beam)}
+   const badge=node.querySelector('[data-badge]');
+   if(badge){const p=livePower(l),m=lampBadge(l,p),b=m?.b;badge.classList.toggle('off',!!m?.off);badge.classList.toggle('switch-on',!!m?.off&&p.can&&!p.busy);badge.classList.toggle('busy',!!m?.off&&!!p.busy);setAttr(badge,'visibility',b?'visible':'hidden');setVar(badge,'--h-color',b?levelColor[blockerLevel(b)]:'var(--bad)');setAttr(badge,'data-tooltip',badgeTip(p,m))}
+  }
  }
  stage.querySelectorAll('[data-wash-for]').forEach(w=>{const lamp=stage.querySelector('[data-lamp="'+w.dataset.washFor+'"]');if(lamp)paintWash(w,lamp)});
  setAttr(stage.querySelector('[data-scene-demo]'),'opacity',scenePreview()?1:0);
@@ -1605,8 +1700,7 @@ function renameLamp(id,value){
 // Blink asks the adapter to flash the real lamp once; the drawing blinks too, so the owner sees which lamp was asked.
 const BLINK_REFUSED={'lamp off':'The lamp is off','writer closed':'The lamp is still turning on','sync active':'The lamp is syncing','busy':'The lamp is already blinking','paused':'Light output is paused','brightness unknown':'The lamp has not reported its brightness yet'};
 async function blinkLamp(l){
- const node=$('#stage').querySelector('[data-lamp="'+l.id+'"]');
- if(node){node.classList.remove('blinking');void node.getBoundingClientRect?.();node.classList.add('blinking');setTimeout(()=>node.classList.remove('blinking'),1000)}
+ for(const node of $('#stage').querySelectorAll('[data-lamp="'+l.id+'"],[data-ghost="'+l.id+'"]')){node.classList.remove('blinking');void node.getBoundingClientRect?.();node.classList.add('blinking');setTimeout(()=>node.classList.remove('blinking'),1000)}
  try{
   const response=await fetch('/api/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lamp:l.id})});
   const body=await response.json().catch(()=>({}));
@@ -1820,6 +1914,7 @@ function paintCalibration(){
  stage.querySelector('#cal-ref-tag')?.remove();
  const keep=id=>test&&(id===cal.lamp||id===cal.reference);
  stage.querySelectorAll('.lamp[data-lamp]').forEach(n=>n.classList.toggle('cal-keep',keep(n.dataset.lamp)));
+ stage.querySelectorAll('[data-ghost]').forEach(n=>n.classList.toggle('cal-keep',keep(n.dataset.ghost)));
  stage.querySelectorAll('[data-wash-for]').forEach(n=>n.classList.toggle('cal-keep',keep(n.dataset.washFor)));
  const r=test&&lamps.find(x=>x.id===cal.reference);
  if(r){const f=lampFrame(r),g=document.createElementNS('http://www.w3.org/2000/svg','g');g.id='cal-ref-tag';g.setAttribute('pointer-events','none');g.innerHTML=tagSvg(f.x,f.top-12,'Compared with','',0);stage.append(g)}
@@ -1844,8 +1939,8 @@ function rescaleLabels(){if(!drag&&Math.abs(stageUnit()/labelUnit-1)>.01)renderS
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>{rescaleLabels();placeOpenMenu()}).observe($('#stage'));
 // A double click on a lamp opens its card.
 $('#stage').addEventListener('dblclick',e=>{
- const node=e.target.closest('[data-lamp]');if(!node||cal||menuOpen)return;
- requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===node.dataset.lamp&&!menuOpen)openObjectMenu(chip)});
+ const id=lampIdOf(e.target);if(!id||cal||menuOpen)return;
+ requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
 });
 
 // ---------------------------------------------------------- lamp panel --
@@ -2199,7 +2294,7 @@ function placePanel(){
 function markLamp(id){
  const stage=$('#stage');stage.querySelectorAll('.list-hover').forEach(n=>n.classList.remove('list-hover'));stage.querySelector('#list-mark')?.remove();
  if(!id)return;
- const q=CSS.escape(id),lamp=stage.querySelector('[data-lamp="'+q+'"]');if(lamp){lamp.classList.add('list-hover');return}
+ const q=CSS.escape(id),lamp=stage.querySelector('[data-lamp="'+q+'"]');if(lamp){lamp.classList.add('list-hover');stage.querySelector('[data-ghost="'+q+'"]')?.classList.add('list-hover');return}
  const piece=stage.querySelector('[data-select="'+q+'"]');if(!piece)return;piece.classList.add('list-hover');
  let box=null;
  piece.querySelectorAll('rect,path,ellipse,circle,line,polygon,polyline').forEach(n=>{
@@ -2586,12 +2681,15 @@ function queueTooltip(node,immediate=false){
 
 // ---------------------------------------------------------------- events --
 const stage=$('#stage');
+// A light is pressed on its drawing or on its X-ray ghost.
+const LAMP_NODES='[data-lamp],[data-ghost]';
+function lampIdOf(target){const n=target?.closest?.(LAMP_NODES);return n?n.dataset.lamp||n.dataset.ghost:undefined}
 document.addEventListener('pointerdown',()=>{skipClick=false},true);
 stage.addEventListener('click',e=>{
  const mark=e.target.closest('.health-badge.switch-on');
  if(!mark||(e.button??0)!==0)return;
  e.stopPropagation();
- const l=lamps.find(l=>l.id===mark.closest('[data-lamp]')?.dataset.lamp);
+ const l=lamps.find(l=>l.id===lampIdOf(mark));
  if(l)switchPower(l,true);
 },true);
 document.addEventListener('click',e=>{
@@ -2615,13 +2713,13 @@ stage.addEventListener('pointerdown',e=>{
  // a setting. Another lamp takes the card over, except during a calibration.
  if(menuOpen&&!grip&&!keepsCard(e)){e.preventDefault();skipClick=true;return}
  if(grip){e.preventDefault();skipClick=true;drag={handle:grip.dataset.handle,before:snapshot(),moved:false};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);return}
- const node=e.target.closest('[data-lamp]')||e.target.closest('[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group');
+ const node=e.target.closest(LAMP_NODES)||e.target.closest('[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group');
  if(!node){if(e.target.closest('[data-select]'))return;deselect();return}
  const card=boxCard==='info';
- selected=node.dataset.select||node.dataset.lamp;
+ selected=node.dataset.select||node.dataset.lamp||node.dataset.ghost;
  const l=movableFixture();if(!l)return;
  drag={start:point(e),...dragFrame(l),x:l.x,d:depthOf(l),h:l.h,before:snapshot(),moved:false,card};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);renderInspector();renderList();
- stage.querySelectorAll('[data-lamp],[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group').forEach(n=>n.classList.toggle('chosen',n.dataset.lamp===selected||n.dataset.select===selected));
+ stage.querySelectorAll('[data-lamp],[data-ghost],[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group').forEach(n=>n.classList.toggle('chosen',(n.dataset.lamp||n.dataset.ghost)===selected||n.dataset.select===selected));
 });
 // How a dragged thing follows the pointer. A light, a piece and the seat move on the
 // horizontal plane through their base (a light's foot or middle, a piece's top, the seat's
@@ -2637,7 +2735,7 @@ function dragFrame(l){
  const plane=clamp(l.h,0,PLANE_TOP);return {plane,base:camera.at(l.x,plane,l.d??0),reach:0};
 }
 function keepsCard(e){
- const node=e.target.closest('[data-lamp]'),id=node?.dataset.lamp;
+ const id=lampIdOf(e.target);
  if(id===selected||e.target.closest('[data-select]')?.dataset.select===selected)return true;
  if(!id||cal||!lamps.some(l=>l.id===id))return false;
  selected=id;render();refreshCard();return false;
@@ -2690,8 +2788,8 @@ stage.addEventListener('keydown',e=>{
 stage.addEventListener('pointermove',event=>{if(pendingDevice)paintPlacementGhost(placementPosition(event))});
 stage.addEventListener('pointermove',e=>{
  if(drag){if(hoverKey)showHover(null);return}
- const node=e.target.closest('#stage [data-lamp],#stage [data-select]');
- const key=node?(node.dataset.lamp||node.dataset.select):null;
+ const node=e.target.closest('#stage [data-lamp],#stage [data-ghost],#stage [data-select]');
+ const key=node?(node.dataset.lamp||node.dataset.ghost||node.dataset.select):null;
  if(key!==hoverKey||(key&&!stage.querySelector('#hover-tag')&&key!==selected))showHover(key);
 });
 stage.addEventListener('pointerleave',()=>showHover(null));
