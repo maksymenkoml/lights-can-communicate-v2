@@ -40,7 +40,8 @@ def catalog_device(**changes):
 def placement(device=None):
     item = device or catalog_device()
     return {key: item[key] for key in ("id", "name", "model", "shape", "zones")} | {
-        "scale": 80, "orientation": "horizontal", "positionCm": {"x": 100, "height": 60}
+        "scale": 80, "orientation": "horizontal",
+        "positionCm": {"x": 100, "height": 60, "depth": 30},
     }
 
 
@@ -244,12 +245,14 @@ class StudioTests(unittest.TestCase):
                 with opener.open(base + "/api/layout") as response:
                     self.assertEqual(json.load(response), result)
                 older = layout() | {"version": 3}
+                previous = layout() | {"version": 8}
                 for body, headers, code in [
                     (layout(), {**current, "Origin": "https://unrelated.example"}, 403),
                     (layout(), {**current, "Host": "unrelated.example"}, 403),
                     (layout(), {}, 428),
                     (layout(), {"If-Match": "stale-revision"}, 409),
                     (older, current, 400),
+                    (previous, current, 400),
                 ]:
                     with (
                         self.subTest(headers=headers, version=body["version"]),
@@ -284,7 +287,7 @@ class StudioTests(unittest.TestCase):
             path.write_text(json.dumps(older))
             old_revision = LayoutStore.digest(older)
             store = LayoutStore(path)
-            self.assertEqual(store.snapshot()["version"], 8)
+            self.assertEqual(store.snapshot()["version"], 9)
             self.assertNotEqual(store.revision(), old_revision)
 
     def test_status_projection_excludes_keys_unselected_devices_and_raw_commands(self):

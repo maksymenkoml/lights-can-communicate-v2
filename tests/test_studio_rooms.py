@@ -124,7 +124,7 @@ class StudioRoomTests(unittest.TestCase):
         self.assertNotIn("screen", answer["layout"])
         layout_ = answer["layout"]
         layout_["furniture"] = [{"id": "piece-0000abcd", "kind": "desk", "x": 100,
-                                 "width": 120, "height": 75}]
+                                 "width": 120, "height": 75, "depth": 0, "deep": 70}]
         status_, saved = self.request("/api/layout?room=" + room, layout_,
                                       **{"If-Match": answer["revision"]})
         self.assertEqual((status_, saved["layout"]["furniture"][0]["width"]), (200, 120))
@@ -168,8 +168,9 @@ class StudioRoomTests(unittest.TestCase):
         bare = answer["layout"]
         self.assertEqual(self.request("/api/rooms/sync-box", {"room": room}),
                          (409, {"accepted": False, "reason": "no_screen"}))
-        hanging = {**bare, "screen": {"positionCm": {"x": 100, "height": 110}, "inches": 32,
-                                      "on": None}}
+        hanging = {**bare, "screen": {"positionCm": {"x": 100, "height": 110, "depth": 0},
+                                      "inches": 32, "on": None},
+                   "seat": {"x": 100, "depth": 130, "height": 115}}
         status_, saved = self.request("/api/layout?room=" + room, hanging,
                                       **{"If-Match": answer["revision"]})
         status_, body = self.request("/api/rooms/sync-box", {"room": room})

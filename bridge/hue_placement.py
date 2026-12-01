@@ -82,7 +82,8 @@ def moved(row, before, after):
         return None
     (old_x, old_height), (new_x, new_height) = _middle(before), _middle(after)
     position = row["positionCm"]
-    result = {"x": _wall(position["x"] + new_x - old_x, WALL_X),
+    # The other coordinates (the depth since layout version 9) stay as they are.
+    result = {**position, "x": _wall(position["x"] + new_x - old_x, WALL_X),
               "height": _wall(position["height"] + new_height - old_height, WALL_HEIGHT)}
     return None if result == position else result
 
