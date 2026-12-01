@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
 from hue_contract import CONTRACT  # noqa: E402
+from hue_refusals import Refusals  # noqa: E402
 
 from lights_can_communicate_v2_core import config  # noqa: E402
 from lights_can_communicate_v2_core.services import GATEWAY_MODULES  # noqa: E402
@@ -189,6 +190,34 @@ class ContractTests(unittest.TestCase):
                 self.assertTrue(item["view_args"])
                 self.assertTrue((ROOT / item["evidence"]).is_file(), item["evidence"])
                 self.assertIn(f"| {item['method']} | `{item['path']}` |", readme)
+
+    def test_every_captured_client_request_is_supported(self):
+        # The owner capture session shows what the Hue app and the Sync Box send; each
+        # of those requests is in the contract, so enforcement never refuses them.
+        refusals = Refusals(CONTRACT)
+        rules = [route["rule"] for route in CONTRACT["routes"]]
+
+        def rule_of(path):
+            plain = re.sub(r"<[^<>]*>", "X", path.split("?")[0])
+            found = [rule for rule in rules
+                     if re.fullmatch(re.sub(r"<[^<>]*>", "[^/]+", rule), plain)
+                     or re.fullmatch(re.sub(r"<[^<>]*>", "[^/]+", rule), plain + "/")]
+            # Flask prefers the rule with the fewest converters.
+            return min(found, key=lambda rule: rule.count("<"), default=None)
+
+        captured = [path for path in sorted((ROOT / "tests/golden/hue").glob("*.json"))
+                    if json.loads(path.read_text())["source"] == "capture"]
+        self.assertEqual({path.stem for path in captured},
+                         {"hue-app-session", "sync-box-session"})
+        for path in captured:
+            for step in json.loads(path.read_text())["steps"]:
+                if "request" not in step or step.get("setup"):
+                    continue
+                sent = step["request"]
+                with self.subTest(flow=path.stem, method=sent["method"], path=sent["path"]):
+                    rule = rule_of(sent["path"])
+                    self.assertIsNotNone(rule)
+                    self.assertTrue(refusals.supported(rule, sent["method"], {}), rule)
 
     def test_only_framework_methods_are_left_out(self):
         class Rule:

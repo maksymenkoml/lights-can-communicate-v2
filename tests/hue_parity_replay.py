@@ -117,7 +117,11 @@ def replay(g):
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         normalizer.add_private(user.name for user in config["apiUsers"].values())
-        results.append({"request": sent, "response": normalizer.normalize(received)})
+        result = {"request": sent, "response": normalizer.normalize(received)}
+        if step.get("setup"):
+            # A step the capture did not record, kept as such in the expected side.
+            result["setup"] = True
+        results.append(result)
     after = client.get("/clip/v2/resource",
                        headers={"hue-application-key": probe}).get_json()["data"]
     types = fixture.get("state_types", STATE_TYPES)

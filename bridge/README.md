@@ -89,9 +89,13 @@ Routes that a tested client uses:
 
 | Method | Route | Owner | Evidence |
 | --- | --- | --- | --- |
+| GET | `/` | diyhue | `tests/golden/hue/sync-box-session.json` |
+| GET | `/auth/v1` | diyhue | `tests/golden/hue/sync-box-session.json` |
 | POST | `/api/` | diyhue | `bridge/evidence/observations.json` |
 | GET | `/api/config` | diyhue | `bridge/evidence/observations.json` |
 | GET | `/clip/v2/resource` | diyhue | `bridge/evidence/observations.json` |
+| GET | `/clip/v2/resource/<string:resource>` | diyhue | `tests/golden/hue/hue-app-session.json` |
+| GET | `/api/<string:username>/<string:resource>` | diyhue | `tests/golden/hue/hue-app-session.json` |
 | POST | `/clip/v2/resource/<string:resource>` | diyhue | `bridge/evidence/iphone-requests.json` |
 | PUT | `/clip/v2/resource/<string:resource>/<string:resourceid>` | diyhue | `bridge/evidence/iphone-requests.json` |
 | GET | `/eventstream/clip/v2` | project | `bridge/evidence/iphone-power-feedback.json` |
@@ -195,8 +199,20 @@ last one. Its `keys` bind each key the flow presents before an answer gives it o
 `probe` (the bridge's probe user) or `invalid` (a key the bridge rejects). The isolated CI job
 replays each flow in a fresh bootstrap on the pinned image and compares the
 normalized answers; a difference fails with the flow and the first differing field.
-The current fixtures are synthetic, built from the recorded request shapes in
-`evidence/`.
+Most fixtures are synthetic, built from the recorded request shapes in `evidence/`.
+`hue-app-session` and `sync-box-session` (source `capture`) come from the owner
+capture session of 2026-12-01 with the iOS Hue app and the Hue Sync Box 8K. They
+keep the requests the clients sent, each repeated poll once. A step the capture did
+not record but the replay needs is marked `"setup": true`: the scene the app
+recalled is created first, and the Sync Box pairs first with a client key, because
+only a user with a client key may stream. A contract test checks that every other
+request of a capture fixture is `supported`, so enforcement never refuses them.
+
+The session showed: the Hue app polls `GET /clip/v2/resource/bridge` every few
+seconds, reads `wifi_connectivity` (diyHue answers 404 and the app goes on), and
+stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
+`GET /auth/v1` and starts and stops Sync through the Entertainment area. Every
+write either client sent was already supported.
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role
 (`<light:/lights/3>`, `<entertainment_configuration:/groups/90>`), an id created
@@ -210,7 +226,7 @@ replay (an unbound key, a role the six-light desk lacks, a time) stops the flow
 with an error.
 The Entertainment flow covers the control path the Sync Box reads; the DTLS
 stream has its own tests. Scene Play compares only the scene and its room, because the Play
-threads keep changing the lights.
+threads keep changing the lights; so does `hue-app-session`, which plays a scene.
 
 After a deliberate change of the answers, or for a new flow, rewrite the expected
 side from the current runtime with a writable checkout:
