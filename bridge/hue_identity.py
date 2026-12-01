@@ -64,11 +64,15 @@ def capture(config):
     }
 
 
+class NotDurable(OSError):
+    """The new content is in place, but its folder entry may not survive a power loss."""
+
+
 def _replace(path, content, durable=False):
     """Write ``content`` to ``path`` atomically and owner-only.
 
-    With ``durable`` a failed folder sync raises OSError after the rename (the new
-    content is then in place but may not survive a power loss); otherwise it is noted.
+    With ``durable`` a failed folder sync raises NotDurable after the rename;
+    otherwise it is noted. Any other OSError means the file was not changed.
     """
     # A new, exclusive file: a link planted in the state folder is never followed.
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
@@ -86,14 +90,10 @@ def _replace(path, content, durable=False):
     # new file is already in place, so a failure here is only noted: the write
     # stands for every later read.
     try:
-        folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+        _sync_folder(path.parent)
     except OSError as error:
         if durable:
-            raise
+            raise NotDurable(*error.args) from error
         _note(f"{path.name}: folder not synced: {type(error).__name__}")
 
 
@@ -424,9 +424,14 @@ def is_revoked(digests, username):
 def revoked(state):
     """The digests of revoked API users; an empty set without a record, None when the
     record exists but cannot be read (it is kept for the owner to inspect)."""
-    path = Path(state) / REVOKED_FILE
+    return _read_record(Path(state) / REVOKED_FILE)[0]
+
+
+def _read_record(path):
+    """``(digests, content)``: the content is None when there is no record, and the
+    digests are None when the record cannot be read."""
     if not os.path.lexists(path):
-        return set()
+        return set(), None
     content = _read_bytes(path)
     try:
         data = json.loads(content) if content is not None else None
@@ -436,17 +441,18 @@ def revoked(state):
             or not isinstance(data.get("revoked"), list)
             or not all(isinstance(item, str) and len(item) == 64 for item in data["revoked"])):
         _note("revocation record unreadable")
-        return None
-    return set(data["revoked"])
+        return None, content
+    return set(data["revoked"]), content
 
 
 def _change(state, user, add):
+    """True when the change is on disk; False when the record is unchanged; None when
+    neither the change nor the earlier record could be made durable."""
     with _revocations:
         path = Path(state) / REVOKED_FILE
-        digests = revoked(state)
+        digests, earlier = _read_record(path)
         if digests is None:
             return False
-        earlier = _read_bytes(path) if os.path.lexists(path) else None
         if add:
             digests.add(_digest(user.username))
         else:
@@ -457,34 +463,47 @@ def _change(state, user, add):
         content = (json.dumps({"version": VERSION, "revoked": sorted(digests)}) + "\n").encode()
         try:
             _replace(path, content, durable=True)
+        except NotDurable:
+            _note("revocation record not on disk; putting the earlier one back")
+            return False if _restore(path, earlier) else None
         except OSError as error:
             _note(f"revocation record not written: {type(error).__name__}")
-            _restore(path, earlier)
             return False
         return True
 
 
+def _sync_folder(folder):
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
 def _restore(path, earlier):
-    """Put the earlier record back after a change that may not be on disk, so no
-    change is visible that the caller reported as not made."""
+    """Put the earlier record back durably; False when that fails too."""
     try:
         if earlier is None:
             path.unlink(missing_ok=True)
+            _sync_folder(path.parent)
         else:
-            _replace(path, earlier)
+            _replace(path, earlier, durable=True)
     except OSError as error:
         _note(f"revocation record not restored: {type(error).__name__}")
+        return False
+    return True
 
 
 def revoke(state, user):
     """Record the API ``user`` as revoked before diyHue deletes it; False when the
-    record could not be written (or an existing record cannot be read)."""
+    record is unchanged (not written, or an existing record cannot be read), None when
+    the disk may hold either record."""
     return _change(state, user, True)
 
 
 def unrevoke(state, user):
-    """Withdraw the record of ``user`` after diyHue did not delete it; False when the
-    record could not be written."""
+    """Withdraw the record of ``user`` after diyHue did not delete it; the result is
+    as for ``revoke``."""
     return _change(state, user, False)
 
 

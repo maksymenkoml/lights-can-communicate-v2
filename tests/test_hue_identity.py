@@ -453,22 +453,48 @@ class RevocationTests(unittest.TestCase):
         self.assertFalse(is_revoked(revoked(self.state), app.username))
         self.assertTrue(is_revoked(revoked(self.state), other.username))
 
-    def test_a_revocation_that_does_not_reach_the_disk_is_refused_and_rolled_back(self):
-        # Without the folder sync the rename may not survive a power loss, so the
-        # removal is not acknowledged; the earlier record is put back.
-        earlier = User("b" * 32, "Sync", None)
-        self.assertTrue(revoke(self.state, earlier))
-        real = os.fsync
+    def folder_sync_failing(self, times):
+        real, failures = os.fsync, []
 
         def fsync(fd):
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
+            if stat.S_ISDIR(os.fstat(fd).st_mode) and len(failures) < times:
+                failures.append(fd)
                 raise OSError(5, "I/O error")
             return real(fd)
 
-        with unittest.mock.patch("hue_identity.os.fsync", side_effect=fsync):
-            self.assertFalse(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+        return unittest.mock.patch("hue_identity.os.fsync", side_effect=fsync)
+
+    def test_a_revocation_that_does_not_reach_the_disk_is_refused_and_rolled_back(self):
+        # Without the folder sync the rename may not survive a power loss, so the
+        # removal is not acknowledged; the earlier record is put back durably.
+        earlier = User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, earlier))
+        with self.folder_sync_failing(1):
+            self.assertIs(revoke(self.state, User("a" * 32, "Hue#iPhone", None)), False)
         self.assertFalse(is_revoked(revoked(self.state), "a" * 32))
         self.assertTrue(is_revoked(revoked(self.state), earlier.username))
+
+    def test_a_rollback_that_does_not_reach_the_disk_is_indeterminate(self):
+        with self.folder_sync_failing(2):
+            self.assertIsNone(revoke(self.state, User("a" * 32, "Hue#iPhone", None)))
+
+    def test_a_failure_before_the_rename_leaves_the_record_untouched(self):
+        earlier = User("b" * 32, "Sync", None)
+        self.assertTrue(revoke(self.state, earlier))
+        kept = (self.state / REVOKED_FILE).read_bytes()
+        real = hue_identity._read_bytes
+        calls = []
+
+        def read_once(path):
+            calls.append(path)
+            return real(path) if len(calls) == 1 else None
+
+        with unittest.mock.patch("hue_identity._read_bytes", side_effect=read_once), \
+                unittest.mock.patch("hue_identity.tempfile.mkstemp",
+                                    side_effect=OSError(28, "No space")):
+            self.assertIs(revoke(self.state, User("a" * 32, "Hue#iPhone", None)), False)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((self.state / REVOKED_FILE).read_bytes(), kept)
 
     def test_the_heir_is_never_dropped(self):
         heir = User("p" * 32, "probe", None)

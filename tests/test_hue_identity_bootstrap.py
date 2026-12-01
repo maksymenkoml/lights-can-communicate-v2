@@ -127,6 +127,38 @@ def fixture_request(g):
         response = client.post("/api/", json={"devicetype": "Hue#iPad"})
         (state / "response-pair-unreadable.json").write_text(json.dumps(
             {"status": response.status_code, "body": response.get_json()}))
+    elif phase == "revoke-indeterminate":
+        # The record may or may not hold the removal on disk: the delete is refused
+        # and the gateway restarts, so the start applies what the disk holds.
+        restarts = []
+        g["restart_gateway"] = lambda: restarts.append(True)
+        g["hue_identity"].revoke = lambda state_folder, user: None
+        user = next(name for name, user in config["apiUsers"].items()
+                    if user.name == "Hue#iPhone")
+        response = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}")
+        (state / "response-revoke-indeterminate.json").write_text(json.dumps(
+            {"status": response.status_code, "restarts": len(restarts)}))
+    elif phase == "pair-lock":
+        # A slow pairing body is read before the shared lock, and the lock is free
+        # again before the request is logged.
+        seen = []
+        log = state / "requests.jsonl"
+        class Watched:
+            def __init__(self):
+                self.lock = threading.Lock()
+            def acquire(self, *args):
+                from flask import request
+                body = getattr(request._get_current_object(), "_cached_data", None)
+                seen.append(("acquire", body is not None))
+                return self.lock.acquire(*args)
+            def release(self):
+                seen.append(("release", len(log.read_text().splitlines())
+                             if log.exists() else 0))
+                self.lock.release()
+        g["revocation_lock"] = Watched()
+        before = len(log.read_text().splitlines()) if log.exists() else 0
+        client.post("/api/", json={"devicetype": "Hue#iPad"})
+        (state / "pair-lock.json").write_text(json.dumps({"before": before, "seen": seen}))
     elif phase in ("revoke", "revoke-refused"):
         if phase == "revoke-refused":
             def unwritable(*args, **kwargs):
@@ -307,6 +339,19 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.assertIn(name, again["users"])
         self.assertNotIn(user, again["users"])
         self.assertNotIn(user, self.start("again")["users"])
+
+    def test_an_indeterminate_record_refuses_the_delete_and_restarts_the_gateway(self):
+        self.start("seed")
+        self.start("revoke-indeterminate")
+        result = json.loads((self.state / "response-revoke-indeterminate.json").read_text())
+        self.assertEqual(result, {"status": 503, "restarts": 1})
+
+    def test_a_pairing_holds_the_shared_lock_only_after_its_body_is_read(self):
+        self.start("seed")
+        self.start("pair-lock")
+        result = json.loads((self.state / "pair-lock.json").read_text())
+        self.assertEqual(result["seen"][0], ["acquire", True])
+        self.assertEqual(result["seen"][1], ["release", result["before"]])
 
     def test_pairing_is_refused_while_the_record_cannot_be_read(self):
         seeded = self.start("seed")

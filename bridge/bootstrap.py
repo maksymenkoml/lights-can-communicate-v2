@@ -797,6 +797,27 @@ def refuse_unsupported():
 revocation_lock = threading.Lock()
 
 
+def take_revocation_lock():
+    # The body is read first: a client that sends it slowly never holds the lock.
+    request.get_data(cache=True)
+    revocation_lock.acquire()
+    g.revocation_lock = revocation_lock
+
+
+def release_revocation_lock():
+    lock = g.pop("revocation_lock", None)
+    if lock is not None:
+        lock.release()
+
+
+def restart_gateway():
+    """Restart after the answer is sent: the disk may hold either revocation record,
+    and the start applies the one it holds (the supervisor starts the gateway again)."""
+    print("Hue identity: revocation record state unknown; restarting the gateway",
+          file=sys.stderr)
+    threading.Timer(1.0, os._exit, args=(75,)).start()
+
+
 def pairing_name_taken(name):
     digests = g.get("pairing_digests") if has_request_context() else None
     return name in config["apiUsers"] or (digests is not None
@@ -812,8 +833,7 @@ def check_pairing():
     """Hold pairings and removals apart, and pair only while the record is readable."""
     if request.method != "POST" or request.path not in ("/api", "/api/"):
         return None
-    revocation_lock.acquire()
-    g.revocation_lock = revocation_lock
+    take_revocation_lock()
     digests = hue_identity.revoked(state)
     if digests is not None:
         g.pairing_digests = digests
@@ -839,8 +859,7 @@ def record_revocation():
         return None
     # One pairing removal at a time, from the check to diyHue's answer, so a removal
     # recorded here is the one diyHue carries out (see settle_revocation).
-    revocation_lock.acquire()
-    g.revocation_lock = revocation_lock
+    take_revocation_lock()
     users = config["apiUsers"]
     # Only a delete diyHue would carry out; any other gets diyHue's own answer. The
     # bridge's own user comes back at every start, so its removal is not recorded.
@@ -848,9 +867,12 @@ def record_revocation():
             or (arguments.get("username") not in users and request.remote_addr != "127.0.0.1")):
         return None
     user = users[arguments["param"]]
-    if hue_identity.revoke(state, user):
+    recorded = hue_identity.revoke(state, user)
+    if recorded:
         g.revoked_user = user
         return None
+    if recorded is None:
+        restart_gateway()
     response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
                                    "description": "The pairing removal could not be "
                                                   "recorded; try again"}}])
@@ -874,23 +896,9 @@ def hold_scene_power():
     return None
 
 
-@app.after_request
-def settle_revocation(response):
-    """Withdraw a recorded removal that diyHue did not carry out."""
-    user = g.pop("revoked_user", None)
-    answer = response.get_json(silent=True)
-    succeeded = isinstance(answer, list) and any(
-        isinstance(item, dict) and "success" in item for item in answer)
-    if user is not None and not succeeded and not hue_identity.unrevoke(state, user):
-        print("Hue identity: a removal diyHue refused stays recorded", file=sys.stderr)
-    return response
-
-
 @app.teardown_request
 def release_revocation(error=None):
-    lock = g.pop("revocation_lock", None)
-    if lock is not None:
-        lock.release()
+    release_revocation_lock()
 
 
 @app.teardown_request
@@ -946,6 +954,8 @@ capture_normalizer = None
 capture_seeding = False
 
 
+# Registered before settle_revocation, so it runs after it (Flask runs after-request
+# hooks in reverse): the revocation lock is free again before the request is logged.
 @app.after_request
 def record_request(response):
     if request.method == "GET" and request.path.rstrip("/") == "/clip/v2/resource":
@@ -994,6 +1004,24 @@ def record_request(response):
         stream.write(json.dumps(event) + "\n")
     if hue_capture is not None:
         capture_exchange(response, payload)
+    return response
+
+
+@app.after_request
+def settle_revocation(response):
+    """Withdraw a recorded removal that diyHue did not carry out, then free the lock."""
+    user = g.pop("revoked_user", None)
+    if user is not None:
+        answer = response.get_json(silent=True)
+        if not (isinstance(answer, list) and any(
+                isinstance(item, dict) and "success" in item for item in answer)):
+            withdrawn = hue_identity.unrevoke(state, user)
+            if withdrawn is None:
+                restart_gateway()
+            elif not withdrawn:
+                print("Hue identity: a removal diyHue refused stays recorded",
+                      file=sys.stderr)
+    release_revocation_lock()
     return response
 
 
