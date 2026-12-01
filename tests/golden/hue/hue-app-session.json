@@ -1,8 +1,9 @@
 {
- "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. After each light write the replay reads the light, so an ignored write fails it. Repeated polls of the bridge resource and the dimming slider are kept once each.",
+ "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. After each light write the replay reads the light, so an ignored write fails it. A wired bridge has no Wi-Fi: the bridge lists no wifi_connectivity, and a key it does not know still gets 403. Repeated polls of the bridge resource and the dimming slider are kept once each.",
  "flow": "hue-app-session",
  "keys": {
-  "<key:1>": "probe"
+  "<key:1>": "probe",
+  "<key:9>": "invalid"
  },
  "source": "capture",
  "state": [
@@ -2614,15 +2615,27 @@
    },
    "response": {
     "body": {
-     "errors": [
-      {
-       "description": "Not Found"
-      }
-     ]
+     "data": [],
+     "errors": []
     },
     "mimetype": "application/json",
     "status": 200
    }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:9>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/wifi_connectivity"
+   },
+   "response": {
+    "body": "",
+    "mimetype": "application/json",
+    "status": 403
+   },
+   "setup": true
   },
   {
    "request": {

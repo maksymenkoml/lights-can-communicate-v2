@@ -1067,6 +1067,21 @@ def settle_revocation(response):
     return response
 
 
+# Registered last, so it runs first: the log and the capture see the answer sent.
+@app.after_request
+def answer_wifi_connectivity(response):
+    """A wired bridge has no Wi-Fi: list no wifi_connectivity instead of diyHue's
+    'Not Found' without a data list, which the Hue app shows as a failure to fetch
+    the bridge's network settings. An unauthorized request keeps diyHue's answer."""
+    if (request.method != "GET" or request.path.rstrip("/") != "/clip/v2/resource/wifi_connectivity"
+            or response.status_code != 200):
+        return response
+    answer = response.get_json(silent=True)
+    if isinstance(answer, dict) and "data" not in answer:
+        response.set_data(json.dumps({"data": [], "errors": []}))
+    return response
+
+
 def capture_secrets():
     values = {token, api_key}
     for name, user in list(configManager.bridgeConfig.yaml_config["apiUsers"].items()):

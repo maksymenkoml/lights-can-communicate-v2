@@ -209,7 +209,7 @@ only a user with a client key may stream. A contract test checks that every othe
 request of a capture fixture is `supported`, so enforcement never refuses them.
 
 The session showed: the Hue app polls `GET /clip/v2/resource/bridge` every few
-seconds, reads `wifi_connectivity` (diyHue answers HTTP 200 with a `Not Found` error in the body, and the app goes on), and
+seconds, reads `wifi_connectivity` when it opens the bridge settings (diyHue answers a `Not Found` error without a `data` list and the app shows "Error fetching Bridge network settings"; the gateway answers an empty list, as a wired bridge has no Wi-Fi), and
 stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
 `GET /auth/v1` and starts and stops Sync through the Entertainment area. Every
 write either client sent was already supported.
