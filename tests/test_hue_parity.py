@@ -446,6 +446,7 @@ class ResourceIntegrityTests(unittest.TestCase):
 
     def test_the_hue_app_and_light_studio_share_the_placement(self):
         sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
         from hue_placement import shown, to_hue
         from test_desk_layout import version_seven
 
@@ -453,18 +454,21 @@ class ResourceIntegrityTests(unittest.TestCase):
         area = ("/clip/v2/resource/entertainment_configuration/"
                 "<entertainment_configuration:/groups/90>")
         get = {"request": {"method": "GET", "path": area, "headers": self.KEY}}
-        rows = {row["id"]: row for row in version_seven()["devices"]}
-        screen = {**version_seven()["screen"], "on": None}
+        migrated = validate_layout(version_seven())
+        rows = {row["id"]: row for row in migrated["devices"]}
+        screen = migrated["screen"]
         before = self.flow("studio-placement", [get], files)[0]["body"]["data"][0]
         locations = {row["service"]["rid"]: row["positions"]
                      for row in before["locations"]["service_locations"]}
         # The app shows where Light Studio places a light.
         self.assertEqual(locations["<entertainment:/lights/4>"],
                          shown(rows["play-left"], screen, gradient=False, zones=1))
-        # The app sends every light; only play-left moved, 30 cm right and 15 cm up.
+        # The app sends every light; only play-left moved: 30 cm right, 15 cm up and
+        # 15 cm further from the front wall.
         sent = {rid: [dict(p) for p in positions] for rid, positions in locations.items()}
         for position in sent["<entertainment:/lights/4>"]:
-            position.update(x=position["x"] + 0.1, z=position["z"] + 0.1)
+            position.update(x=position["x"] + 0.1, y=position["y"] - 0.1,
+                            z=position["z"] + 0.1)
         body = {"locations": {"service_locations": [
             {"equalization_factor": 1.0, "positions": positions,
              "service": {"rid": rid, "rtype": "entertainment"}}
@@ -476,7 +480,7 @@ class ResourceIntegrityTests(unittest.TestCase):
                        for row in after["body"]["data"][0]["locations"]["service_locations"]}
         moved = rows["play-left"]["positionCm"]
         self.assertEqual(shown_after["<entertainment:/lights/4>"],
-                         [to_hue((moved["x"] + 30, moved["height"] + 15), 0.8)])
+                         [to_hue(moved["x"] + 30, moved["height"] + 15, moved["depth"] + 15)])
         for rid in set(locations) - {"<entertainment:/lights/4>"}:
             with self.subTest(service=rid):
                 self.assertEqual(shown_after[rid], locations[rid])

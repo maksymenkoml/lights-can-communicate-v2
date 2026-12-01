@@ -310,16 +310,15 @@ def desk_row(slot):
 
 
 def desk_place(slot):
-    """Where the Hue app shows a desk light: where Light Studio places it (at the
-    depth the app last set), else as the app last placed it, else from the light's
-    capture channels."""
+    """Where the Hue app shows a desk light: where Light Studio places it (wall point
+    and depth), else as the app last placed it, else from the light's capture
+    channels."""
     found = desk_row(slot)
     stored = desk_placement.get(slot)
     if found is not None:
         row, screen = found
         gradient = config["lights"][slot].modelid in GRADIENT_MODELS
-        return hue_placement.shown(row, screen, gradient, len(SLOT_CHANNELS[slot]),
-                                   [position["y"] for position in stored or ()])
+        return hue_placement.shown(row, screen, gradient, len(SLOT_CHANNELS[slot]))
     if stored is not None:
         return [dict(position) for position in stored]
     # A gradient light from its first to its last channel, any other light at its
