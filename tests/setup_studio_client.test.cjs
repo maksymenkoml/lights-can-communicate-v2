@@ -657,7 +657,8 @@ test('placing a found lamp adds a configuration-only device row with its canonic
  assert.ok(!app.$('#app').classList.contains('placing'));
  await app.advance(300);
  const row=app.posts.at(-1).body.devices.at(-1);
- assert.deepEqual(row,{id:discovered().id,scale:80,sceneScale:80,positionCm:{x:200,height:60,depth:30},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
+ // The click is on the wall: the floor lamp stands at the wall under it.
+ assert.deepEqual(row,{id:discovered().id,scale:80,sceneScale:80,positionCm:{x:200,height:60,depth:0},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
  const placed=app.lamp(discovered().id);
  assert.equal(placed.querySelector('[data-sync-power]').getAttribute('opacity'),'0','not connected rows stay neutral');
  await app.click(app.$('#list-toggle'));
@@ -676,11 +677,11 @@ test('a table lamp stands on the desk by default, keeps its shape and draws a sh
  const ghost=app.$('#placement-ghost');
  assert.equal(json(app,"lampFrame({form:'table',x:0,h:0}).bottom-lampFrame({form:'table',x:0,h:0}).ref"),6);
  assert.ok(ghost.querySelector('.table-glass'),'the ghost is a table lamp');
- // The foot snaps to the top under it nearest to the click: here the floor under the desk.
+ // The foot snaps to the top under it nearest to the click: here the floor under the desk, at the wall.
  app.dispatch(app.stage,'pointerdown',{clientX:500+40*3.3,clientY:740});await app.settle();
  await app.advance(300);
  const row=app.posts.at(-1).body.devices.at(-1);
- assert.deepEqual([row.shape,row.zones,row.positionCm],['table',1,{x:140,height:0,depth:30}]);
+ assert.deepEqual([row.shape,row.zones,row.positionCm],['table',1,{x:140,height:0,depth:0}]);
  app.run('render()');assert.equal(json(app,"lamps.find(l=>l.id==='"+table.id+"').h"),0,'it stays under the desk');
  const lamp=app.lamp(table.id);
  assert.ok(lamp.querySelector('path.lens-off.solid'),'an unlit shade is black');
@@ -2674,13 +2675,12 @@ test('a nightstand is added beside the desk, resized and moved like the desk, an
  assert.equal(json(app,'environment.cabinets.length'),1);assert.equal(lampH(),55);
  // The room card draws the nightstand.
  assert.match(app.run('roomThumb(pack())'),/class="rc-cabinet"/);
- // A lamp dragged near a top snaps onto it, and onto the floor near the floor.
- app.run('select("govee-test-table");drag={start:{x:0,y:0},x:'+(x0+30)+',h:55,before:snapshot(),moved:false}');
- app.dispatch(app.stage,'pointermove',{clientX:0,clientY:-5*3.3});await app.settle();
- assert.equal(lampH(),55);
- app.dispatch(app.stage,'pointermove',{clientX:0,clientY:45*3.3});await app.settle();
- assert.equal(lampH(),0);
- app.run('drag=null');
+ // A dragged lamp keeps its height on the top under it, and stands on the floor once off it.
+ const top=d=>json(app,'camera.at('+(x0+30)+',55,'+d+')'),move=d=>app.dispatch(app.stage,'pointermove',{clientX:top(d).x,clientY:top(d).y});
+ app.dispatch(app.lamp('govee-test-table').querySelector('.hit'),'pointerdown',{clientX:top(0).x,clientY:top(0).y});
+ move(25);assert.equal(lampH(),55);
+ move(60);assert.equal(lampH(),0,'past the front of the nightstand');
+ app.dispatch(app.stage,'pointerup');await app.settle();
 });
 
 test('a table lamp steps between tops by keys, drops below when its piece goes, and survives a resize within one drag',async()=>{
@@ -2997,7 +2997,7 @@ test('the chair is drawn at the seat',async()=>{
  assert.ok(Math.abs(+ring.getAttribute('cx')-foot.x)<.01&&Math.abs(+ring.getAttribute('cy')-foot.y)<.01,'on the floor at the seat');
  const eye=json(app,'camera.at(40,120,150)'),dot=chair.querySelector('.seat-eye');
  assert.ok(Math.abs(+dot.getAttribute('cx')-eye.x)<.01&&Math.abs(+dot.getAttribute('cy')-eye.y)<.01,'the eye at its height');
- assert.equal(chair.getAttribute('pointer-events'),'none','the chair does not catch the lights behind it yet');
+ assert.equal(chair.querySelector('.chair').getAttribute('pointer-events'),'none','the chair does not catch the lights behind it');
  const none=canonical(saved());delete none.screen;delete none.seat;
  const bare=await harness({layout:none});
  assert.equal(bare.$('#seat-chair'),null,'a room without a screen has no seat');
@@ -3059,4 +3059,254 @@ test('a lens glow stays on a light away from the wall, at full strength',async()
   assert.notEqual(app.$('#wash-layer [data-wash-for="'+id+'"]').dataset.soft,'1','while the wall light is softened');
  }
  assert.ok(docIndex(app,app.$('#lens-glow'))>docIndex(app,app.$('#floor-light')),'over the floor and its light');
+});
+
+// ------------------------------------------------------------ depth editing --
+// A pointer drag from one room place to another, in SVG units (the test DOM maps client to SVG 1:1).
+async function dragFrom(app,node,from,to,steps=2){
+ app.dispatch(node,'pointerdown',{clientX:from.x,clientY:from.y});
+ for(let i=1;i<=steps;i++)app.dispatch(app.stage,'pointermove',{clientX:from.x+(to.x-from.x)*i/steps,clientY:from.y+(to.y-from.y)*i/steps});
+ app.dispatch(app.stage,'pointerup');await app.settle();
+}
+const at=(app,x,h,d)=>json(app,'camera.at('+x+','+h+','+d+')');
+const lampAt=(app,id)=>json(app,'(({x,h,d})=>({x,h,d}))(lamps.find(l=>l.id==="'+id+'"))');
+
+test('dragging a light moves it on the floor and keeps its height',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ const l=lampAt(app,'play-left');assert.deepEqual(l,{x:-30,h:40,d:0});
+ // The pointer takes the Play where it is drawn and leaves it 50 cm deeper, a little off the grid.
+ await dragFrom(app,app.lamp('play-left').querySelector('.hit'),at(app,l.x,l.h,l.d),at(app,l.x+2,l.h,l.d+52),4);
+ await app.advance(300);
+ assert.equal(app.posts.length,1,'one save');
+ assert.deepEqual(app.posts[0].body.devices.find(r=>r.id==='play-left').positionCm,{x:70,height:40,depth:50});
+ // Above the line where its height meets the wall the plane reads a negative depth: it stops at the wall.
+ await dragFrom(app,app.lamp('play-left').querySelector('.hit'),at(app,-30,40,50),at(app,-30,40,-80));
+ assert.deepEqual(lampAt(app,'play-left'),{x:-30,h:40,d:0});
+ // A floor lamp follows by its foot wherever it is grabbed.
+ const g=lampAt(app,'govee-right'),grab=at(app,g.x,150,g.d),foot=at(app,g.x,0,g.d),there=at(app,g.x-20,0,g.d+100);
+ await dragFrom(app,app.lamp('govee-right').querySelector('.hit'),grab,{x:grab.x+there.x-foot.x,y:grab.y+there.y-foot.y});
+ assert.deepEqual(lampAt(app,'govee-right'),{x:g.x-20,h:0,d:100});
+});
+
+test('the height handle changes only the height',async()=>{
+ const layout=flat();layout.devices.find(r=>r.id==='play-left').positionCm.depth=40;
+ const app=await harness({layout});await app.advance(1000);
+ app.run('select("play-left")');
+ const knob=app.stage.querySelector('[data-handle="lamp-h"]');
+ assert.ok(knob,'a height handle');
+ const dot=knob.querySelector('.knob'),base=at(app,-30,40,40),frame=json(app,'lampFrame(lamps.find(l=>l.id==="play-left"))');
+ assert.ok(Math.abs(+dot.getAttribute('cy')-base.y)<.01,'at the height of the light');
+ assert.ok(+dot.getAttribute('cx')>frame.right,'on the side toward the screen axis');
+ const target=at(app,-30,72,40);
+ app.dispatch(knob,'pointerdown',{clientX:+dot.getAttribute('cx'),clientY:base.y});
+ app.dispatch(app.stage,'pointermove',{clientX:+dot.getAttribute('cx')+40,clientY:target.y});
+ app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.deepEqual(app.posts.at(-1).body.devices.find(r=>r.id==='play-left').positionCm,{x:70,height:70,depth:40});
+});
+
+test('Shift+ArrowDown moves a light 5 cm away from the wall, Shift+ArrowUp toward it',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ const node=()=>app.lamp('play-left');
+ await app.press(node(),'ArrowDown',{shiftKey:true});assert.deepEqual(lampAt(app,'play-left'),{x:-30,h:40,d:5});
+ await app.press(node(),'ArrowDown',{shiftKey:true});assert.deepEqual(lampAt(app,'play-left'),{x:-30,h:40,d:10});
+ await app.press(node(),'ArrowUp',{shiftKey:true});assert.deepEqual(lampAt(app,'play-left'),{x:-30,h:40,d:5});
+ await app.press(node(),'ArrowUp');assert.deepEqual(lampAt(app,'play-left'),{x:-30,h:45,d:5},'the arrows keep x and height');
+ await app.press(node(),'ArrowRight');assert.deepEqual(lampAt(app,'play-left'),{x:-25,h:45,d:5});
+ for(let i=0;i<3;i++)await app.press(node(),'ArrowUp',{shiftKey:true});
+ assert.equal(lampAt(app,'play-left').d,0,'not past the wall');
+ await app.advance(300);
+ assert.deepEqual(app.posts.at(-1).body.devices.find(r=>r.id==='play-left').positionCm,{x:75,height:45,depth:0});
+});
+
+test('moving the desk in depth carries what stands on it',async()=>{
+ const app=await harness({rooms:twoRooms(),syncBox:READY_BOX});await app.advance(100);
+ const before=json(app,'({plays:lamps.filter(l=>l.form==="bar").map(l=>l.d),screen:environment.screen.d,box:boxDepth(),govee:lamps.find(l=>l.id==="govee-left").d})');
+ assert.deepEqual(before,{plays:[20,20,20],screen:15,box:35,govee:30});
+ // The desk follows the pointer by its front edge.
+ const from=at(app,0,85,70),to=at(app,0,85,90);
+ await dragFrom(app,app.stage.querySelector('.desk-group .desk-top'),from,to);
+ await app.advance(300);
+ assert.equal(app.run('selected'),'desk');
+ const after=json(app,'({plays:lamps.filter(l=>l.form==="bar").map(l=>l.d),screen:environment.screen.d,box:boxDepth(),govee:lamps.find(l=>l.id==="govee-left").d,x:environment.deskX})');
+ assert.deepEqual(after,{plays:[40,40,40],screen:35,box:55,govee:30,x:0},'the Plays, the screen and the Sync Box move 20 cm with it; a floor lamp stays');
+ const body=app.posts.at(-1).body;
+ assert.deepEqual(body.furniture[0],{id:'piece-00000001',kind:'desk',x:100,width:160,height:85,depth:20,deep:70});
+ assert.equal(body.screen.positionCm.depth,35);
+ assert.equal(body.devices.find(r=>r.id==='play-center').positionCm.depth,40);
+ // Sideways too, and with the keys.
+ await dragFrom(app,app.stage.querySelector('.desk-group .desk-top'),at(app,0,85,90),at(app,30,85,90));
+ assert.deepEqual(json(app,'[environment.deskX,environment.screen.x,lamps.find(l=>l.id==="play-left").x]'),[30,30,0]);
+ await app.press(app.stage.querySelector('[data-select="desk"]'),'ArrowDown',{shiftKey:true});
+ assert.deepEqual(json(app,'[environment.deskDepth,environment.screen.d]'),[25,40]);
+ // A piece stays in the room: its front edge at 300 cm at most.
+ await dragFrom(app,app.stage.querySelector('.desk-group .desk-top'),at(app,30,85,95),at(app,30,85,600));
+ assert.equal(app.run('environment.deskDepth'),230);
+});
+
+test('the desk depth handle changes deep and clamps riders onto the desk',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('lamps.find(l=>l.id==="play-right").d=60;render()');
+ app.run('select("desk")');
+ const knob=app.stage.querySelector('[data-handle="desk-deep"]');
+ assert.ok(knob,'a handle for the size front to back');
+ const deep=app.stage.querySelector('[data-edit="deep"]');
+ assert.equal(deep.textContent,'70 cm');
+ const right=json(app,'(environment.deskX??0)+environment.width/2'),corner=at(app,right,85,70);
+ const dot=knob.querySelector('.knob');
+ assert.ok(Math.abs(+dot.getAttribute('cx')-corner.x)<.01&&Math.abs(+dot.getAttribute('cy')-corner.y)<.01,'at the front right corner of the top');
+ const to=at(app,right,85,42);
+ app.dispatch(knob,'pointerdown',{clientX:corner.x,clientY:corner.y});
+ app.dispatch(app.stage,'pointermove',{clientX:to.x,clientY:to.y});
+ app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.equal(app.run('environment.deskDeep'),40);
+ assert.equal(lampAt(app,'play-right').d,40,'a Play in front of the new edge stays on the desk');
+ assert.equal(lampAt(app,'play-left').d,20,'one already on it keeps its place');
+ assert.equal(app.run('environment.screen.d'),15);
+ assert.equal(app.posts.at(-1).body.furniture[0].deep,40);
+ app.run('changeField("deep",400)');assert.equal(app.run('environment.deskDeep'),120,'at most 120 cm');
+ app.run('changeField("deep",10)');assert.equal(app.run('environment.deskDeep'),40,'at least 40 cm');
+});
+
+test('the chair drags the seat and its handle sets the eye height',async()=>{
+ const app=await harness();await app.advance(100);
+ assert.deepEqual(json(app,'environment.seat'),{x:0,d:130,h:115});
+ const seat=app.$('#seat-chair');
+ assert.equal(seat.dataset.select,'seat');
+ assert.equal(seat.querySelector('.chair').getAttribute('pointer-events'),'none','the chair back does not hide the lights behind it');
+ await dragFrom(app,seat.querySelector('.seat-hit'),at(app,0,0,130),at(app,40,0,160));
+ await app.advance(300);
+ assert.equal(app.run('selected'),'seat');
+ assert.deepEqual(app.posts.at(-1).body.seat,{x:140,depth:160,height:115});
+ const knob=app.stage.querySelector('[data-handle="seat-h"]'),eye=at(app,40,115,160);
+ assert.ok(knob,'an eye height handle');
+ assert.ok(Math.abs(+knob.querySelector('.knob').getAttribute('cy')-eye.y)<.01,'at the eye');
+ assert.equal(app.stage.querySelector('[data-edit="h"]').textContent,'115 cm');
+ const to=at(app,40,150,160);
+ app.dispatch(knob,'pointerdown',{clientX:eye.x,clientY:eye.y});app.dispatch(app.stage,'pointermove',{clientX:eye.x,clientY:to.y});app.dispatch(app.stage,'pointerup');
+ await app.advance(300);
+ assert.deepEqual(app.posts.at(-1).body.seat,{x:140,depth:160,height:150});
+ app.run('changeField("h",400)');assert.equal(app.run('environment.seat.h'),200,'at most 200 cm');
+ app.run('changeField("h",20)');assert.equal(app.run('environment.seat.h'),80,'at least 80 cm');
+ await app.press(app.$('#seat-chair'),'ArrowDown',{shiftKey:true});assert.equal(app.run('environment.seat.d'),165);
+});
+
+// The box of a dimension tag: its hit rectangle, drawn at one unit per pixel in the test DOM.
+function tagBox(node){const r=node.querySelector('.tag-hit');return {left:+r.getAttribute('x'),top:+r.getAttribute('y'),right:+r.getAttribute('x')+ +r.getAttribute('width'),bottom:+r.getAttribute('y')+ +r.getAttribute('height')}}
+const overlaps=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+function pathPoints(d){const out=[];let x=0,y=0;for(const [,c,a,b] of d.matchAll(/([MLHVhv])\s*([-\d.]+)(?:\s+([-\d.]+))?/g)){if(c==='M'||c==='L'){x=+a;y=+b}else if(c==='H')x=+a;else if(c==='V')y=+a;else if(c==='h')x+=+a;else if(c==='v')y+=+a;out.push([x,y])}return out}
+
+test('dimension lines: from the screen axis, from the wall as an offset dimension beside the light, height only above the floor',async()=>{
+ const layout=flat();
+ const set=(id,depth,x)=>{const r=layout.devices.find(r=>r.id===id);r.positionCm.depth=depth;if(x!==undefined)r.positionCm.x=x};
+ set('play-right',100);set('play-left',5);set('govee-left',150,-40);set('govee-right',60);
+ const app=await harness({layout});await app.advance(1000);
+ for(const id of ['play-right','play-left','govee-left','govee-right']){
+  app.run('select("'+id+'")');
+  const l=lampAt(app,id),frame=json(app,'lampFrame(lamps.find(l=>l.id==="'+id+'"))'),box={left:frame.left-6,right:frame.right+6,top:frame.top-6,bottom:frame.bottom+6};
+  const tag=key=>app.stage.querySelector('.handles [data-edit="'+key+'"]');
+  assert.equal(tag('x').textContent,Math.abs(l.x)+' cm',id+': left-right from the screen axis');
+  assert.equal(tag('d').textContent,l.d+' cm',id+': depth from the wall');
+  for(const key of ['x','d'])assert.match(tag(key).textContent,/^\d+ cm$/,'numbers only');
+  if(l.h>0)assert.equal(tag('h').textContent,l.h+' cm');else assert.equal(tag('h'),null,id+' stands on the floor: no height');
+  assert.ok(!overlaps(tagBox(tag('d')),box),id+': the depth number is beside the light, not over it');
+  const line=app.stage.querySelector('.handles [data-dim="d"]');
+  assert.ok(line,id+': a depth dimension');
+  const outer=l.x>=0?1:-1,edge=outer>0?box.right:box.left;
+  for(const [x] of pathPoints(line.getAttribute('d')))assert.ok(outer*(x-edge)>0,id+': the depth line stays outside the selection box');
+  const ext=[...app.stage.querySelectorAll('.handles [data-dim="d-ext"]')];
+  assert.equal(ext.length,2,id+': two extension lines');
+  const knob=+app.stage.querySelector('[data-handle="lamp-h"] .knob').getAttribute('cx');
+  assert.ok(-outer*(knob-frame.x)>0,id+': the height knob is on the side toward the screen axis');
+  // A short depth line puts its number past the extension lines.
+  const [w,f]=pathPoints(line.getAttribute('d')).filter((p,i,a)=>i===0||i===a.length-1).sort((a,b)=>a[1]-b[1]);
+  const t=tagBox(tag('d'));
+  if(f[1]-w[1]<34)assert.ok(t.top>f[1],id+': a short line has its number past its near end');
+  else assert.ok(t.top<f[1]&&t.bottom>w[1],id+': a long line has its number beside it');
+ }
+});
+
+test('the monitor strip shows Follows the monitor and has no dimensions',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ const before=lampAt(app,'hue-monitor'),c=at(app,before.x,before.h,before.d);
+ await dragFrom(app,app.lamp('hue-monitor').querySelector('.hit'),{x:c.x-100,y:c.y},{x:c.x-20,y:c.y+80});
+ assert.equal(app.run('selected'),'hue-monitor');
+ assert.deepEqual(lampAt(app,'hue-monitor'),before,'it follows the screen and does not drag');
+ const handles=app.stage.querySelector('.handles');
+ assert.match(handles.textContent,/Follows the monitor/);
+ assert.equal(handles.querySelectorAll('[data-edit],[data-handle],[data-dim]').length,0);
+ await app.press(app.lamp('hue-monitor'),'ArrowRight');assert.deepEqual(lampAt(app,'hue-monitor'),before);
+});
+
+test('a dropped table light re-seats on the surface under it, including depth',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ app.run('lamps.push({id:"virtual-table1",name:"Table",model:"Layout only",shape:"table",form:"table",zones:1,x:40,h:85,d:30,scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:"sync",unbound:true});render()');
+ const node=()=>app.lamp('virtual-table1').querySelector('.hit');
+ // Forward off the front of the desk it stands on the floor; back over the desk within the
+ // same drag it stands on the top again.
+ app.dispatch(node(),'pointerdown',{clientX:at(app,40,85,30).x,clientY:at(app,40,85,30).y});
+ const move=p=>app.dispatch(app.stage,'pointermove',{clientX:p.x,clientY:p.y});
+ move(at(app,40,85,100));assert.deepEqual(lampAt(app,'virtual-table1'),{x:40,h:0,d:100});
+ move(at(app,40,85,50));assert.deepEqual(lampAt(app,'virtual-table1'),{x:40,h:85,d:50});
+ move(at(app,40,85,100));app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.deepEqual(app.posts.at(-1).body.devices.find(r=>r.id==='virtual-table1').positionCm,{x:140,height:0,depth:100});
+ // Pushed back toward the wall it stays on the floor under the desk, the top nearest its height.
+ await app.press(app.lamp('virtual-table1'),'ArrowUp',{shiftKey:true});
+ for(let i=0;i<9;i++)await app.press(app.lamp('virtual-table1'),'ArrowUp',{shiftKey:true});
+ assert.deepEqual(lampAt(app,'virtual-table1'),{x:40,h:0,d:50});
+ // A table lamp on a nightstand drops when the nightstand moves out from under it in depth... it rides along.
+ app.run('environment.cabinets=[{id:"piece-0000aaaa",kind:"cabinet",x:200,width:45,height:55,depth:0,deep:40}];const t=lamps.find(l=>l.id==="virtual-table1");t.x=200;t.h=55;t.d=20;render()');
+ await dragFrom(app,app.stage.querySelector('[data-select="piece-0000aaaa"] .cabinet-top'),at(app,200,55,40),at(app,200,55,100));
+ assert.deepEqual(json(app,'[cabinetOf("piece-0000aaaa").depth,lamps.find(l=>l.id==="virtual-table1").d,lamps.find(l=>l.id==="virtual-table1").h]'),[60,80,55],'it rides on the nightstand');
+});
+
+test('a nightstand follows the pointer by the face it grabs',async()=>{
+ const app=await harness({layout:flat()});await app.advance(1000);
+ app.run('environment.cabinets=[{id:"piece-0000aaaa",kind:"cabinet",x:200,width:45,height:55,depth:100,deep:40}];render()');
+ const front=at(app,200,55,140);
+ await dragFrom(app,app.stage.querySelector('[data-select="piece-0000aaaa"] .cabinet-top'),front,at(app,230,55,140));
+ assert.deepEqual(json(app,'[cabinetOf("piece-0000aaaa").x,cabinetOf("piece-0000aaaa").depth]'),[230,100]);
+ await dragFrom(app,app.stage.querySelector('[data-select="piece-0000aaaa"] .cabinet-top'),at(app,230,55,140),at(app,230,55,300));
+ assert.equal(app.run('cabinetOf("piece-0000aaaa").depth'),260,'its front edge stays in the room');
+});
+
+test('a found lamp is placed on the floor or the top under the pointer',async()=>{
+ const table=discovered({id:'device-'+'b'.repeat(32),model:'H6022',shape:'table',zones:1,name:'Table'});
+ const app=await harness({layout:flat(),discovery:{connected:true,devices:[discovered(),table],providers:{govee:'ready',hue:'ready'}}});
+ const place=async(id,p)=>{
+  await app.click(app.$('#list-toggle'));await app.click(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'));
+  app.dispatch(app.stage,'pointermove',{clientX:p.x,clientY:p.y});
+  const ghost=app.$('#placement-ghost [data-lamp]');
+  app.dispatch(app.stage,'pointerdown',{clientX:p.x,clientY:p.y});await app.advance(300);
+  return ghost.getAttribute('transform');
+ };
+ const ghost=await place(discovered().id,at(app,150,0,120));
+ assert.deepEqual(app.posts.at(-1).body.devices.at(-1).positionCm,{x:250,height:60,depth:120},'a floor lamp where the pointer is on the floor');
+ assert.equal(ghost,app.lamp(discovered().id).getAttribute('transform'),'the ghost stood where the lamp is placed');
+ await place(table.id,at(app,40,85,50));
+ assert.deepEqual(app.posts.at(-1).body.devices.at(-1).positionCm,{x:140,height:85,depth:50},'a table lamp on the desk top under the pointer');
+});
+
+test('a merge whose result has no screen drops the seat',async()=>{
+ const app=await harness();await app.advance(100);
+ const base=json(app,'pack()'),local=structuredClone(base),remote=structuredClone(base);
+ local.seat.depth=170;delete remote.screen;delete remote.seat;
+ const merged=json(app,'mergeLayouts('+JSON.stringify(base)+','+JSON.stringify(local)+','+JSON.stringify(remote)+')');
+ assert.equal(merged.screen,undefined);assert.equal(merged.seat,undefined,'the server refuses a seat without a screen');
+});
+
+test('a desk added under a display seats the display on it, depth included',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('removeFurniture("desk");strip().d=0;render()');
+ assert.equal(app.run('environment.screen.d'),0);
+ app.run('addFurniture("desk")');
+ assert.equal(app.run('environment.screen.d'),15,'15 cm in front of the back edge, like the server default');
+});
+
+test('the monitor gap is measured at the screen depth',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor")');
+ const gap=app.stage.querySelector('.handles [data-dim="gap"]'),s=json(app,'environment.screen');
+ assert.ok(gap,'a gap dimension');
+ const ys=pathPoints(gap.getAttribute('d')).map(p=>p[1]),top=at(app,s.x,85,s.d).y;
+ assert.ok(ys.some(y=>Math.abs(y-top)<.01),'from the desk top at the screen depth, not at the desk back edge');
 });
