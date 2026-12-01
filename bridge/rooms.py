@@ -14,6 +14,7 @@ and the Sync profile come from the Sync room only.
 """
 
 import copy
+import fcntl
 import json
 import os
 import re
@@ -117,6 +118,57 @@ def _write_json(path, data):
             temporary.unlink(missing_ok=True)
 
 
+# Light Studio and the gateway edit the room files from separate processes.
+EDIT_LOCK_FILE = ".rooms.lock"
+
+
+class EditLock:
+    """The rooms' thread lock plus an advisory file lock on the state folder.
+
+    A process holds it across a read-modify-write of the room files, so Light
+    Studio's revision check and save and a gateway edit never interleave. Readers
+    (the adapter reads per frame) take only the thread lock. A missing state folder
+    has nothing to edit.
+    """
+
+    def __init__(self, state_dir, thread_lock):
+        self.path = Path(state_dir) / EDIT_LOCK_FILE
+        self.thread_lock = thread_lock
+        self.depth = 0
+        self.handle = None
+
+    def __enter__(self):
+        self.thread_lock.acquire()
+        try:
+            if self.depth == 0:
+                self.handle = self._lock_file()
+            self.depth += 1
+        except BaseException:
+            self.thread_lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        self.depth -= 1
+        if self.depth == 0 and self.handle is not None:
+            # Closing the descriptor releases the file lock.
+            os.close(self.handle)
+            self.handle = None
+        self.thread_lock.release()
+
+    def _lock_file(self):
+        try:
+            handle = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except FileNotFoundError:
+            return None
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except BaseException:
+            os.close(handle)
+            raise
+        return handle
+
+
 class Rooms:
     def __init__(self, state_dir, native=None, migrated=None):
         self.state_dir = Path(state_dir)
@@ -124,6 +176,8 @@ class Rooms:
         # Passed to every room's store; they only shape the Sync profile.
         self.native, self.migrated = native, migrated
         self.lock = threading.RLock()
+        # Held by a writer of the room files (see EditLock).
+        self.editing = EditLock(self.state_dir, self.lock)
         self.signature = None
         self.data = None
         self.stores = {}

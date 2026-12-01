@@ -3,20 +3,88 @@
 The Hue app shows and edits a light's place in an Entertainment area: a gradient
 light by its start and end (two positions), any other light at one position. Until
 a light has such a place, the app does not let the owner finish the placement ("One
-or more of your gradient lights aren't set up yet"). The place is only shown: the
-stream channels and their positions stay as the desk layout fixes them, so the Sync
-Box and the calibration never change with it.
+or more of your gradient lights aren't set up yet"). The stream channels and their
+positions stay fixed.
 
 ``state/hue-placement.json`` holds ``{light id_v1: [positions]}`` as the app last
 sent it; diyHue does not keep the positions of an Entertainment area update.
+
+A light with a Light Studio row is shown where Light Studio places it, and a move
+in the app moves its row (see docs/design/2026-12-01-hue-placement-sync.md). The
+Hue area's left-right axis ``x`` spans the Light Studio wall from -200 to 400 cm,
+its height ``z`` 0 to 300 cm; its depth ``y`` is the one the app last set.
 """
 
 import json
 
+from desk_layout import screen_size
 from hue_identity import _replace
+from light_geometry import geometry_for, zone_points
 
 FILE = "hue-placement.json"
 AXES = ("x", "y", "z")
+# Light Studio wall (cm): x from -200 to 400, height from 0 to 300.
+WALL_X, WALL_HEIGHT = (-200, 400), (0, 300)
+DEPTH = 0.8
+GRID_CM = 5
+
+
+def to_hue(point, depth):
+    """A Hue position from a Light Studio (x, height) point in centimeters."""
+    x, height = point
+    return {"x": round((2 * x - sum(WALL_X)) / (WALL_X[1] - WALL_X[0]), 6), "y": depth,
+            "z": round((2 * height - sum(WALL_HEIGHT)) / (WALL_HEIGHT[1] - WALL_HEIGHT[0]), 6)}
+
+
+def from_hue(position):
+    """The Light Studio (x, height) point in centimeters of a Hue position."""
+    return (position["x"] * (WALL_X[1] - WALL_X[0]) / 2 + sum(WALL_X) / 2,
+            position["z"] * (WALL_HEIGHT[1] - WALL_HEIGHT[0]) / 2 + sum(WALL_HEIGHT) / 2)
+
+
+def _on_screen(row):
+    return geometry_for(row)["kind"] == "screen"
+
+
+def _points(row, screen, gradient, zones):
+    if _on_screen(row) and screen is not None:
+        # The monitor strip from the screen's left to its right edge, at its middle.
+        center = screen["positionCm"]
+        half = screen_size({"screen": screen})[0] / 2
+        return [(center["x"] - half, center["height"]), (center["x"] + half, center["height"])]
+    points = zone_points(row, screen, zones)
+    return [points[0], points[-1]] if gradient else [points[len(points) // 2]]
+
+
+def shown(row, screen, gradient, zones, depths=None):
+    """Where the Hue app shows a light of Light Studio ``row``: a gradient light by
+    its first and last zone, any other light at its zone."""
+    depths = depths or []
+    return [to_hue(point, depths[index] if index < len(depths) else DEPTH)
+            for index, point in enumerate(_points(row, screen, gradient, zones))]
+
+
+def _middle(positions):
+    points = [from_hue(position) for position in positions]
+    return tuple(sum(axis) / len(points) for axis in zip(*points))
+
+
+def _wall(value, bounds):
+    snapped = round(value / GRID_CM) * GRID_CM
+    return int(min(bounds[1], max(bounds[0], snapped)))
+
+
+def moved(row, before, after):
+    """The row's new ``positionCm`` when the app moved the light from ``before`` to
+    ``after``, or None when it stays: an echo, a move below the grid step, or the
+    monitor strip, which follows the screen."""
+    if _on_screen(row):
+        return None
+    (old_x, old_height), (new_x, new_height) = _middle(before), _middle(after)
+    position = row["positionCm"]
+    result = {"x": _wall(position["x"] + new_x - old_x, WALL_X),
+              "height": _wall(position["height"] + new_height - old_height, WALL_HEIGHT)}
+    return None if result == position else result
 
 
 class InvalidPlacement(ValueError):

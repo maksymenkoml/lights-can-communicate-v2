@@ -295,11 +295,33 @@ desk_placement = {}
 desk_placement_lock = threading.Lock()
 
 
+# The Light Studio row of each desk slot: the migrated lights by role, an enrolled
+# light by its registry id.
+desk_rows = {"1": "govee-left", "2": "govee-right", "3": "hue-monitor", "4": "play-left",
+             "5": "play-center", "6": "play-right", **govee_slots, **hue_slots}
+
+
+def desk_row(slot):
+    """The slot's Light Studio row and its room's screen, or None without a row."""
+    light = desk_rows.get(slot)
+    layout = layout_store.layout_for(light) if light is not None else None
+    row = next((row for row in (layout or {}).get("devices", ()) if row["id"] == light), None)
+    return None if row is None else (row, layout.get("screen"))
+
+
 def desk_place(slot):
-    """Where the Hue app shows a desk light: as the app last placed it, or from the
-    light's capture channels."""
-    if slot in desk_placement:
-        return [dict(position) for position in desk_placement[slot]]
+    """Where the Hue app shows a desk light: where Light Studio places it (at the
+    depth the app last set), else as the app last placed it, else from the light's
+    capture channels."""
+    found = desk_row(slot)
+    stored = desk_placement.get(slot)
+    if found is not None:
+        row, screen = found
+        gradient = config["lights"][slot].modelid in GRADIENT_MODELS
+        return hue_placement.shown(row, screen, gradient, len(SLOT_CHANNELS[slot]),
+                                   [position["y"] for position in stored or ()])
+    if stored is not None:
+        return [dict(position) for position in stored]
     # A gradient light from its first to its last channel, any other light at its
     # first channel.
     channels = SLOT_CHANNELS[slot]
@@ -1164,16 +1186,37 @@ def check_desk_placement():
     return None
 
 
+def move_desk_rows(placement):
+    """Move the Light Studio row of each light the Hue app moved (see
+    hue_placement.moved); the caller holds the rooms edit lock."""
+    changes = {}
+    for slot, positions in placement.items():
+        found = desk_row(slot)
+        if found is None:
+            continue
+        position = hue_placement.moved(found[0], desk_place(slot), positions)
+        if position is not None:
+            room = layout_store.room_of(desk_rows[slot])
+            changes.setdefault(room, {})[desk_rows[slot]] = position
+    for room, rows in changes.items():
+        layout = layout_store.store(room).snapshot()
+        for row in layout["devices"]:
+            if row["id"] in rows:
+                row["positionCm"] = rows[row["id"]]
+        layout_store.save(room, layout)
+
+
 @app.after_request
 def keep_desk_placement(response):
     """Keep the placement diyHue accepted (it drops the positions of an update)."""
     placement = g.pop("desk_placement", None)
     if not placement or response.status_code != 200:
         return response
-    with desk_placement_lock:
+    with desk_placement_lock, layout_store.editing:
         try:
+            move_desk_rows(placement)
             hue_placement.save(state, {**desk_placement, **placement})
-        except OSError:
+        except (OSError, ValueError):
             return placement_answer("The light placement could not be saved; try again", 503)
         desk_placement.update(placement)
         area = config["groups"].get("90")

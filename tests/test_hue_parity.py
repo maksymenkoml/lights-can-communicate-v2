@@ -45,8 +45,10 @@ def first_difference(expected, actual, path="$"):
     return None if expected == actual else (path, expected, actual)
 
 
-def replay(fixture, capture=None, enforce=None):
+def replay(fixture, capture=None, enforce=None, files=None):
     """The normalized result of a flow.
+
+    ``files`` maps a state file name to the JSON it holds before the gateway starts.
 
     With ``capture`` True or False the gateway runs with that capture setting, and the
     result comes with the capture file (None when absent), the bridge's keys, tokens
@@ -57,6 +59,8 @@ def replay(fixture, capture=None, enforce=None):
     with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
         state = Path(directory) / "state"
         state.mkdir()
+        for name, data in (files or {}).items():
+            (state / name).write_text(json.dumps(data))
         result = Path(directory) / "result.json"
         process = subprocess.run(
             [sys.executable, "-B", str(REPLAY), str(state), str(ROOT / "bridge/bootstrap.py"),
@@ -355,13 +359,13 @@ class ResourceIntegrityTests(unittest.TestCase):
 
     KEY = {"hue-application-key": "<key:1>"}
 
-    def flow(self, name, steps):
+    def flow(self, name, steps, files=None):
         with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
             fixture = Path(directory) / f"{name}.json"
             fixture.write_text(json.dumps({"flow": name, "source": "synthetic",
                                            "keys": {"<key:1>": "probe", "<key:9>": "invalid"},
                                            "steps": steps}))
-            return [step["response"] for step in replay(fixture)["steps"]]
+            return [step["response"] for step in replay(fixture, files=files)["steps"]]
 
     def listing(self):
         answer = self.flow("listing", [{"request": {
@@ -439,6 +443,43 @@ class ResourceIntegrityTests(unittest.TestCase):
         self.assertEqual(location["positions"], [start, end])
         # The stream keeps its channels and their positions.
         self.assertEqual(shown["channels"], before["body"]["data"][0]["channels"])
+
+    def test_the_hue_app_and_light_studio_share_the_placement(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_placement import shown, to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        area = ("/clip/v2/resource/entertainment_configuration/"
+                "<entertainment_configuration:/groups/90>")
+        get = {"request": {"method": "GET", "path": area, "headers": self.KEY}}
+        rows = {row["id"]: row for row in version_seven()["devices"]}
+        screen = {**version_seven()["screen"], "on": None}
+        before = self.flow("studio-placement", [get], files)[0]["body"]["data"][0]
+        locations = {row["service"]["rid"]: row["positions"]
+                     for row in before["locations"]["service_locations"]}
+        # The app shows where Light Studio places a light.
+        self.assertEqual(locations["<entertainment:/lights/4>"],
+                         shown(rows["play-left"], screen, gradient=False, zones=1))
+        # The app sends every light; only play-left moved, 30 cm right and 15 cm up.
+        sent = {rid: [dict(p) for p in positions] for rid, positions in locations.items()}
+        for position in sent["<entertainment:/lights/4>"]:
+            position.update(x=position["x"] + 0.1, z=position["z"] + 0.1)
+        body = {"locations": {"service_locations": [
+            {"equalization_factor": 1.0, "positions": positions,
+             "service": {"rid": rid, "rtype": "entertainment"}}
+            for rid, positions in sent.items()]}}
+        put = {"request": {"method": "PUT", "path": area, "headers": self.KEY, "body": body}}
+        kept, after = self.flow("studio-move", [put, get], files)
+        self.assertEqual(kept["status"], 200)
+        shown_after = {row["service"]["rid"]: row["positions"]
+                       for row in after["body"]["data"][0]["locations"]["service_locations"]}
+        moved = rows["play-left"]["positionCm"]
+        self.assertEqual(shown_after["<entertainment:/lights/4>"],
+                         [to_hue((moved["x"] + 30, moved["height"] + 15), 0.8)])
+        for rid in set(locations) - {"<entertainment:/lights/4>"}:
+            with self.subTest(service=rid):
+                self.assertEqual(shown_after[rid], locations[rid])
 
     def test_a_placement_with_a_key_the_bridge_does_not_know_is_refused_alike(self):
         # The answer must not tell which lights the area holds.

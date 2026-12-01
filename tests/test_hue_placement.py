@@ -95,5 +95,73 @@ class StoreTests(unittest.TestCase):
                     self.assertEqual(hue_placement.load(state, SERVICES), {})
 
 
+SCREEN = {"positionCm": {"x": 100, "height": 120}, "inches": 27, "on": None}
+PLAY = {"id": "play-left", "scale": 100, "positionCm": {"x": 60, "height": 100},
+        "orientation": "horizontal"}
+GOVEE = {"id": "govee-left", "scale": 100, "positionCm": {"x": -40, "height": 90},
+         "orientation": "vertical"}
+MONITOR = {"id": "hue-monitor", "scale": 100, "positionCm": {"x": 100, "height": 120},
+           "orientation": "horizontal"}
+
+
+def moved_by(positions, dx=0, dz=0):
+    return [{**p, "x": p["x"] + dx, "z": p["z"] + dz} for p in positions]
+
+
+class FrameTests(unittest.TestCase):
+    def test_the_light_studio_wall_spans_the_hue_area(self):
+        self.assertEqual(hue_placement.to_hue((-200, 0), 0.8), point(-1, 0.8, -1))
+        self.assertEqual(hue_placement.to_hue((400, 300), 0.8), point(1, 0.8, 1))
+        self.assertEqual(hue_placement.to_hue((100, 150), -0.2), point(0, -0.2, 0))
+
+    def test_a_hue_position_maps_back_to_centimeters(self):
+        self.assertEqual(hue_placement.from_hue(point(0.5, 0, -0.5)), (250, 75))
+
+
+class ShownTests(unittest.TestCase):
+    def test_a_single_light_shows_at_its_zone(self):
+        self.assertEqual(hue_placement.shown(PLAY, SCREEN, gradient=False, zones=1),
+                         [hue_placement.to_hue((60, 100), 0.8)])
+
+    def test_a_floor_lamp_shows_from_its_lowest_to_its_highest_zone(self):
+        start, end = hue_placement.shown(GOVEE, SCREEN, gradient=True, zones=3)
+        self.assertEqual(start["x"], end["x"])
+        self.assertLess(start["z"], end["z"])
+
+    def test_the_monitor_strip_shows_along_the_screen(self):
+        left, right = hue_placement.shown(MONITOR, SCREEN, gradient=True, zones=9)
+        self.assertEqual(left["z"], right["z"])
+        self.assertAlmostEqual(left["x"] + right["x"], 2 * hue_placement.to_hue((100, 0), 0)["x"])
+        self.assertLess(left["x"], right["x"])
+
+    def test_the_depth_is_the_one_the_app_set(self):
+        shown = hue_placement.shown(GOVEE, SCREEN, gradient=True, zones=3, depths=[0.1, 0.3])
+        self.assertEqual([p["y"] for p in shown], [0.1, 0.3])
+
+
+class MovedTests(unittest.TestCase):
+    def check(self, row, gradient, zones, dx=0, dz=0):
+        shown = hue_placement.shown(row, SCREEN, gradient=gradient, zones=zones)
+        return hue_placement.moved(row, shown, moved_by(shown, dx, dz))
+
+    def test_an_echo_of_the_shown_placement_moves_nothing(self):
+        self.assertIsNone(self.check(PLAY, False, 1))
+        self.assertIsNone(self.check(GOVEE, True, 3))
+
+    def test_a_moved_light_moves_its_row_on_the_grid(self):
+        # 0.1 of the Hue area is 30 cm across and 15 cm up.
+        self.assertEqual(self.check(PLAY, False, 1, dx=0.1, dz=0.1), {"x": 90, "height": 115})
+        self.assertEqual(self.check(GOVEE, True, 3, dz=0.2), {"x": -40, "height": 120})
+
+    def test_a_move_below_the_grid_step_moves_nothing(self):
+        self.assertIsNone(self.check(PLAY, False, 1, dx=0.005))
+
+    def test_a_move_stays_on_the_light_studio_wall(self):
+        self.assertEqual(self.check(PLAY, False, 1, dx=2, dz=-2), {"x": 400, "height": 0})
+
+    def test_the_monitor_strip_follows_the_screen_not_the_app(self):
+        self.assertIsNone(self.check(MONITOR, True, 9, dx=0.3))
+
+
 if __name__ == "__main__":
     unittest.main()
