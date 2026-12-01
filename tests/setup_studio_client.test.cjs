@@ -3656,3 +3656,110 @@ test('labels keep their screen size when zoomed',async()=>{
  const w2=viewBox(app).w;assert.ok(w2>w1);
  assert.ok(Math.abs(scale()-w2/1000)<1e-3,'after a wheel step too');
 });
+
+// ------------------------------------------------- Sync from the seat in depth --
+// The desk room of the Python projection tests (tests/test_sync_projection.py `room`):
+// every light at the wall unless given a depth, the default seat unless given one.
+function seatRoom(depths={},moves={},seat=null){
+ const layout=canonical(saved());
+ for(const row of layout.devices){row.positionCm.depth=depths[row.id]??0;Object.assign(row.positionCm,moves[row.id]||{})}
+ if(seat)layout.seat=seat;
+ return layout;
+}
+const litRoom=()=>liveOk({lamps:{'govee-left':lit(Array(7).fill([0,200,0])),'govee-right':lit(Array(7).fill([200,0,0])),'play-left':lit([[0,0,255]]),'play-center':lit([[0,255,255]]),'hue-monitor':lit(Array(9).fill([9,9,9]))}});
+const zonesOf=(app,id)=>json(app,'syncProjection(lamps.find(l=>l.id==="'+id+'")).map(r=>[r.point,r.gain,r.spread])');
+// The rows of bridge/sync_projection.light_entry: samples, gains and spreads zipped.
+const entryRows=({samples,gains,spreads})=>samples.map((point,i)=>[point,gains[i],spreads[i]]);
+
+test('the preview projects a light from the seat like the server',async()=>{
+ // Every number below is the output of bridge/sync_projection.py for the same room (the
+ // version 7 desk room, the seat at x 100, depth 130, eye height 115), so the preview and the
+ // server agree number for number.
+ const cases=[
+  ['a light at the wall',{'play-left':0},{'play-left':{x:35,height:105}},null,'play-left',{samples:[[0,0.3745245533226308]],gains:[1],spreads:[0]}],
+  ['the same light closer to the seat samples farther out',{'play-left':60},{'play-left':{x:35,height:105}},null,'play-left',{samples:[[0,0.15942378758999798]],gains:[1],spreads:[0.1]}],
+  ['a fractional sample on the top edge',{'play-center':50},{'play-center':{x:105,height:118}},null,'play-center',{samples:[[0.6146924004785328,1]],gains:[1],spreads:[0.08333333333333333]}],
+  ['behind the seat a light takes its side edge',{'govee-left':200},{'govee-left':{x:-100}},null,'govee-left',{samples:[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0],[0,1]],gains:[0.47398033880741514,0.6726165928212906,0.8452763473059661,0.9621390467480999,0.9994101343715907,1,1],spreads:Array(7).fill(0.3333333333333333)}],
+  ['at the eye a light takes the middle of the top edge',{'play-center':130},{'play-center':{x:100,height:115}},null,'play-center',{samples:[[0.5,1]],gains:[1],spreads:[0.21666666666666667]}],
+  ['a floor light keeps its fade and projects each lit centroid',{'govee-left':40},{},null,'govee-left',{samples:[null,null,null,[0,0],[0,0],[0,0.31995269238675905],[0,0.9827817186443539]],gains:[0,0,0,0.12914717633084963,0.9606965736691502,1,1],spreads:Array(7).fill(0.06666666666666667)}],
+  ['at the back of the room the window is a quarter of the perimeter',{'govee-right':300},{},null,'govee-right',{samples:[null,null,null,[1,0],[1,0],[1,0],[1,1]],gains:[0,0,0,0.12914717633084963,0.9606965736691502,1,1],spreads:Array(7).fill(0.5)}],
+  ['a moved seat',{'play-right':120},{},{x:40,depth:200,height:160},'play-right',{samples:[[1,0]],gains:[0],spreads:[0.2]}],
+ ];
+ for(const [name,depths,moves,seat,id,entry] of cases){
+  const app=await harness({layout:seatRoom(depths,moves,seat)});
+  assert.deepEqual(zonesOf(app,id),entryRows(entry),name);
+ }
+ const app=await harness({layout:seatRoom()});
+ // bridge/sync_projection.seat_projection and spread_for.
+ const seat='{x:100,depth:130,height:115}';
+ assert.deepEqual(json(app,'[[70,40,0],[70,85,65],[50,100,130],[100,140,200],[100,115,130]].map(([x,h,d])=>seatProjection(x,h,d,'+seat+'))'),
+  [[70,40],[40,55],[-499900,-149885],[100,250115],null]);
+ assert.deepEqual(json(app,'[0,5,150,300].map(syncSpread)'),[0,0.008333333333333333,0.25,0.5]);
+ // bridge/sync_projection._window_sample on the test frame of tests/test_sync_projection.py,
+ // through a copy of _sample: nine samples across the window, wrapped round the corners, each
+ // rounded half to even and their mean rounded half to even again.
+ const windows=json(app,`(()=>{
+  const palette=[[0,2],[.5,3],[1,4],[1.25,5],[1.5,6],[1.75,7],[2,8],[2.5,9],[3,10],[3.25,13],[3.5,12],[3.75,11],[4,2]],frame=c=>[c*1000,c*2000,c*3000];
+  const sample=point=>{const distance=perimeterDistance(point);for(let i=0;i+1<palette.length;i++){const [start,first]=palette[i],[end,last]=palette[i+1];if(start<=distance&&distance<=end){const f=(distance-start)/(end-start);return frame(first).map((a,k)=>roundHalfEven(a+(frame(last)[k]-a)*f))}}throw new Error('outside')};
+  return [[[.5,1],.5],[[.75,0],.25],[[0,.05],.15],[[1,.3],.5],[[.1,0],.4],[[.5,1],0]].map(([point,spread])=>windowSample(sample,point,spread));
+ })()`);
+ assert.deepEqual(windows,[[6000,12000,18000],[11889,23778,35667],[2892,5783,8675],[9706,19411,29117],[6533,13067,19600],[6000,12000,18000]]);
+ assert.deepEqual(json(app,'[2.5,3.5,-2.5,0.5,1.5,2.4999,7].map(roundHalfEven)'),[2,4,-2,0,2,2,7],"Python's round()");
+ // The preview colour of a deep light is the window mean of the demo picture.
+ const deep=await harness({layout:seatRoom({'play-left':150},{'play-left':{x:70,height:85}})});
+ assert.deepEqual(json(deep,'demoColors(lamps.find(l=>l.id==="play-left"))'),json(deep,`(()=>{const l=lamps.find(l=>l.id==="play-left"),[r]=syncProjection(l),rgb=hex=>[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16));
+  return [windowSample(p=>rgb(demoColor(p[0],p[1])),r.point,r.spread).map(v=>Math.round(v*r.gain*l.scale/100))]})()`));
+ assert.equal(json(deep,'syncProjection(lamps.find(l=>l.id==="play-left"))[0].spread'),.25);
+ assert.notDeepEqual(json(deep,'demoColors(lamps.find(l=>l.id==="play-left"))'),json(deep,'(()=>{const l=lamps.find(l=>l.id==="play-left"),[r]=syncProjection(l),rgb=hex=>[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16));return [rgb(demoColor(...r.point)).map(v=>Math.round(v*r.gain*l.scale/100))]})()'),'the window, not the point');
+});
+
+test('a deep light shows its smoothing window as a band on the screen edge',async()=>{
+ const app=await harness({layout:seatRoom({'play-left':150,'play-center':60},{'play-left':{x:70,height:85},'play-center':{x:105,height:118}}),syncBox:syncingBox(),live:litRoom()});
+ assert.equal(app.run('mode'),'sync');
+ const geo=json(app,'sceneGeometry()');
+ // A band point back on the screen's normalised edge and its perimeter distance.
+ const onScreen=([x,y])=>[(x-geo.cx)/geo.mw+.5,.5-(y-geo.cy)/geo.mh];
+ const distance=([u,v])=>{const e=1e-9;return Math.abs(u)<e?v:Math.abs(v-1)<e?1+u:Math.abs(u-1)<e?3-v:4-u};
+ const band=async id=>{
+  app.run('select("'+id+'")');await app.advance(400);
+  const bands=[...app.stage.querySelectorAll('#sync-links .sync-window:not(.ray-ghost)')];
+  assert.equal(bands.length,1,id+' has one band');
+  const points=bands[0].getAttribute('d').slice(1).split('L').map(p=>onScreen(p.trim().split(/\s+/).map(Number)));
+  for(const [u,v] of points)assert.ok([u,1-u,v,1-v].some(e=>Math.abs(e)<1e-9)&&u>-1e-9&&u<1+1e-9&&v>-1e-9&&v<1+1e-9,'on the screen edge: '+[u,v]);
+  // Each leg runs along one edge, so its perimeter length is its change in u or v.
+  const length=points.slice(1).reduce((sum,p,i)=>sum+Math.abs(p[0]-points[i][0])+Math.abs(p[1]-points[i][1]),0);
+  return {points,length,stroke:bands[0].getAttribute('stroke'),ray:app.stage.querySelector('#sync-links .ray').getAttribute('stroke')};
+ };
+ const left=await band('play-left'),centre=await band('play-center');
+ // play-left samples the bottom-left corner with a window of 0.25 each way: the band wraps
+ // round the corner from the bottom edge to the left edge.
+ assert.ok(Math.abs(left.length-.5)<1e-9,'band length '+left.length);
+ assert.deepEqual(left.points.map(p=>p.map(v=>+v.toFixed(9)+0)),[[.25,0],[0,0],[0,.25]]);
+ assert.ok(Math.abs(centre.length-2*0.1)<1e-9,'60 cm deep: a window of 0.1 each way');
+ assert.ok(Math.abs(left.length/centre.length-150/60)<1e-9,'band length grows with depth');
+ const c=distance(json(app,'syncProjection(lamps.find(l=>l.id==="play-center"))[0].point'));
+ assert.ok(c>1&&c<2,'play-center samples the top edge');
+ assert.ok(Math.abs(distance(centre.points[0])-(c-.1))<1e-9&&Math.abs(distance(centre.points.at(-1))-(c+.1))<1e-9,'centred on the sample');
+ assert.equal(left.stroke,left.ray,'in the colour of its ray');
+ // The monitor shows every light's band.
+ app.run('select("monitor")');await app.advance(400);
+ assert.deepEqual([...app.stage.querySelectorAll('#sync-links .sync-window:not(.ray-ghost)')].map(n=>n.dataset.k).sort(),['play-center:w0','play-left:w0']);
+});
+
+test('a light at depth 0 shows exactly today\'s rays',async()=>{
+ const app=await harness({layout:seatRoom({},{'play-left':{x:35,height:105}}),syncBox:syncingBox(),live:litRoom()});
+ assert.equal(app.run('mode'),'sync');
+ // The server's pinned wall samples (test_a_light_at_the_wall_samples_as_before), no window.
+ assert.deepEqual(zonesOf(app,'govee-left'),entryRows({samples:[null,null,null,[0,0],[0,0],[0,0.4139596937069468],[0,0.8728413272698972]],gains:[0,0,0,0.12914717633084963,0.9606965736691502,1,1],spreads:Array(7).fill(0)}));
+ assert.deepEqual(zonesOf(app,'hue-monitor').map(r=>r[2]),Array(9).fill(0),'the monitor strip never has a window');
+ // The rays the Sync view drew before depth existed, pinned from that code.
+ const drawn=async id=>{app.run('select("'+id+'")');await app.advance(400);return [...app.stage.querySelectorAll('#sync-links [data-k]:not(.ray-ghost)')].map(n=>[n.dataset.k,n.getAttribute('d')||[n.getAttribute('cx')??n.getAttribute('x'),n.getAttribute('cy')??n.getAttribute('y')].join(' ')])};
+ assert.deepEqual(await drawn('govee-left'),[['govee-left:r3','M236 509L383.11126156515246 442.74991536960175'],['govee-left:t3','233 506'],['govee-left:s3','383.11126156515246 442.74991536960175'],['govee-left:r4','M236 448.65714285714284L383.11126156515246 442.74991536960175'],['govee-left:t4','233 445.65714285714284'],['govee-left:s4','383.11126156515246 442.74991536960175'],['govee-left:r5','M236 388.31428571428575L383.11126156515246 388.31428571428575'],['govee-left:t5','233 385.31428571428575'],['govee-left:s5','383.11126156515246 388.31428571428575'],['govee-left:r6','M236 327.9714285714286L383.11126156515246 327.97142857142853'],['govee-left:t6','233 324.9714285714286'],['govee-left:s6','383.11126156515246 327.97142857142853']]);
+ assert.deepEqual(await drawn('play-left'),[['play-left:r0','M285.5 393.5L383.11126156515246 393.5'],['play-left:t0','282.5 390.5'],['play-left:s0','383.11126156515246 393.5']]);
+ assert.equal(app.stage.querySelectorAll('#sync-links .sync-window').length,0,'no band at the wall');
+ assert.deepEqual(json(app,'["govee-left","govee-right","hue-monitor","play-left"].map(id=>demoColors(lamps.find(l=>l.id===id)))'),[
+  [[0,0,0],[0,0,0],[0,0,0],[6,9,18],[43,66,132],[45,122,137],[45,137,81]],
+  [[0,0,0],[0,0,0],[0,0,0],[18,6,15],[132,43,110],[137,45,60],[137,101,45]],
+  [[69,105,211],[69,211,211],[69,211,105],[77,211,69],[140,211,69],[203,211,69],[211,176,69],[211,69,69],[211,69,176]],
+  [[69,178,211]]],'the preview colours of today');
+});

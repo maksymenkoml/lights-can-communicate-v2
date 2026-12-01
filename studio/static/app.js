@@ -525,11 +525,53 @@ function paintStatus(){
 
 // ---------------------------------------------------- sync projection model --
 const stripPoints=[[0,0],[0,.5],[0,1],[.25,1],[.5,1],[.75,1],[1,1],[1,.5],[1,0]];
-// Mirrors sync_projection.screen_point.
-function syncPoint(x,h){
+// Mirrors sync_projection.screen_point. x is room x, or layout x with origin DESK_CENTER.
+function syncPoint(x,h,origin=0){
  const m=strip(),w=monitorWidthCm(environment.inches),height=w*9/16;
- const u=clamp((x-m.x)/w+.5),v=clamp((h-m.h)/height+.5),edges=[u,1-u,v,1-v];
+ const u=clamp((x-(m.x+origin))/w+.5),v=clamp((h-m.h)/height+.5),edges=[u,1-u,v,1-v];
  const edge=edges.indexOf(Math.min(...edges));return [[0,v],[1,v],[u,0],[u,1]][edge];
+}
+// Mirrors the depth part of sync_projection: the depth (cm) at which the smoothing window
+// spans a quarter of the perimeter, "far along the direction" beside the seat, and the
+// samples across a window.
+const SPREAD_DEPTH_CM=300,SEAT_FAR=1e4,WINDOW_STEPS=9;
+// Mirrors spread_for: the window's half-width in perimeter units (the perimeter is 4).
+const syncSpread=depth=>.5*depth/SPREAD_DEPTH_CM;
+// Mirrors seat_projection, in layout coordinates like the server so the numbers agree: the
+// seat's ray through a point at a depth meets the front wall; at or past the seat's depth
+// only the direction counts. null for a point exactly at the eye.
+function seatProjection(x,h,depth,seat){
+ if(depth<=0)return [x,h];
+ let scale;
+ if(depth<seat.depth)scale=Math.min(seat.depth/(seat.depth-depth),SEAT_FAR);
+ else if(x===seat.x&&h===seat.height)return null;
+ else scale=SEAT_FAR;
+ return [seat.x+(x-seat.x)*scale,seat.height+(h-seat.height)*scale];
+}
+// Mirrors _Projector.seen_point: where the seat sees a point at a depth on the screen. A
+// point at the wall keeps today's sample; one at the eye takes the middle of the top edge.
+function seenPoint(x,h,depth){
+ if(!(depth>0))return syncPoint(x,h);
+ const p=seatProjection(x+DESK_CENTER,h,depth,packSeat(environment));
+ return p?syncPoint(p[0],p[1],DESK_CENTER):[.5,1];
+}
+// Mirrors _perimeter_distance and _perimeter_point: clockwise from the bottom-left corner.
+function perimeterDistance([u,v]){return u===0?v:v===1?1+u:u===1?3-v:4-u}
+function perimeterPoint(t){return t<1?[0,t]:t<2?[t-1,1]:t<3?[1,3-t]:[4-t,0]}
+// Python's float modulo by 4 and round(): halves go to the even neighbour.
+const wrap4=t=>{const m=t%4;return m<0?m+4:m};
+function roundHalfEven(v){const r=Math.round(v);return Math.abs(v%1)===.5&&r%2?r-1:r}
+// The window's sample points, centred on a screen point, wrapped round the corners.
+function windowPoints(point,spread){
+ const centre=perimeterDistance(point);
+ return Array.from({length:WINDOW_STEPS},(_,step)=>perimeterPoint(wrap4(centre-spread+2*spread*step/(WINDOW_STEPS-1))));
+}
+// Mirrors _window_sample: the mean of the samples across the window, each channel rounded
+// as Python rounds; sample(point) gives a point's RGB. A zero spread is the plain sample.
+function windowSample(sample,point,spread){
+ if(!(spread>0))return sample(point);
+ const colors=windowPoints(point,spread).map(sample);
+ return [0,1,2].map(c=>roundHalfEven(colors.reduce((sum,color)=>sum+color[c],0)/WINDOW_STEPS));
 }
 // Mirrors sync_zone.default_zone in desk-centred coordinates.
 function autoZonePoints(){
@@ -590,12 +632,17 @@ function syncSegment(low,high,upper,fade){
  const [a0,m0]=integral(low),[a1,m1]=integral(high),area=a1-a0;
  return area<=0?[0,null]:[clamp(area/(high-low)),clamp((m1-m0)/area,low,high)];
 }
+// Each zone's screen point, fade gain and smoothing half-width (spread), as
+// sync_projection._Projector.light: the point is seen from the seat at the light's depth,
+// the fade stays at the light's own place. A floor light keeps its per-segment fade and
+// projects each segment's lit centroid. The monitor strip follows the screen: no depth.
 function syncProjection(l){
  // Sync samples the picture on the display: a room without one has no samples.
  if(!environment.display||l.unbound||l.enabled===false||syncRole(l)!=='sync')return [];
- if(l.form==='floor'){const b=syncBounds(l.x);return Array.from({length:7},(_,i)=>{const lo=l.h+6+i*128/7,hi=l.h+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:syncPoint(l.x,center),gain}})}
- if(l.form==='strip'){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height)}))}
- const h=sampleHeight(l);return [{point:syncPoint(l.x,h),gain:syncGain(l.x,h)}];
+ if(l.form==='strip'){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height),spread:0}))}
+ const depth=l.d||0,spread=syncSpread(depth);
+ if(l.form==='floor'){const b=syncBounds(l.x);return Array.from({length:7},(_,i)=>{const lo=l.h+6+i*128/7,hi=l.h+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(l.x,center,depth),gain,spread}})}
+ const h=sampleHeight(l);return [{point:seenPoint(l.x,h,depth),gain:syncGain(l.x,h),spread}];
 }
 // Where Sync samples a one-zone lamp: a table lamp's shade, else the lamp's position.
 function sampleHeight(l){return l.form==='table'?l.h+TABLE_LENS_CM:l.h}
@@ -1159,7 +1206,9 @@ function demoColors(l){
  if(!connected(l)||l.unbound)return null;
  const rows=syncProjection(l);if(!rows.length)return null;
  const rgb=hex=>[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16)),k=l.scale/100;
- const colors=rows.map(row=>row.point&&row.gain>0?rgb(demoColor(row.point[0],row.point[1])).map(v=>Math.round(v*row.gain*k)):[0,0,0]);
+ const sample=point=>rgb(demoColor(point[0],point[1]));
+ // A deep light averages the picture over its window, as Sync averages the capture.
+ const colors=rows.map(row=>row.point&&row.gain>0?windowSample(sample,row.point,row.spread).map(v=>Math.round(v*row.gain*k)):[0,0,0]);
  return colors.some(c=>c.some(v=>v>0))?colors:null;
 }
 // The demo watermark is .2 of the screen height with .3em tracking; tracking trails the last letter,
@@ -1179,13 +1228,23 @@ function syncScreenSvg({cx,cy,mw,mh}){
  return '<g id="sync-screen" pointer-events="none"'+camera.depth(strip().d??0)+'><defs><clipPath id="screen-clip"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/></clipPath><linearGradient id="screen-colors" x1="0" y1="0" x2="1" y2="0">'+offsets.map((o,i)=>'<stop offset="'+o+'%" stop-color="'+stops[i]+'"/>').join('')+'</linearGradient><linearGradient id="screen-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f1c2a" stop-opacity="0"/><stop offset="1" stop-color="#0f1c2a" stop-opacity=".45"/></linearGradient></defs><rect class="screen-off" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/><rect id="screen-image" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-colors)" opacity="'+(demo?0:1)+'"/><g id="screen-demo-image" clip-path="url(#screen-clip)" opacity="'+(demo?1:0)+'">'+demoWheelSvg(cx,cy,mw,mh)+'</g><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-shade)"/><text class="screen-demo" x="'+(cx+h*.03)+'" y="'+cy+'" font-size="'+(+(h*.2).toFixed(1))+'" text-anchor="middle" dominant-baseline="central" opacity="'+(demo?1:0)+'" data-screen-demo>Demo</text></g>';
 }
 function syncZones(l,{cx,cy,mw,mh}){
+ const screen=([u,v])=>[cx+(u-.5)*mw,cy+(.5-v)*mh];
  return syncProjection(l).map((row,i)=>{
   const {x,y}=camera.at(l.x,l.form==='floor'?l.h+6+(i+.5)*128/7:sampleHeight(l),l.d||0);
   if(!row.point||row.gain<=0)return {x,y,on:false};
-  const [u,v]=row.point;
-  return {x,y,on:true,u,v,sx:cx+(u-.5)*mw,sy:cy+(.5-v)*mh,c:zoneColor(l,i)};
+  const [u,v]=row.point,[sx,sy]=screen(row.point);
+  return {x,y,on:true,u,v,sx,sy,c:zoneColor(l,i),band:row.spread>0?windowBand(row.point,row.spread).map(screen):null};
  });
 }
+// The smoothing window on the screen edge: from one end of the window to the other along the
+// perimeter, through every corner it wraps round (the whole edge once it spans it all).
+function windowBand(point,spread){
+ const centre=perimeterDistance(point),half=Math.min(spread,2),start=centre-half,end=centre+half,points=[perimeterPoint(wrap4(start))];
+ for(let corner=Math.floor(start)+1;corner<end;corner++)points.push(perimeterPoint(wrap4(corner)));
+ points.push(half<2?perimeterPoint(wrap4(end)):points[0]);
+ return points;
+}
+function bandMarkup(l,z,i){return z.band?'<path class="sync-window" data-k="'+l.id+':w'+i+'" stroke="'+z.c+'" d="M'+z.band.map(p=>p.join(' ')).join('L')+'"/>':''}
 function rayMarkup(l,z,i){return '<path class="ray" data-k="'+l.id+':r'+i+'" stroke="'+z.c+'" d="M'+z.x+' '+z.y+'L'+z.sx+' '+z.sy+'"/><rect class="zone-tick" data-k="'+l.id+':t'+i+'" x="'+(z.x-3)+'" y="'+(z.y-3)+'" width="6" height="6" rx="1.5" fill="'+z.c+'"/>'}
 function sampleMarkup(l,z,i){return '<circle class="sample" data-k="'+l.id+':s'+i+'" cx="'+z.sx+'" cy="'+z.sy+'" r="3.5" fill="'+z.c+'"/>'}
 function syncLinksSvg(geo){
@@ -1193,14 +1252,14 @@ function syncLinksSvg(geo){
  if(selected==='monitor'){
   for(const l of lamps){
    if(l.form==='strip'||l.unbound||l.enabled===false||lampDark(l))continue;
-   syncZones(l,geo).forEach((z,i)=>{if(z.on)out+=rayMarkup(l,z,i)+sampleMarkup(l,z,i)});
+   syncZones(l,geo).forEach((z,i)=>{if(z.on)out+=bandMarkup(l,z,i)+rayMarkup(l,z,i)+sampleMarkup(l,z,i)});
   }
   return out+'</g>';
  }
  const l=lamps.find(l=>l.id===selected);if(!l||l.unbound)return '';
  syncZones(l,geo).forEach((z,i)=>{
   if(!z.on){if(l.form!=='strip')out+='<circle class="zone-off" cx="'+z.x+'" cy="'+z.y+'" r="2.5"/>';return}
-  if(l.form!=='strip')out+=rayMarkup(l,z,i);
+  if(l.form!=='strip')out+=bandMarkup(l,z,i)+rayMarkup(l,z,i);
   out+=sampleMarkup(l,z,i);
  });
  return out+'</g>';

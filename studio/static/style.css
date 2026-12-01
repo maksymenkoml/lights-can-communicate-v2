@@ -144,6 +144,7 @@ h1,h2,p{margin:0}
 .stage{--zone-off:#a3abb8}
 
 .ray{fill:none;stroke-width:1.2;opacity:.75;vector-effect:non-scaling-stroke}
+.sync-window{fill:none;stroke-width:6;stroke-linecap:round;stroke-linejoin:round;opacity:.45;vector-effect:non-scaling-stroke}
 .sample{stroke:#fff;stroke-width:1.5;vector-effect:non-scaling-stroke}
 .zone-tick{stroke:var(--halo);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .zone-off{fill:var(--zone-off)}
