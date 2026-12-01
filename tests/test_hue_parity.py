@@ -45,10 +45,15 @@ def first_difference(expected, actual, path="$"):
     return None if expected == actual else (path, expected, actual)
 
 
+# A ``files`` value that makes the name a folder, so a write to it fails.
+FOLDER = object()
+
+
 def replay(fixture, capture=None, enforce=None, files=None):
     """The normalized result of a flow.
 
-    ``files`` maps a state file name to the JSON it holds before the gateway starts.
+    ``files`` maps a state file name to the JSON it holds before the gateway starts,
+    or to FOLDER.
 
     With ``capture`` True or False the gateway runs with that capture setting, and the
     result comes with the capture file (None when absent), the bridge's keys, tokens
@@ -60,7 +65,10 @@ def replay(fixture, capture=None, enforce=None, files=None):
         state = Path(directory) / "state"
         state.mkdir()
         for name, data in (files or {}).items():
-            (state / name).write_text(json.dumps(data))
+            if data is FOLDER:
+                (state / name).mkdir()
+            else:
+                (state / name).write_text(json.dumps(data))
         result = Path(directory) / "result.json"
         process = subprocess.run(
             [sys.executable, "-B", str(REPLAY), str(state), str(ROOT / "bridge/bootstrap.py"),
@@ -365,7 +373,8 @@ class ResourceIntegrityTests(unittest.TestCase):
             fixture.write_text(json.dumps({"flow": name, "source": "synthetic",
                                            "keys": {"<key:1>": "probe", "<key:9>": "invalid"},
                                            "steps": steps}))
-            return [step["response"] for step in replay(fixture, files=files)["steps"]]
+            return [step["response"] for step in replay(fixture, files=files)["steps"]
+                    if "response" in step]
 
     def listing(self):
         answer = self.flow("listing", [{"request": {
@@ -480,6 +489,62 @@ class ResourceIntegrityTests(unittest.TestCase):
         for rid in set(locations) - {"<entertainment:/lights/4>"}:
             with self.subTest(service=rid):
                 self.assertEqual(shown_after[rid], locations[rid])
+
+    AREA = "/clip/v2/resource/entertainment_configuration/<entertainment_configuration:/groups/90>"
+
+    def placement_body(self, locations):
+        return {"locations": {"service_locations": [
+            {"equalization_factor": 1.0, "positions": positions,
+             "service": {"rid": rid, "rtype": "entertainment"}}
+            for rid, positions in locations.items()]}}
+
+    def shown_locations(self, answer):
+        return {row["service"]["rid"]: row["positions"]
+                for row in answer["body"]["data"][0]["locations"]["service_locations"]}
+
+    def test_a_stale_echo_does_not_undo_a_light_studio_move(self):
+        # The app read the area, Light Studio then moved play-left, and the app sends
+        # a move of play-right with play-left where it read it.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in version_seven()["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("studio-read", [get], files)[0])
+        left, right = rows["play-left"]["positionCm"], rows["play-right"]["positionCm"]
+        studio = {"x": left["x"] - 20, "height": left["height"] + 10}
+        sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+        for position in sent["<entertainment:/lights/6>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        _, kept, after = self.flow("studio-stale-echo", [
+            get, {"studio": {"play-left": studio}}, put, get], files)
+        self.assertEqual(kept["status"], 200)
+        shown = self.shown_locations(after)
+        self.assertEqual(shown["<entertainment:/lights/4>"],
+                         [to_hue((studio["x"], studio["height"]), 0.8)])
+        self.assertEqual(shown["<entertainment:/lights/6>"],
+                         [to_hue((right["x"] + 30, right["height"]), 0.8)])
+
+    def test_a_placement_that_cannot_be_saved_moves_no_light(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from test_desk_layout import version_seven
+
+        # A folder where the placement file goes: the room saves, the placement not.
+        files = {"desk-layout.json": version_seven(), "hue-placement.json": FOLDER}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        before = self.shown_locations(self.flow("studio-read", [get], files)[0])
+        sent = {rid: [dict(p) for p in positions] for rid, positions in before.items()}
+        for position in sent["<entertainment:/lights/4>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        failed, after = self.flow("studio-unsaved", [put, get], files)
+        self.assertEqual(failed["status"], 503)
+        self.assertEqual(self.shown_locations(after), before)
 
     def test_a_placement_with_a_key_the_bridge_does_not_know_is_refused_alike(self):
         # The answer must not tell which lights the area holds.

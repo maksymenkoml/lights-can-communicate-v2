@@ -12,7 +12,8 @@ sent it; diyHue does not keep the positions of an Entertainment area update.
 A light with a Light Studio row is shown where Light Studio places it, and a move
 in the app moves its row (see docs/design/2026-12-01-hue-placement-sync.md). The
 Hue area's left-right axis ``x`` spans the Light Studio wall from -200 to 400 cm,
-its height ``z`` 0 to 300 cm; its depth ``y`` is the one the app last set.
+its height ``z`` 0 to 300 cm; its depth ``y`` is the one the app last set. An end of
+a light past the wall shows at the area's edge.
 """
 
 import json
@@ -29,11 +30,17 @@ DEPTH = 0.8
 GRID_CM = 5
 
 
+def _area(value, bounds):
+    # A light's end can reach past the wall (a strip along a screen at its edge); the
+    # Hue area ends at 1, and the app refuses a position beyond it.
+    return min(1, max(-1, round((2 * value - sum(bounds)) / (bounds[1] - bounds[0]), 6)))
+
+
 def to_hue(point, depth):
-    """A Hue position from a Light Studio (x, height) point in centimeters."""
+    """A Hue position from a Light Studio (x, height) point in centimeters, inside the
+    Hue area."""
     x, height = point
-    return {"x": round((2 * x - sum(WALL_X)) / (WALL_X[1] - WALL_X[0]), 6), "y": depth,
-            "z": round((2 * height - sum(WALL_HEIGHT)) / (WALL_HEIGHT[1] - WALL_HEIGHT[0]), 6)}
+    return {"x": _area(x, WALL_X), "y": depth, "z": _area(height, WALL_HEIGHT)}
 
 
 def from_hue(position):
@@ -71,7 +78,7 @@ def _middle(positions):
 
 def _wall(value, bounds):
     snapped = round(value / GRID_CM) * GRID_CM
-    return int(min(bounds[1], max(bounds[0], snapped)))
+    return min(bounds[1], max(bounds[0], snapped))
 
 
 def moved(row, before, after):

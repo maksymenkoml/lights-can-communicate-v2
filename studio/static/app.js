@@ -2115,11 +2115,12 @@ async function followLayout(){
  clearTimeout(layoutTimer);
  if(document.hidden)return;
  if(layoutIdle()&&!layoutAsking){
-  layoutAsking=true;const generation=roomGeneration;
+  // An answer counts only if the page's layout did not change while it was on its way.
+  layoutAsking=true;const generation=roomGeneration,asked=revision;
   try{
    const response=await fetch(layoutUrl(),{cache:'no-store'});
    const fresh=response.ok?await response.json():null;
-   if(fresh?.layout&&fresh.revision!==revision&&generation===roomGeneration&&layoutIdle()&&fromLayout(fresh.layout))reconcile(fresh);
+   if(fresh?.layout&&fresh.revision!==revision&&asked===revision&&generation===roomGeneration&&layoutIdle()&&fromLayout(fresh.layout))reconcile(fresh);
   }catch{}finally{layoutAsking=false}
  }
  clearTimeout(layoutTimer);

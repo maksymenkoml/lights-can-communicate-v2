@@ -387,6 +387,25 @@ test('a layout saved elsewhere waits while a lamp card is open',async()=>{
  assert.equal(app.run('selected'),'play-right','following keeps the selection');
 });
 
+test('a slow layout answer does not undo an edit saved while it was on its way',async()=>{
+ let held=null,asks=0;
+ const app=await harness({layoutGet:server=>{
+  const answer=response(200,{layout:structuredClone(server.layout),revision:server.revision});
+  // The first follow-up answer is late: it arrives after the next save.
+  if(++asks===2)return new Promise(resolve=>{held=()=>resolve(answer)});
+  return answer;
+ }});
+ await app.advance(3000);assert.ok(held,'the page asked for the layout');
+ await app.press(app.lamp('play-right'),'ArrowLeft');await app.advance(300);
+ assert.equal(app.posts.length,1);const saved=app.posts[0].body;
+ assert.notEqual(app.server.revision,'r1');
+ held();await app.settle();
+ assert.deepEqual(json(app,'pack()'),saved,'the edit stays');
+ assert.equal(app.posts.length,1);
+ // The next answer is the saved layout; nothing changes.
+ await app.advance(3000);assert.deepEqual(json(app,'pack()'),saved);
+});
+
 test('offline edits stay in the browser draft and are retried',async()=>{
  let offline=true;
  const app=await harness({onPost:()=>{if(offline)throw new Error('offline')}});
