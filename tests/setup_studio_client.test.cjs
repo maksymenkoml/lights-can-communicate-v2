@@ -3303,6 +3303,20 @@ test('a desk added under a display seats the display on it, depth included',asyn
  assert.equal(app.run('environment.screen.d'),15,'15 cm in front of the back edge, like the server default');
 });
 
+test('a display left after the desk is removed hangs on the wall',async()=>{
+ const app=await harness();await app.advance(1000);
+ assert.equal(app.run('environment.screen.d'),15,'on the desk, 15 cm from the wall');
+ app.run('removeFurniture("desk")');
+ assert.deepEqual(json(app,'[environment.screen.d,strip().d,lamps.find(l=>l.id==="hue-monitor").d]'),[0,0,0],'the screen and the strip that wraps it are at the wall');
+ await app.advance(400);
+ const body=app.posts.at(-1).body;
+ assert.equal(body.screen.on,null);
+ assert.equal(body.screen.positionCm.depth,0,'the Hue frame reads the screen at the wall');
+ assert.equal(body.devices.find(r=>r.id==='hue-monitor').positionCm.depth,0);
+ app.run('undo()');
+ assert.equal(app.run('environment.screen.d'),15,'undo puts it back on the desk');
+});
+
 test('the monitor gap is measured at the screen depth',async()=>{
  const app=await harness();await app.advance(100);
  app.run('select("monitor")');

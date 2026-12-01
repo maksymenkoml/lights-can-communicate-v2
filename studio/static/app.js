@@ -2174,7 +2174,12 @@ function removeFurniture(kind){
  const refusal=furnitureRefusal(kind);if(refusal){tell(refusal);return}
  if(!furnitureHere(kind))return;
  remember();
- if(kind==='desk')keepRiders(deskPiece,()=>environment.desk=false);else environment.display=false;
+ if(kind==='desk'){
+  keepRiders(deskPiece,()=>environment.desk=false);
+  // A display left without its desk hangs on the wall (depth 0), like the server's migration,
+  // and the strip that wraps it follows it.
+  if(environment.display)for(const s of new Set([strip(),environment.screen,wrapOf(lamps)]))if(s)s.d=0;
+ }else environment.display=false;
  if(selected&&!present(selected))selected=null;
  render();tell(FURNITURE[kind].name+' removed · ⌘Z to restore');
 }
