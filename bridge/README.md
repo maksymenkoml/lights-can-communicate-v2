@@ -241,9 +241,10 @@ reference. Its answers, read on 2026-12-01, set what the gateway returns:
   follows. The area's `x` spans the Light Studio wall from -200 to 400 cm, `z`
   0 to 300 cm and `y` the depth from 300 cm (-1) to the front wall (1), so depth
   travels both ways: the app no longer keeps a depth of its own, and a move in `y`
-  moves the row's depth (5 cm grid). `state/hue-placement.json` keeps the
-  positions the app sent only for a light without a row (diyHue does not keep the
-  positions of an area update). The monitor strip follows the screen. Light Studio
+  moves the row's depth (5 cm grid). `state/hue-placement.json` keeps every
+  position the app sent (diyHue does not keep the positions of an area update);
+  the app shows a stored position only for a light without a row. The monitor
+  strip follows the screen. Light Studio
   and the gateway edit the room files under the rooms edit lock
   (`state/.rooms.lock`). The stream channels and their positions stay fixed.
 - Every listed resource answers a `GET` by its id.

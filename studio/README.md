@@ -24,8 +24,10 @@ files and credentials are never served. The page makes no external requests.
   profile. The room button ("Office ⌄") is in the top-right corner and opens the
   room cards (see Rooms). Bottom panels: Objects (left), the Sync bar (centre;
   see Sync Box), undo/redo (right). The room is one dimmed dusk scene.
-- Select an object to edit it in place: name chip above, height on the left,
-  offset from the screen centre at the floor and resize knobs on its edges.
+- Select an object to edit it in place: name chip above, height beside it (on
+  the side toward the screen axis for a light or the seat, on the left for a
+  piece of furniture), offset from the screen centre at the floor and resize
+  knobs on its edges.
   Click a dimension to type an exact value. Positions snap to 5 cm. Every edit, including undo, saves after
   300 ms; there is no Save button.
 - The page shows and edits the settings of the current Sync state: the Sync view
