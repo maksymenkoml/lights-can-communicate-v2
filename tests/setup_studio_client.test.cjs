@@ -3595,6 +3595,26 @@ test('Zoom in, Zoom out and Show the whole room buttons',async()=>{
  assert.ok(Math.abs(zoom(still)-Math.min(4,s0*1.4))<1e-9,'at once with reduced motion');
 });
 
+test('a high-resolution mouse step zooms and a trackpad scroll keeps panning',async()=>{
+ const app=await harness();await app.advance(1000);
+ const v=viewBox(app),p={x:v.x+v.w/2,y:v.y+v.h/2},wheel=(dx,dy)=>app.dispatch(app.stage,'wheel',{clientX:p.x,clientY:p.y,deltaX:dx,deltaY:dy,deltaMode:0});
+ const z0=zoom(app);
+ wheel(0,-60);await app.advance(400);
+ assert.ok(zoom(app)>z0,'a 60 px step of a high-resolution mouse zooms in: '+zoom(app));
+ const z1=zoom(app);
+ wheel(0,60);await app.advance(400);
+ assert.ok(zoom(app)<z1,'and out');
+ app.run('zoomAt({x:500,y:400},2)');await app.advance(400);
+ // A two-finger scroll starts small; it pans all through, also once its steps grow.
+ const z2=zoom(app),c=json(app,'[stageView.cx,stageView.cy]');
+ for(const dy of [2,8,30,120,120,60,20]){wheel(0,dy);await app.advance(16)}
+ assert.equal(zoom(app),z2,'the scroll keeps the zoom');
+ assert.notDeepEqual(json(app,'[stageView.cx,stageView.cy]'),c,'and pans');
+ // After a pause the next mouse step zooms again.
+ await app.advance(400);wheel(0,-60);await app.advance(400);
+ assert.ok(zoom(app)>z2,'a later mouse step zooms');
+});
+
 test('the wheel zooms around the pointer between 1x and 4x',async()=>{
  const app=await harness();await app.advance(1000);
  const z0=zoom(app),before=viewBox(app),p={x:before.x+before.w*.3,y:before.y+before.h*.6};

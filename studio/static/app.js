@@ -2901,12 +2901,20 @@ stage.addEventListener('pointermove',e=>{
 const dropTouch=e=>{touches.delete(e.pointerId);if(pinch&&touches.size<2)pinch=null};
 document.addEventListener('pointerup',dropTouch,true);document.addEventListener('pointercancel',dropTouch,true);
 // The wheel and a trackpad pinch (ctrl + wheel) zoom around the pointer; a two-finger
-// trackpad scroll pans.
+// trackpad scroll pans. Browsers do not tell the device, so the first step of a gesture
+// (after a pause, or when ctrl changes) decides for all of it: a mouse step is in lines,
+// or whole pixels, vertical only and at least MOUSE_STEP_PX (a high-resolution mouse
+// sends 60); a trackpad scroll starts with small steps, and keeps panning when they grow.
+const WHEEL_GAP_MS=200,MOUSE_STEP_PX=50;
+let wheelGesture=null;
 stage.addEventListener('wheel',e=>{
  if(!stageView||cal||editingLabel)return;
  e.preventDefault();if(drag||pinch)return;viewRun=null;
- const line=e.deltaMode===1,dy=(e.deltaY||0)*(line?16:1),dx=(e.deltaX||0)*(line?16:1);
- const mouse=line||!e.ctrlKey&&dx===0&&Math.abs(dy)>=100&&Number.isInteger(dy);
+ const line=e.deltaMode===1,dy=(e.deltaY||0)*(line?16:1),dx=(e.deltaX||0)*(line?16:1),now=performance.now();
+ if(!wheelGesture||now-wheelGesture.at>WHEEL_GAP_MS||wheelGesture.ctrl!==e.ctrlKey)
+  wheelGesture={ctrl:e.ctrlKey,mouse:line||!e.ctrlKey&&dx===0&&Math.abs(dy)>=MOUSE_STEP_PX&&Number.isInteger(dy)};
+ wheelGesture.at=now;
+ const mouse=wheelGesture.mouse&&dy!==0;
  if(e.ctrlKey||mouse){zoomAt(point(e),stageView.z*Math.exp(-dy*(e.ctrlKey?.012:.0015)));return}
  const u=stageUnit();setView({...stageView,cx:stageView.cx+dx*u,cy:stageView.cy+dy*u});
 },{passive:false});
