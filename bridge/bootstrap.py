@@ -860,10 +860,14 @@ def check_pairing():
         return None
     # The bounded body is read before the lock: a client that sends it slowly, or
     # sends too much, never holds the lock.
-    request.max_content_length = PAIRING_BODY_LIMIT
+    # One byte over the limit: a stream without a length stops at the bound without an
+    # error, so only a longer read shows that more was sent.
+    request.max_content_length = PAIRING_BODY_LIMIT + 1
     try:
-        request.get_data(cache=True)
+        oversized = len(request.get_data(cache=True)) > PAIRING_BODY_LIMIT
     except RequestEntityTooLarge:
+        oversized = True
+    if oversized:
         g.body_refused = True
         response = jsonify([{"error": {"type": 2, "address": "/",
                                        "description": "body contains invalid json"}}])

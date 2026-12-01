@@ -156,7 +156,10 @@ def fixture_request(g):
         body = valid + b" " * (64 * 1024 - len(valid)) + b"garbage"
         response = client.open("/api/", method="POST", input_stream=io.BytesIO(body),
                                content_type="application/json",
-                               environ_overrides={"wsgi.input_terminated": True})
+                               # The test client computes a length; a chunked
+                               # request has none.
+                               environ_overrides={"wsgi.input_terminated": True,
+                                                  "CONTENT_LENGTH": ""})
         (state / "pair-chunked.json").write_text(json.dumps(
             {"status": response.status_code, "body": response.get_json(silent=True),
              "users": sorted(user.name for user in config["apiUsers"].values())}))
