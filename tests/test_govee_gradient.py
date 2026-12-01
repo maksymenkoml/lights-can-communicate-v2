@@ -160,6 +160,7 @@ class GradientStreamTests(unittest.TestCase):
         )
         namespace = {
             "original_area_api": lambda area: {},
+            "desk_place": lambda slot: [{"x": 0, "y": 0, "z": 0}],
             "GROUP_ID": stream.GROUP_ID,
             "SLOT_CHANNELS": stream.SLOT_CHANNELS,
             "CAPTURE_POSITIONS": stream.CAPTURE_POSITIONS,

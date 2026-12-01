@@ -36,6 +36,7 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 import hue_parity  # noqa: E402
+import hue_placement  # noqa: E402
 from hue_refusals import WRITES, Refusals, hue_path, refusal  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
@@ -48,6 +49,7 @@ import configManager  # noqa: E402
 import room_groups  # noqa: E402
 import scene_edits  # noqa: E402
 from entertainment_stream import (  # noqa: E402
+    AREA_ID,
     CAPTURE_POSITIONS,
     GRADIENT_MODE,
     GROUP_ID,
@@ -283,6 +285,25 @@ if include_hue_play:
             lamp.state.update({"on": True, "bri": 200, "reachable": True})
             config["lights"][identifier] = lamp
             config["groups"]["0"].add_light(lamp)
+# diyHue shows these models as gradient lights.
+GRADIENT_MODELS = ("LCX002", "915005987201", "LCX004", "LCX006")
+# The desk area's entertainment services ({rid: (slot, gradient)}) and the place the
+# Hue app keeps for each of its lights (see hue_placement).
+desk_services = {}
+desk_placement = {}
+
+
+def desk_place(slot):
+    """Where the Hue app shows a desk light: as the app last placed it, or from the
+    light's capture channels."""
+    if slot in desk_placement:
+        return [dict(position) for position in desk_placement[slot]]
+    channels = [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel]))
+                for channel in SLOT_CHANNELS[slot]]
+    gradient = config["lights"][slot].modelid in GRADIENT_MODELS
+    return hue_placement.default(channels, gradient)
+
+
 if include_entertainment:
     if not include_strip or not include_hue_play:
         raise RuntimeError("Desk Entertainment requires all six virtual lights")
@@ -303,9 +324,11 @@ if include_entertainment:
     for slot, channels in SLOT_CHANNELS.items():
         lamp = config["lights"][slot]
         area.add_light(lamp)
-        area.locations[lamp] = [
-            dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel])) for channel in channels
-        ]
+        rid = str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment"))
+        desk_services[rid] = (slot, lamp.modelid in GRADIENT_MODELS)
+    desk_placement.update(hue_placement.load(state, desk_services))
+    for slot, channels in SLOT_CHANNELS.items():
+        area.locations[config["lights"][slot]] = desk_place(slot)
 
     original_area_api = EntertainmentConfiguration.EntertainmentConfiguration.getV2Api
 
@@ -323,12 +346,13 @@ if include_entertainment:
                     "rtype": "entertainment",
                     "rid": str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment")),
                 }
-                points = [dict(zip(("x", "y", "z"), coordinates[channel])) for channel in channels]
+                # The place the Hue app shows; the channels below stay fixed.
+                place = desk_place(slot)
                 locations.append(
                     {
                         "service": dict(service),
-                        "positions": points,
-                        "position": points[0],
+                        "positions": place,
+                        "position": place[0],
                         "equalization_factor": 1,
                     }
                 )
@@ -478,6 +502,19 @@ entertainment_receiver = EntertainmentReceiver(
 if include_entertainment:
     entertainment_receiver.bind(area)
 restful.entertainmentService = entertainment_receiver.serve
+
+original_build_config = restful.buildConfig
+
+
+def bridge_v2_config():
+    """The full v1 config with the fields a Hue Bridge v2 reports and diyHue leaves
+    out; the Hue app reads them with the bridge's network settings."""
+    result = original_build_config()
+    result.update(analyticsconsent=False, httpblocked=False, starterkitid="")
+    return result
+
+
+restful.buildConfig = bridge_v2_config
 v2restapi.entertainmentService = entertainment_receiver.serve
 
 
@@ -708,16 +745,20 @@ def gradient_pixels(lamp, points):
 def with_gradient_mounting(lamp, result):
     """A gradient light as a real bridge reports it: its pixels, its one gradient
     mode, and its mounting set (the Hue app does not place a gradient light whose
-    mounting is not set). The mounting is fixed, as the stream topology is."""
+    mounting is not set)."""
     gradient = result.get("gradient")
     if not isinstance(gradient, dict):
         return result
     points = gradient.get("points_capable", len(gradient.get("points", [])))
     gradient.update(mode="interpolated_palette", mode_values=["interpolated_palette"],
                     pixel_count=gradient_pixels(lamp, points))
+    archetype = (result.get("metadata") or {}).get("archetype")
     result["content_configuration"] = {
-        "orientation": {"status": "set", "configurable": False, "orientation": "horizontal"},
-        "order": {"status": "set", "configurable": False, "order": "forward"},
+        # A lightstrip behind a screen is associated with it, as on a real bridge.
+        "association": {"association": "screen" if archetype == "hue_lightstrip"
+                        else "not_associated"},
+        "orientation": {"status": "set", "configurable": True, "orientation": "horizontal"},
+        "order": {"status": "set", "configurable": True, "order": "forward"},
     }
     return result
 
@@ -1092,6 +1133,48 @@ def settle_revocation(response):
     return response
 
 
+def placement_answer(description, status):
+    response = jsonify({"errors": [{"description": description}], "data": []})
+    response.status_code = status
+    return response
+
+
+@app.before_request
+def check_desk_placement():
+    """Check the light placement of a desk area update before diyHue takes it."""
+    arguments = request.view_args or {}
+    if (request.method != "PUT" or not desk_services
+            or arguments.get("resource") != "entertainment_configuration"
+            or arguments.get("resourceid") != AREA_ID):
+        return None
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "locations" not in payload:
+        return None
+    try:
+        g.desk_placement = hue_placement.validate(payload["locations"], desk_services)
+    except hue_placement.InvalidPlacement as error:
+        return placement_answer(str(error), 400)
+    return None
+
+
+@app.after_request
+def keep_desk_placement(response):
+    """Keep the placement diyHue accepted (it drops the positions of an update)."""
+    placement = g.pop("desk_placement", None)
+    if placement is None or response.status_code != 200:
+        return response
+    kept = {**desk_placement, **placement}
+    try:
+        hue_placement.save(state, kept)
+    except OSError:
+        return placement_answer("The light placement could not be saved; try again", 503)
+    desk_placement.update(placement)
+    area = config["groups"].get("90")
+    for slot in placement:
+        area.locations[config["lights"][slot]] = desk_place(slot)
+    return response
+
+
 RESOURCE_RULE = "/clip/v2/resource/<string:resource>"
 SINGLE_RESOURCE_RULE = "/clip/v2/resource/<string:resource>/<string:resourceid>"
 
@@ -1129,15 +1212,16 @@ def find_listed_resource(response):
 # Registered last, so it runs first: the log and the capture see the answer sent.
 @app.after_request
 def answer_wifi_connectivity(response):
-    """A wired bridge has no Wi-Fi: list no wifi_connectivity instead of diyHue's
-    'Not Found' without a data list, which the Hue app shows as a failure to fetch
-    the bridge's network settings. An unauthorized request keeps diyHue's answer."""
+    """Answer wifi_connectivity as a Hue Bridge v2 (BSB002) does: it has no Wi-Fi, and
+    the service is unavailable (503). diyHue's 'Not Found' without a data list makes
+    the Hue app fail to fetch the bridge's network settings. An unauthorized request
+    keeps diyHue's answer."""
     if (request.method != "GET" or request.path.rstrip("/") != "/clip/v2/resource/wifi_connectivity"
             or response.status_code != 200):
         return response
-    answer = response.get_json(silent=True)
-    if isinstance(answer, dict) and "data" not in answer:
-        response.set_data(json.dumps({"data": [], "errors": []}))
+    response.status_code = 503
+    response.set_data(json.dumps({"errors": [{"description": "Service Unavailable"}]}))
+    response.mimetype = "application/json"
     return response
 
 

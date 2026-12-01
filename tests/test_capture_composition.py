@@ -69,6 +69,7 @@ class CaptureCompositionTests(unittest.TestCase):
         lights = {slot:SimpleNamespace(id_v2=str(uuid.uuid5(uuid.NAMESPACE_DNS, slot)))
                   for slot in SLOT_CHANNELS}
         ns = {'original_area_api':lambda _:{}, 'GROUP_ID':'area', 'uuid':uuid,
+              'desk_place':lambda _:[{'x':0,'y':0,'z':0}],
               'CAPTURE_POSITIONS':CAPTURE_POSITIONS,'SLOT_CHANNELS':SLOT_CHANNELS,
               'config':{'lights':lights},
               'layout_store':SimpleNamespace(snapshot=lambda:(_ for _ in ()).throw(

@@ -396,6 +396,62 @@ class ResourceIntegrityTests(unittest.TestCase):
                 mounting = light["content_configuration"]
                 self.assertEqual(mounting["order"]["status"], "set")
                 self.assertEqual(mounting["orientation"]["status"], "set")
+                self.assertIn(mounting["association"]["association"],
+                              ("screen", "not_associated"))
+
+    def test_the_area_places_a_gradient_light_by_its_start_and_end(self):
+        # As the Hue app places lights (owner session, 2026-12-01): a gradient light
+        # by two positions, any other at one. With more, the app reports the
+        # gradient lights as not set up.
+        listing = self.listing()
+        gradients = {item["id"].replace("<light:", "<entertainment:")
+                     for item in listing if item["type"] == "light" and "gradient" in item}
+        area = next(item for item in listing if item["type"] == "entertainment_configuration")
+        for location in area["locations"]["service_locations"]:
+            rid = location["service"]["rid"]
+            with self.subTest(service=rid):
+                self.assertEqual(len(location["positions"]), 2 if rid in gradients else 1)
+                self.assertEqual(location["position"], location["positions"][0])
+
+    def test_the_area_keeps_the_placement_the_hue_app_sets(self):
+        area = ("/clip/v2/resource/entertainment_configuration/"
+                "<entertainment_configuration:/groups/90>")
+        start, end = {"x": -0.64, "y": 0.55, "z": -0.77}, {"x": -0.64, "y": 0.55, "z": 0.77}
+        placement = {"locations": {"service_locations": [{
+            "equalization_factor": 1.0, "positions": [start, end],
+            "service": {"rid": "<entertainment:/lights/1>", "rtype": "entertainment"}}]}}
+        wrong = {"locations": {"service_locations": [{
+            "positions": [start, end, start],
+            "service": {"rid": "<entertainment:/lights/1>", "rtype": "entertainment"}}]}}
+        get = {"request": {"method": "GET", "path": area, "headers": self.KEY}}
+        before, kept, refused, after = self.flow("placement", [
+            get,
+            {"request": {"method": "PUT", "path": area, "headers": self.KEY, "body": placement}},
+            {"request": {"method": "PUT", "path": area, "headers": self.KEY, "body": wrong}},
+            get])
+        self.assertEqual(kept["status"], 200)
+        self.assertEqual(refused["status"], 400)
+        shown = after["body"]["data"][0]
+        location = next(row for row in shown["locations"]["service_locations"]
+                        if row["service"]["rid"] == "<entertainment:/lights/1>")
+        self.assertEqual(location["positions"], [start, end])
+        # The stream keeps its channels and their positions.
+        self.assertEqual(shown["channels"], before["body"]["data"][0]["channels"])
+
+    def test_the_network_settings_read_as_on_a_hue_bridge_v2(self):
+        # The Hue app reads them when it opens the bridge settings.
+        config, wifi = self.flow("network-settings", [
+            {"request": {"method": "GET", "path": "/api/<key:1>/config"}},
+            {"request": {"method": "GET", "path": "/clip/v2/resource/wifi_connectivity",
+                         "headers": self.KEY}}])
+        for name, value in (("httpblocked", False), ("analyticsconsent", False),
+                            ("starterkitid", ""), ("dhcp", True), ("proxyaddress", "none"),
+                            ("proxyport", 0)):
+            self.assertEqual(config["body"][name], value, name)
+        for name in ("ipaddress", "netmask", "gateway"):
+            self.assertRegex(config["body"][name], r"^\d+\.\d+\.\d+\.\d+$|^<", name)
+        self.assertEqual(wifi["status"], 503)
+        self.assertEqual(wifi["body"], {"errors": [{"description": "Service Unavailable"}]})
 
 
 if __name__ == "__main__":

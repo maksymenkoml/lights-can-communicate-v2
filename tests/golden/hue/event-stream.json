@@ -362,11 +362,6 @@
        {
         "x": -0.4,
         "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
         "z": 0.4
        }
       ],
@@ -391,11 +386,6 @@
        {
         "x": 0.4,
         "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
         "z": 0.4
        }
       ],
@@ -416,41 +406,6 @@
         "x": -0.4,
         "y": 0.8,
         "z": -0.4
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": -0.2,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.2,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
-        "z": 0
        },
        {
         "x": 0.4,
@@ -631,13 +586,16 @@
    },
    "color_temperature_delta": {},
    "content_configuration": {
+    "association": {
+     "association": "not_associated"
+    },
     "order": {
-     "configurable": false,
+     "configurable": true,
      "order": "forward",
      "status": "set"
     },
     "orientation": {
-     "configurable": false,
+     "configurable": true,
      "orientation": "horizontal",
      "status": "set"
     }
@@ -790,13 +748,16 @@
    },
    "color_temperature_delta": {},
    "content_configuration": {
+    "association": {
+     "association": "not_associated"
+    },
     "order": {
-     "configurable": false,
+     "configurable": true,
      "order": "forward",
      "status": "set"
     },
     "orientation": {
-     "configurable": false,
+     "configurable": true,
      "orientation": "horizontal",
      "status": "set"
     }
@@ -949,13 +910,16 @@
    },
    "color_temperature_delta": {},
    "content_configuration": {
+    "association": {
+     "association": "screen"
+    },
     "order": {
-     "configurable": false,
+     "configurable": true,
      "order": "forward",
      "status": "set"
     },
     "orientation": {
-     "configurable": false,
+     "configurable": true,
      "orientation": "horizontal",
      "status": "set"
     }

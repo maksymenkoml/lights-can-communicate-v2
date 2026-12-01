@@ -209,10 +209,27 @@ only a user with a client key may stream. A contract test checks that every othe
 request of a capture fixture is `supported`, so enforcement never refuses them.
 
 The session showed: the Hue app polls `GET /clip/v2/resource/bridge` every few
-seconds, reads `wifi_connectivity` when it opens the bridge settings (diyHue answers a `Not Found` error without a `data` list and the app shows "Error fetching Bridge network settings"; the gateway answers an empty list, as a wired bridge has no Wi-Fi), and
-stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
+seconds, reads `wifi_connectivity` and `/api/<key>/config` when it opens the bridge
+settings, and stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
 `GET /auth/v1` and starts and stops Sync through the Entertainment area. Every
 write either client sent was already supported.
+
+Where the Hue app shows an error, a real Hue Bridge v2 (BSB002, API 1.78.0) is the
+reference. Its answers, read on 2026-12-01, set what the gateway returns:
+
+- `wifi_connectivity` answers `503` with `{"errors": [{"description": "Service
+  Unavailable"}]}`: a wired bridge has no Wi-Fi. The v1 config also carries
+  `analyticsconsent`, `httpblocked` and `starterkitid`. Without them the app shows
+  "Error fetching Bridge network settings".
+- A gradient light reports `gradient.mode`, `mode_values`, `pixel_count` and a
+  `content_configuration` with a set `order` and `orientation`.
+- An Entertainment area places a gradient light by its start and end (two
+  positions) and any other light at one position. With one position the app says
+  "One or more of your gradient lights aren't set up yet" on Done. diyHue does not
+  keep the positions of an area update; `hue_placement.py` keeps what the app last
+  sent in `state/hue-placement.json`. The positions are only shown: the stream
+  channels and their positions stay as the desk layout fixes them.
+- Every listed resource answers a `GET` by its id.
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role
 (`<light:/lights/3>`, `<entertainment_configuration:/groups/90>`), an id created
