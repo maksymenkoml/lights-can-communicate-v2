@@ -669,7 +669,6 @@ const chipIcons={
 };
 function iconSvg(id){return '<svg viewBox="-7 -7 14 14" aria-hidden="true">'+chipIcons[id]+'</svg>'}
 function knob(kind,x,y,cursor,label){return '<g class="handle'+(drag?.handle===kind?' active':'')+'" data-handle="'+kind+'" style="cursor:'+cursor+'" data-tooltip="'+label+'" aria-label="'+label+'"><circle cx="'+x+'" cy="'+y+'" r="14" fill="transparent"/><circle class="knob" cx="'+x+'" cy="'+y+'" r="5.5"/></g>'}
-function signed(v){return (v>0?'+':v<0?'−':'')+Math.abs(v)+' cm'}
 // ------------------------------------------------------------- camera --
 // The room in front three-quarter view: one-point perspective from a raised eye in front
 // of the room, on the axis through the desk centre (room x 0). The front wall (depth 0)
@@ -826,13 +825,14 @@ function handlesSvg(geo){
   // The gap from the tabletop to the display, both at the screen's depth.
   const mx=cx-mw/2,my=cy-mh/2,gap=monitorGap();
   m.push({axis:'v',x:f.left-12,y1:camera.at(s.x,deskTop(),s.d??0).y,y2:my+mh,text:gap+' cm',edit:'gap',value:gap,leader:mx-4});
-  m.push({axis:'h',x1:500,x2:ax,y:758,text:signed(s.x),edit:'x',value:s.x});
+  // Its left-right distance from the room axis, which it defines the screen axis against.
+  m.push({axis:'h',x1:500,x2:ax,y:758,text:Math.abs(s.x)+' cm',edit:'x',value:Math.abs(s.x)});
   knobs+=knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
  }else if(isCabinet(selected)){
   const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,hx=deskHeightX(f.left,ct);
-  m.push({axis:'h',x1:500,x2:f.x,y:758,text:signed(c.x),edit:'x',value:c.x});
+  m.push({axis:'h',x1:ax,x2:f.x,y:758,text:Math.abs(c.x-s.x)+' cm',edit:'x',value:Math.abs(c.x-s.x)});
   m.push({axis:'h',x1:f.left,x2:f.right,y:786,text:c.width+' cm',edit:'width',value:c.width});
   m.push({axis:'v',x:hx,y1:f.bottom,y2:ct,text:c.height+' cm',edit:'height',value:c.height});
   knobs+=knob('cab-w',f.left,ct+8,'ew-resize','Width')+knob('cab-w',f.right,ct+8,'ew-resize','Width')+knob('cab-h',hx,ct,'ns-resize','Height');
@@ -1620,8 +1620,8 @@ function applyLabelEdit(edit,v){
  if(edit==='gap'){changeField('h',v+monitorHalfCm()+deskTop());return}
  changeField(edit,v);
 }
-// The left-right number of a light or the seat is a distance from the screen axis: an edit
-// keeps the side it is on (right of the axis when it is on it).
+// The left-right number of a light, the seat or a nightstand is a distance from the screen
+// axis: an edit keeps the side it is on (right of the axis when it is on it).
 function alongAxis(l,value){const s=strip().x;return s+(l.x<s?-1:1)*Math.abs(value)}
 function changeField(key,value){
  if(!Number.isFinite(value))return;
@@ -1632,11 +1632,12 @@ function changeField(key,value){
   // The display on the desk rides on the tabletop.
   if(key==='height'&&environment.display){strip().h+=environment.height-previous;clampFixture(strip())}
  }else if(selected==='monitor'){
-  if(key==='inches')environment.inches=clamp(Math.round(value),...DISPLAY_INCHES);else strip()[key]=value;
+  // The left-right number is a distance from the room axis: an edit keeps the side.
+  if(key==='inches')environment.inches=clamp(Math.round(value),...DISPLAY_INCHES);else strip()[key]=key==='x'?(strip().x<0?-1:1)*Math.abs(value):value;
   clampFixture(strip());
  }else if(selected==='seat'&&l){l[key]=key==='x'?alongAxis(l,value):value;clampSeat(l)}
  else if(l?.kind==='cabinet'){
-  keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(value),lo,hi)}});
+  keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
  }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
  recordChange(before);renderScene();renderHistory();
 }

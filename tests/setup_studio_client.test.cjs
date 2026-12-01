@@ -3356,6 +3356,25 @@ test('an edited left-right number keeps the side of the screen axis',async()=>{
  app.run('applyLabelEdit("x",-70)');assert.equal(app.run('environment.seat.x'),-70,'a typed sign is read as a distance');
 });
 
+test('the display and a nightstand show their left-right distance without a sign',async()=>{
+ const layout=flat();layout.furniture.push({id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:0,deep:40});
+ const app=await harness({layout});await app.advance(1000);
+ const label=()=>app.stage.querySelector('.handles [data-edit="x"]');
+ // The display: its distance from the room axis, the side kept on an edit.
+ app.run('select("monitor");strip().x=-40;render()');
+ assert.equal(label().textContent,'40 cm');assert.equal(label().dataset.value,'40','the editor opens with the number shown');
+ app.run('applyLabelEdit("x",50)');assert.equal(app.run('strip().x'),-50,'still left of the room axis');
+ app.run('strip().x=20;render()');assert.equal(label().textContent,'20 cm');
+ app.run('applyLabelEdit("x",30)');assert.equal(app.run('strip().x'),30,'still right of it');
+ // A nightstand: its distance from the screen axis, like a light.
+ app.run('strip().x=-50;select("piece-0000abcd");render()');
+ assert.equal(label().textContent,'250 cm');assert.equal(label().dataset.value,'250');
+ app.run('applyLabelEdit("x",230)');assert.equal(app.run('cabinetOf("piece-0000abcd").x'),180,'still right of the screen axis');
+ app.run('cabinetOf("piece-0000abcd").x=-200;render()');
+ assert.equal(label().textContent,'150 cm');
+ app.run('applyLabelEdit("x",-160)');assert.equal(app.run('cabinetOf("piece-0000abcd").x'),-210,'still left of it; a typed sign is read as a distance');
+});
+
 // ------------------------------------------------------------------ X-ray --
 // play-right under the desk top, 10 cm from the wall (room x 50, behind the desk's front edge).
 function hiddenPlay(){
