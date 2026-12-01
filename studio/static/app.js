@@ -939,19 +939,21 @@ function roomFloorSvg(){
 // The objects of the room, far first. A piece is drawn at its front edge, over what stands
 // under its top; whatever stands on or above a piece's top inside its footprint (a light, the
 // display, the Sync Box) is drawn after the piece; the rest goes by its depth: a light by its
-// base, the chair at the seat. Each item that hides what is drawn before it gives its shapes
-// on the screen (cover), which the X-ray reads.
+// base, the chair at the seat. Among objects raised to the same piece front, the piece comes
+// first and the rest go by their own depth (d), so a light behind the monitor on the desk top
+// is still drawn before it. Each item that hides what is drawn before it gives its shapes on
+// the screen (cover), which the X-ray reads.
 function drawDepth(x,d,h){let k=d;for(const p of [deskPiece(),...(environment.cabinets??[])])if(p&&covers(p,x,d)&&h>=p.height)k=Math.max(k,pieceFront(p));return k}
 function sceneItems(){
  const g=wallGeometry(),s=strip(),items=[];
- for(const c of environment.cabinets??[])items.push({key:pieceFront(c),svg:()=>cabinetSvg(c),cover:()=>cabinetCover(c)});
- if(environment.desk)items.push({key:pieceFront(deskPiece()),svg:()=>deskSvg(g),cover:()=>deskCover(g)});
- if(environment.display)items.push({key:drawDepth(s.x,s.d??0,s.h),svg:()=>displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g)),cover:()=>displayCover(g)});
- if(syncHere())items.push({key:drawDepth(boxX(),boxDepth(),deskTop()),svg:syncBoxSvg,cover:boxCover});
+ for(const c of environment.cabinets??[])items.push({key:pieceFront(c),piece:true,d:pieceBack(c),svg:()=>cabinetSvg(c),cover:()=>cabinetCover(c)});
+ if(environment.desk)items.push({key:pieceFront(deskPiece()),piece:true,d:pieceBack(deskPiece()),svg:()=>deskSvg(g),cover:()=>deskCover(g)});
+ if(environment.display)items.push({key:drawDepth(s.x,s.d??0,s.h),d:s.d??0,svg:()=>displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g)),cover:()=>displayCover(g)});
+ if(syncHere())items.push({key:drawDepth(boxX(),boxDepth(),deskTop()),d:boxDepth(),svg:syncBoxSvg,cover:boxCover});
  // The chair lets the lights behind it show through: it hides none of them.
- if(environment.display)items.push({key:environment.seat.d,svg:seatSvg});
- for(const l of activeLamps())items.push({key:drawDepth(l.x,l.d||0,l.h),lamp:l.id,svg:()=>lampSvg(l)});
- return items.map((item,i)=>({...item,i})).sort((a,b)=>a.key-b.key||a.i-b.i);
+ if(environment.display)items.push({key:environment.seat.d,d:environment.seat.d,svg:seatSvg});
+ for(const l of activeLamps())items.push({key:drawDepth(l.x,l.d||0,l.h),d:l.d||0,lamp:l.id,svg:()=>lampSvg(l)});
+ return items.map((item,i)=>({...item,i})).sort((a,b)=>a.key-b.key||!!b.piece-!!a.piece||a.d-b.d||a.i-b.i);
 }
 function sceneObjectsSvg(){return sceneItems().map(item=>item.svg()).join('')}
 // Screen shapes for the X-ray: a wall-units rectangle drawn at depth d (as camera.depth moves

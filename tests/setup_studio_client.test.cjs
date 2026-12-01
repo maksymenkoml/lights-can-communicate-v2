@@ -3428,3 +3428,18 @@ test('the ghost follows selection dimming',async()=>{
  app.run('cal={mode:"test",lamp:"play-right",reference:"play-left"};paintCalibration()');
  assert.ok(ghost().classList.contains('cal-keep'),'calibration keeps it lit with its light');
 });
+
+test('on the desk top, a light behind the monitor or the Sync Box is drawn before it and shows through',async()=>{
+ const layout=canonical(saved());// the screen 15 cm from the wall, the Sync Box mid-desk (35 cm)
+ Object.assign(layout.devices.find(r=>r.id==='play-center').positionCm,{x:100,height:110,depth:5});// behind the screen
+ Object.assign(layout.devices.find(r=>r.id==='play-right').positionCm,{x:130,height:85,depth:20});// behind the Sync Box
+ const app=await harness({layout});await app.advance(1000);
+ assert.equal(json(app,'[environment.screen.d,boxDepth(),boxX()]').join(),'15,35,30');
+ for(const [id,cover] of [['play-center','.monitor-group'],['play-right','.box-group']]){
+  assert.ok(docIndex(app,app.lamp(id))<docIndex(app,app.$(cover)),id+' is drawn before '+cover);
+  assert.ok(json(app,'occlusion(lamps.find(l=>l.id==="'+id+'"))').hidden>0,id+' is hidden by it');
+  assert.ok(app.stage.querySelector('[data-ghost="'+id+'"]'),id+' has a ghost');
+ }
+ assert.ok(docIndex(app,app.$('.desk-group'))<docIndex(app,app.lamp('play-center')),'the desk is still under them');
+ assert.ok(docIndex(app,app.lamp('hue-monitor'))>docIndex(app,app.$('.monitor-group')),'the strip still wraps the monitor');
+});
