@@ -136,8 +136,12 @@ def fixture_request(g):
         user = next(name for name, user in config["apiUsers"].items()
                     if user.name == "Hue#iPhone")
         response = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}")
+        # The restart waits until the server has sent the answer and closes it.
+        before_close = len(restarts)
+        response.close()
         (state / "response-revoke-indeterminate.json").write_text(json.dumps(
-            {"status": response.status_code, "restarts": len(restarts)}))
+            {"status": response.status_code, "before_close": before_close,
+             "restarts": len(restarts)}))
     elif phase == "pair-lock":
         # A slow pairing body is read before the shared lock, and the lock is free
         # again before the request is logged.
@@ -158,7 +162,17 @@ def fixture_request(g):
         g["revocation_lock"] = Watched()
         before = len(log.read_text().splitlines()) if log.exists() else 0
         client.post("/api/", json={"devicetype": "Hue#iPad"})
-        (state / "pair-lock.json").write_text(json.dumps({"before": before, "seen": seen}))
+        # A pairing body over the limit is refused without the lock; a removal does
+        # not read its body at all.
+        large = client.post("/api/", data=b"{" + b" " * (70 * 1024) + b"}",
+                            content_type="application/json")
+        user = next(name for name, user in config["apiUsers"].items()
+                    if user.name == "Hue#iPhone")
+        client.delete(f"/api/{g['api_key']}/config/whitelist/{user}",
+                      data=b"x" * (70 * 1024), content_type="application/octet-stream")
+        (state / "pair-lock.json").write_text(json.dumps(
+            {"before": before, "seen": seen, "large": [large.status_code, large.get_json()],
+             "users": sorted(user.name for user in config["apiUsers"].values())}))
     elif phase in ("revoke", "revoke-refused"):
         if phase == "revoke-refused":
             def unwritable(*args, **kwargs):
@@ -344,7 +358,7 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.start("seed")
         self.start("revoke-indeterminate")
         result = json.loads((self.state / "response-revoke-indeterminate.json").read_text())
-        self.assertEqual(result, {"status": 503, "restarts": 1})
+        self.assertEqual(result, {"status": 503, "before_close": 0, "restarts": 1})
 
     def test_a_pairing_holds_the_shared_lock_only_after_its_body_is_read(self):
         self.start("seed")
@@ -352,6 +366,15 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         result = json.loads((self.state / "pair-lock.json").read_text())
         self.assertEqual(result["seen"][0], ["acquire", True])
         self.assertEqual(result["seen"][1], ["release", result["before"]])
+        status, body = result["large"]
+        self.assertEqual(status, 413, body)
+        self.assertIsInstance(body, list, body)
+        self.assertEqual(body[0]["error"]["type"], 2)
+        self.assertEqual(result["users"].count("Hue#iPad"), 1)
+        # The large pairing never took the lock; the removal took it without its body.
+        self.assertEqual([item[0] for item in result["seen"]],
+                         ["acquire", "release", "acquire", "release"])
+        self.assertEqual(result["seen"][2], ["acquire", False])
 
     def test_pairing_is_refused_while_the_record_cannot_be_read(self):
         seeded = self.start("seed")

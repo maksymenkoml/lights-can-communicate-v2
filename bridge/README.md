@@ -150,10 +150,11 @@ debounced save, so the gateway first records the removed user in
 keys). A removal is acknowledged only once the record and its folder entry are on
 disk; otherwise the delete is refused (901, 503) and the earlier record is put back
 durably. When that fails too, the disk may hold either record: the delete is refused
-and the gateway restarts, so the start applies the record the disk holds. Pairings
-and removals run one at a time, from the record check to diyHue's answer (a request
-body is read before that, and the request is logged after); when diyHue does not
-carry out a removal, its record is withdrawn. diyHue builds user names from a time-based uuid (Hue
+and the gateway restarts once the answer is sent, so the start applies the record
+the disk holds. Pairings and removals run one at a time, from the record check to
+diyHue's answer; a pairing body (at most 64 KiB, else Hue error 2 with status 413)
+is read before that, a removal's body is not read, and the request is logged after.
+When diyHue does not carry out a removal, its record is withdrawn. diyHue builds user names from a time-based uuid (Hue
 Essentials names from part of one), so the gateway gives diyHue's pairing handler a
 `uuid` that never yields a recorded or existing name, before the user is added.
 While the record cannot be read, pairing is refused with 901 and status 503.

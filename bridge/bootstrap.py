@@ -79,6 +79,7 @@ from stream_diagnostics import StreamDiagnostics  # noqa: E402
 from virtual_lights import default_name, hue_plan, migrated_hue_slots, plan  # noqa: E402
 from virtual_lights import load as load_registry  # noqa: E402
 from virtual_lights import signature as registry_signature  # noqa: E402
+from werkzeug.exceptions import RequestEntityTooLarge  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
 # The owner's time zone comes from the environment (TZ in the project file).
@@ -797,25 +798,27 @@ def refuse_unsupported():
 revocation_lock = threading.Lock()
 
 
+# A pairing body is small ({"devicetype": ..., "generateclientkey": true}).
+PAIRING_BODY_LIMIT = 64 * 1024
+
+
 def take_revocation_lock():
-    # The body is read first: a client that sends it slowly never holds the lock.
-    request.get_data(cache=True)
     revocation_lock.acquire()
     g.revocation_lock = revocation_lock
 
 
-def release_revocation_lock():
+def release_revocation_lock(_error=None):
     lock = g.pop("revocation_lock", None)
     if lock is not None:
         lock.release()
 
 
 def restart_gateway():
-    """Restart after the answer is sent: the disk may hold either revocation record,
-    and the start applies the one it holds (the supervisor starts the gateway again)."""
+    """The disk may hold either revocation record; the start applies the one it holds
+    (the supervisor starts the gateway again). Called once the answer is sent."""
     print("Hue identity: revocation record state unknown; restarting the gateway",
           file=sys.stderr)
-    threading.Timer(1.0, os._exit, args=(75,)).start()
+    os._exit(75)
 
 
 def pairing_name_taken(name):
@@ -833,6 +836,17 @@ def check_pairing():
     """Hold pairings and removals apart, and pair only while the record is readable."""
     if request.method != "POST" or request.path not in ("/api", "/api/"):
         return None
+    # The bounded body is read before the lock: a client that sends it slowly, or
+    # sends too much, never holds the lock.
+    request.max_content_length = PAIRING_BODY_LIMIT
+    try:
+        request.get_data(cache=True)
+    except RequestEntityTooLarge:
+        g.body_refused = True
+        response = jsonify([{"error": {"type": 2, "address": "/",
+                                       "description": "body contains invalid json"}}])
+        response.status_code = 413
+        return response
     take_revocation_lock()
     digests = hue_identity.revoked(state)
     if digests is not None:
@@ -872,7 +886,7 @@ def record_revocation():
         g.revoked_user = user
         return None
     if recorded is None:
-        restart_gateway()
+        g.restart_gateway = True
     response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
                                    "description": "The pairing removal could not be "
                                                   "recorded; try again"}}])
@@ -896,9 +910,7 @@ def hold_scene_power():
     return None
 
 
-@app.teardown_request
-def release_revocation(error=None):
-    release_revocation_lock()
+app.teardown_request(release_revocation_lock)
 
 
 @app.teardown_request
@@ -970,7 +982,8 @@ def record_request(response):
         # A pairing removal names the removed user, which is a key as well.
         if parts[3:5] == ["config", "whitelist"] and len(parts) > 5 and parts[5]:
             parts[5] = "<key>"
-    payload = request.get_json(silent=True)
+    # A body refused as too large is not read again.
+    payload = None if g.get("body_refused") else request.get_json(silent=True)
     # A refused write never reached diyHue: no power or feedback bookkeeping.
     refused = g.get("hue_refused", False)
     if getattr(g, "scene_edited", False) and response.status_code == 200:
@@ -1017,11 +1030,14 @@ def settle_revocation(response):
                 isinstance(item, dict) and "success" in item for item in answer)):
             withdrawn = hue_identity.unrevoke(state, user)
             if withdrawn is None:
-                restart_gateway()
+                g.restart_gateway = True
             elif not withdrawn:
                 print("Hue identity: a removal diyHue refused stays recorded",
                       file=sys.stderr)
     release_revocation_lock()
+    if g.pop("restart_gateway", False):
+        # The server closes the response once it has sent it.
+        response.call_on_close(lambda: restart_gateway())
     return response
 
 
