@@ -204,12 +204,12 @@ Most fixtures are synthetic, built from the recorded request shapes in `evidence
 capture session of 2026-12-01 with the iOS Hue app and the Hue Sync Box 8K. They
 keep the requests the clients sent, each repeated poll once. A step the capture did
 not record but the replay needs is marked `"setup": true`: the scene the app
-recalled is created first, and the Sync Box pairs first with a client key, because
+recalled is created first, the app's light is read after each write, and the Sync Box pairs first with a client key, because
 only a user with a client key may stream. A contract test checks that every other
 request of a capture fixture is `supported`, so enforcement never refuses them.
 
 The session showed: the Hue app polls `GET /clip/v2/resource/bridge` every few
-seconds, reads `wifi_connectivity` (diyHue answers 404 and the app goes on), and
+seconds, reads `wifi_connectivity` (diyHue answers HTTP 200 with a `Not Found` error in the body, and the app goes on), and
 stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
 `GET /auth/v1` and starts and stops Sync through the Entertainment area. Every
 write either client sent was already supported.

@@ -1,5 +1,5 @@
 {
- "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. Repeated polls of the bridge resource and the dimming slider are kept once each.",
+ "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. After each light write the replay reads the light, so an ignored write fails it. Repeated polls of the bridge resource and the dimming slider are kept once each.",
  "flow": "hue-app-session",
  "keys": {
   "<key:1>": "probe"
@@ -2652,6 +2652,167 @@
   },
   {
    "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/light/<light:/lights/1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": false
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
+  },
+  {
+   "request": {
     "body": {
      "on": {
       "on": true
@@ -2675,6 +2836,167 @@
     "mimetype": "application/json",
     "status": 200
    }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/light/<light:/lights/1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 78.74,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
   },
   {
    "request": {
@@ -2704,6 +3026,167 @@
   },
   {
    "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/light/<light:/lights/1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 51.57,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
+  },
+  {
+   "request": {
     "body": {
      "dimming": {
       "brightness": 100.0
@@ -2727,6 +3210,167 @@
     "mimetype": "application/json",
     "status": 200
    }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:1>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/light/<light:/lights/1>"
+   },
+   "response": {
+    "body": {
+     "data": [
+      {
+       "alert": {
+        "action_values": [
+         "breathe"
+        ]
+       },
+       "color": {
+        "gamut": {
+         "blue": {
+          "x": 0.1532,
+          "y": 0.0475
+         },
+         "green": {
+          "x": 0.17,
+          "y": 0.7
+         },
+         "red": {
+          "x": 0.6915,
+          "y": 0.3083
+         }
+        },
+        "gamut_type": "C",
+        "xy": {
+         "x": 0.0,
+         "y": 0.0
+        }
+       },
+       "color_temperature": {
+        "mirek": 461,
+        "mirek_schema": {
+         "mirek_maximum": 500,
+         "mirek_minimum": 153
+        },
+        "mirek_valid": true
+       },
+       "color_temperature_delta": {},
+       "dimming": {
+        "brightness": 100.0,
+        "min_dim_level": 0.1
+       },
+       "dimming_delta": {},
+       "dynamics": {
+        "speed": 0,
+        "speed_valid": false,
+        "status": "none",
+        "status_values": [
+         "none",
+         "dynamic_palette"
+        ]
+       },
+       "effects": {
+        "effect_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect",
+         "candle",
+         "fire"
+        ]
+       },
+       "gradient": {
+        "points": [
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         },
+         {
+          "color": {
+           "xy": {
+            "x": 0.0,
+            "y": 0.0
+           }
+          }
+         }
+        ],
+        "points_capable": 3
+       },
+       "id": "<light:/lights/1>",
+       "id_v1": "/lights/1",
+       "identify": {},
+       "metadata": {
+        "archetype": "hue_signe",
+        "function": "decorative",
+        "name": "Govee Left"
+       },
+       "mode": "normal",
+       "on": {
+        "on": true
+       },
+       "owner": {
+        "rid": "<device:/lights/1>",
+        "rtype": "device"
+       },
+       "powerup": {
+        "configured": true,
+        "dimming": {
+         "mode": "previous"
+        },
+        "on": {
+         "mode": "on",
+         "on": {
+          "on": true
+         }
+        },
+        "preset": "last_on_state"
+       },
+       "product_data": {
+        "function": "mixed"
+       },
+       "service_id": 0,
+       "signaling": {
+        "signal_values": [
+         "no_signal",
+         "on_off"
+        ]
+       },
+       "timed_effects": {
+        "effect_values": [
+         "no_effect"
+        ],
+        "status": "no_effect",
+        "status_values": [
+         "no_effect"
+        ]
+       },
+       "type": "light"
+      }
+     ],
+     "errors": []
+    },
+    "mimetype": "application/json",
+    "status": 200
+   },
+   "setup": true
   },
   {
    "request": {
