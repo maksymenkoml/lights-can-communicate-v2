@@ -585,6 +585,7 @@
    },
    "response": {
     "body": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/login?next=%2F\">/login?next=%2F</a>. If not, click the link.\n",
+    "location": "/login?next=%2F",
     "mimetype": "text/html",
     "status": 302
    }

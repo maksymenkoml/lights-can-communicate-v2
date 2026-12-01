@@ -114,6 +114,9 @@ def replay(g):
             response = client.open(path, method=sent["method"], headers=headers, json=body)
             received = {"status": response.status_code, "mimetype": response.mimetype,
                         "body": body_of(response)}
+            # A client follows a redirect by its header, not by the page body.
+            if "Location" in response.headers:
+                received["location"] = response.headers["Location"]
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         normalizer.add_private(user.name for user in config["apiUsers"].values())

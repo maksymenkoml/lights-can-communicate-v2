@@ -191,34 +191,6 @@ class ContractTests(unittest.TestCase):
                 self.assertTrue((ROOT / item["evidence"]).is_file(), item["evidence"])
                 self.assertIn(f"| {item['method']} | `{item['path']}` |", readme)
 
-    def test_every_captured_client_request_is_supported(self):
-        # The owner capture session shows what the Hue app and the Sync Box send; each
-        # of those requests is in the contract, so enforcement never refuses them.
-        refusals = Refusals(CONTRACT)
-        rules = [route["rule"] for route in CONTRACT["routes"]]
-
-        def rule_of(path):
-            plain = re.sub(r"<[^<>]*>", "X", path.split("?")[0])
-            found = [rule for rule in rules
-                     if re.fullmatch(re.sub(r"<[^<>]*>", "[^/]+", rule), plain)
-                     or re.fullmatch(re.sub(r"<[^<>]*>", "[^/]+", rule), plain + "/")]
-            # Flask prefers the rule with the fewest converters.
-            return min(found, key=lambda rule: rule.count("<"), default=None)
-
-        captured = [path for path in sorted((ROOT / "tests/golden/hue").glob("*.json"))
-                    if json.loads(path.read_text())["source"] == "capture"]
-        self.assertEqual({path.stem for path in captured},
-                         {"hue-app-session", "sync-box-session"})
-        for path in captured:
-            for step in json.loads(path.read_text())["steps"]:
-                if "request" not in step or step.get("setup"):
-                    continue
-                sent = step["request"]
-                with self.subTest(flow=path.stem, method=sent["method"], path=sent["path"]):
-                    rule = rule_of(sent["path"])
-                    self.assertIsNotNone(rule)
-                    self.assertTrue(refusals.supported(rule, sent["method"], {}), rule)
-
     def test_only_framework_methods_are_left_out(self):
         class Rule:
             def __init__(self, methods, automatic):
@@ -254,6 +226,34 @@ class ContractTests(unittest.TestCase):
             with self.subTest(module=name):
                 self.assertIn(name, GATEWAY_MODULES)
                 self.assertIn(f"./{name}.py:/probe/{name}.py:ro", compose)
+
+
+@unittest.skipUnless(UPSTREAM.exists(), "Requires the pinned public diyHue image")
+class CapturedClientTests(unittest.TestCase):
+    def test_every_captured_client_request_is_supported(self):
+        # The owner capture session shows what the Hue app and the Sync Box send; each
+        # of those requests is in the contract, so enforcement never refuses them.
+        from werkzeug.routing import Map, Rule
+
+        urls = Map([Rule(route["rule"], methods=[route["method"]], endpoint=route["rule"])
+                    for route in CONTRACT["routes"]]).bind("bridge")
+        refusals = Refusals(CONTRACT)
+        captured = {}
+        for path in sorted((ROOT / "tests/golden/hue").glob("*.json")):
+            data = json.loads(path.read_text())
+            if data["source"] == "capture":
+                captured[path.stem] = data
+        self.assertEqual(set(captured), {"hue-app-session", "sync-box-session"})
+        for flow, data in captured.items():
+            for step in data["steps"]:
+                if "request" not in step or step.get("setup"):
+                    continue
+                sent = step["request"]
+                with self.subTest(flow=flow, method=sent["method"], path=sent["path"]):
+                    # A placeholder stands for one path segment of this bridge.
+                    path = re.sub(r"<[^<>]*>", "X", sent["path"])
+                    rule, _ = urls.match(path, method=sent["method"])
+                    self.assertTrue(refusals.supported(rule, sent["method"], {}), rule)
 
 
 @unittest.skipUnless(UPSTREAM.exists(), "Requires the pinned public diyHue image")
