@@ -1373,13 +1373,28 @@ let stageView=null,viewKept=false,viewRun=null,viewFrame=0,pan=null,pinch=null;
 let press={empty:false,lamp:undefined};
 const touches=new Map();
 // The whole room: the wall to the ceiling, the floor to the room's front across its width and
-// both side walls, with a margin, widened to the stage's shape so that 1x fills the stage.
+// both side walls, and every object as drawn (a piece can reach past a side wall, its handles
+// with it), with a margin, widened to the stage's shape so that 1x fills the stage. A view never
+// leaves it, so every handle can be panned to. It holds still while something is dragged.
+function sceneCorners(){
+ const pts=[];
+ for(const p of [deskPiece(),...(environment.cabinets??[])].filter(Boolean))for(const side of [-1,1])for(const d of [pieceBack(p),pieceFront(p)])for(const h of [0,p.height])pts.push(camera.at(p.x+side*p.width/2,h,d));
+ for(const l of activeLamps()){const f=lampFrame(l);pts.push({x:f.left,y:f.top},{x:f.right,y:f.bottom})}
+ if(environment.display){
+  const g=sceneGeometry(),s=environment.seat,ring=camera.floorRadii(SEAT_RING_CM,s.d),foot=camera.at(s.x,0,s.d);
+  pts.push({x:g.cx-g.mw/2,y:g.cy-g.mh/2},{x:g.cx+g.mw/2,y:g.cy+g.mh/2},{x:foot.x-ring.rx,y:foot.y+ring.ry},{x:foot.x+ring.rx,y:camera.at(s.x,s.h,s.d).y});
+ }
+ return pts;
+}
 function roomBox(){
+ if(drag?.room)return drag.room;
  const pad=30,front=[camera.at(-X_LIMIT,0,ROOM_DEPTH),camera.at(X_LIMIT,0,ROOM_DEPTH)],top=Math.min(camera.at(0,ROOM_HEIGHT,0).y,camera.at(0,ROOM_HEIGHT,ROOM_DEPTH).y);
- const box={x:front[0].x-pad,y:top-pad,w:front[1].x-front[0].x+2*pad,h:front[0].y-top+2*pad};
+ const pts=sceneCorners(),x0=Math.min(front[0].x,...pts.map(p=>p.x))-pad,x1=Math.max(front[1].x,...pts.map(p=>p.x))+pad,y0=Math.min(top,...pts.map(p=>p.y))-pad,y1=Math.max(front[0].y,...pts.map(p=>p.y))+pad;
+ const box={x:x0,y:y0,w:x1-x0,h:y1-y0};
  const r=$('#stage').getBoundingClientRect(),ratio=r.width>0&&r.height>0?r.width/r.height:0;
  if(ratio&&box.w/box.h<ratio){const w=box.h*ratio;box.x-=(w-box.w)/2;box.w=w}
  else if(ratio){const h=box.w/ratio;box.y-=(h-box.h)/2;box.h=h}
+ if(drag)drag.room=box;
  return box;
 }
 // The desk view fits every object where it is drawn, from the highest top to the floor in
@@ -2100,7 +2115,7 @@ if(typeof ResizeObserver==='function')new ResizeObserver(()=>{updateStageViewpor
 // A double click on a lamp opens its card; on empty space it shows the whole room or the desk.
 $('#stage').addEventListener('dblclick',e=>{
  if(press.empty&&!e.target.closest('[data-lamp],[data-ghost],[data-select],[data-handle],[data-edit],.obj-chip')){if(!pendingDevice)zoomAction('whole');return}
- const id=lampIdOf(e.target)||press.lamp;if(!id||cal||menuOpen)return;
+ const id=pressedLamp(e)||press.lamp;if(!id||cal||menuOpen)return;
  requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
 });
 
@@ -2860,7 +2875,22 @@ const stage=$('#stage');
 // A light is pressed on its drawing or on its X-ray ghost.
 const LAMP_NODES='[data-lamp],[data-ghost]';
 function lampIdOf(target){const n=target?.closest?.(LAMP_NODES);return n?n.dataset.lamp||n.dataset.ghost:undefined}
-document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:lampIdOf(e.target)}},true);
+// The ghosts lie over every object, so a press on a ghost goes to what is drawn on top at
+// that point: a light in front of what hides the ghost takes it; where furniture alone
+// covers the ghost, the ghost's light does. (A strip that wraps the display is pressed on
+// its own outline, so it never takes a ghost's press.)
+function frontLamp(id,{x,y}){
+ let top=id;
+ for(const item of sceneItems()){
+  if(item.lamp){
+   const l=lamps.find(l=>l.id===item.lamp);if(!l||l.form==='strip')continue;
+   const f=lampFrame(l);if(x>=f.left&&x<=f.right&&y>=f.top&&y<=f.bottom)top=l.id;
+  }else if(item.cover?.().some(q=>insidePolygon([x,y],q)))top=id;
+ }
+ return top;
+}
+function pressedLamp(e){const n=e.target?.closest?.(LAMP_NODES);return !n?undefined:n.dataset.lamp||frontLamp(n.dataset.ghost,point(e))}
+document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:pressedLamp(e)}},true);
 stage.addEventListener('click',e=>{
  const mark=e.target.closest('.health-badge.switch-on');
  if(!mark||(e.button??0)!==0)return;
@@ -2933,7 +2963,7 @@ stage.addEventListener('pointerdown',e=>{
  const node=e.target.closest(LAMP_NODES)||e.target.closest('[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group');
  if(!node){if(e.target.closest('[data-select]'))return;startPan(e,true);return}
  const card=boxCard==='info';
- selected=node.dataset.select||node.dataset.lamp||node.dataset.ghost;
+ selected=node.dataset.select||pressedLamp(e);
  const l=movableFixture();if(!l)return;
  drag={start:point(e),...dragFrame(l),x:l.x,d:depthOf(l),h:l.h,before:snapshot(),moved:false,card};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);renderInspector();renderList();
  stage.querySelectorAll('[data-lamp],[data-ghost],[data-select="monitor"],[data-select="box"],[data-select="desk"],[data-select="seat"],.cabinet-group').forEach(n=>n.classList.toggle('chosen',(n.dataset.lamp||n.dataset.ghost)===selected||n.dataset.select===selected));
@@ -3009,7 +3039,7 @@ stage.addEventListener('pointermove',event=>{if(pendingDevice)paintPlacementGhos
 stage.addEventListener('pointermove',e=>{
  if(drag||pan||pinch){if(hoverKey)showHover(null);return}
  const node=e.target.closest('#stage [data-lamp],#stage [data-ghost],#stage [data-select]');
- const key=node?(node.dataset.lamp||node.dataset.ghost||node.dataset.select):null;
+ const key=node?(node.dataset.ghost?pressedLamp(e):node.dataset.lamp||node.dataset.select):null;
  if(key!==hoverKey||(key&&!stage.querySelector('#hover-tag')&&key!==selected))showHover(key);
 });
 stage.addEventListener('pointerleave',()=>showHover(null));

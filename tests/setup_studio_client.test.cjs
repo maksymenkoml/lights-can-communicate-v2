@@ -3483,6 +3483,25 @@ test('dragging the ghost moves the light',async()=>{
  assert.equal(app.run('past.length'),0);
 });
 
+test('a light in front of the desk takes a press over a ghost behind it',async()=>{
+ // play-right under the desk top has a ghost over the desk; play-left stands in front of the
+ // desk, over part of that ghost.
+ const layout=hiddenPlay();
+ Object.assign(layout.devices.find(r=>r.id==='play-left').positionCm,{x:175,height:85,depth:75});
+ const app=await harness({layout});await app.advance(1000);
+ const ghost=app.stage.querySelector('[data-ghost="play-right"]');assert.ok(ghost,'a ghost');
+ assert.ok(docIndex(app,app.lamp('play-left'))>docIndex(app,app.$('.desk-group')),'play-left is drawn over the desk');
+ const front=json(app,'lampFrame(lamps.find(l=>l.id==="play-left"))'),back=json(app,'lampFrame(lamps.find(l=>l.id==="play-right"))');
+ const polygons=json(app,'occlusion(lamps.find(l=>l.id==="play-right")).polygons');
+ const both={x:(front.left+back.right)/2,y:back.y},alone={x:(back.left+front.left)/2,y:back.y};
+ assert.ok(both.x>front.left&&both.x<back.right&&alone.x<front.left&&alone.x>back.left,'the lights overlap');
+ for(const q of [both,alone])assert.ok(polygons.some(poly=>inside([q.x,q.y],poly)),'the desk hides the ghost there');
+ const press=async q=>{app.run('deselect()');await app.advance(100);app.dispatch(app.stage.querySelector('[data-ghost="play-right"] .hit'),'pointerdown',{clientX:q.x,clientY:q.y});const chosen=app.run('selected');app.dispatch(app.stage,'pointerup');await app.settle();return chosen};
+ assert.equal(await press(both),'play-left','the light in front wins where it covers the ghost');
+ assert.equal(await press(alone),'play-right','where only the desk covers it the ghost still takes the press');
+ assert.deepEqual(lampAt(app,'play-right'),{x:50,h:70,d:10},'nothing moved');
+});
+
 test('the ghost follows selection dimming',async()=>{
  const app=await harness({layout:hiddenPlay()});await app.advance(1000);
  const ghost=()=>app.stage.querySelector('[data-ghost="play-right"]');
@@ -3546,6 +3565,28 @@ const zoom=app=>app.run('stageView.z');
 const inView=(box,x,y)=>x>=box.x-1e-6&&x<=box.x+box.w+1e-6&&y>=box.y-1e-6&&y<=box.y+box.h+1e-6;
 // The whole room: the floor to its front (300 cm deep) across its width and the wall to the ceiling.
 function roomCorners(app){return [at(app,-300,0,300),at(app,300,0,300),at(app,-300,300,0),at(app,300,300,0),at(app,-300,300,300),at(app,300,300,300)]}
+
+test('every handle of a piece at the room edge can be brought into view on a narrow stage',async()=>{
+ // The widest nightstand at the right edge of the room, at the front: its front-right
+ // corner reaches past the room's side wall.
+ const layout=canonical(saved());
+ layout.furniture=[...layout.furniture,{id:'piece-0000abcd',kind:'cabinet',x:400,width:300,height:80,depth:220,deep:80}];
+ const app=await harness({layout});
+ app.stage.getBoundingClientRect=()=>({left:0,top:0,right:390,bottom:800,width:390,height:800});
+ await app.advance(1000);
+ app.run('select("piece-0000abcd")');await app.advance(300);
+ const knobs=()=>[...app.stage.querySelectorAll('.handles [data-handle] .knob')].map(n=>({handle:n.parentNode.dataset.handle,x:+n.getAttribute('cx'),y:+n.getAttribute('cy')}));
+ assert.ok(knobs().some(k=>k.handle==='cab-deep'),'the depth handle at the front-right corner');
+ // A view stays inside the room box, so a handle in it can be panned to at any zoom.
+ const room=json(app,'roomBox()');
+ for(const k of knobs())assert.ok(inView(room,k.x,k.y),k.handle+' at '+k.x+' '+k.y+' is inside the room box');
+ for(const z of [1,4]){
+  for(const k of knobs()){
+   app.run('setView({z:'+z+',cx:'+k.x+',cy:'+k.y+'},true)');await app.advance(50);
+   assert.ok(inView(viewBox(app),k.x,k.y),k.handle+' in view at '+z+'x');
+  }
+ }
+});
 
 test('the page opens zoomed on the desk',async()=>{
  const app=await harness();await app.advance(1000);
