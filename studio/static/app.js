@@ -1293,6 +1293,9 @@ function animateRays(prev){
 // view is the owner's: edits and layouts saved elsewhere keep it.
 const ZOOM_MIN=1,ZOOM_MAX=4,ZOOM_STEP=1.4,ZOOM_MS=200,CLICK_SLOP_PX=4;
 let stageView=null,viewKept=false,viewRun=null,viewFrame=0,pan=null,pinch=null;
+// The last press on the stage: on empty space or not, and the light under it. A press on a
+// light redraws the stage, so the browser may send the double click to the stage itself.
+let press={empty:false,lamp:undefined};
 const touches=new Map();
 // The whole room: the wall to the ceiling, the floor to the room's front across its width and
 // both side walls, with a margin, widened to the stage's shape so that 1x fills the stage.
@@ -1368,7 +1371,7 @@ function zoomKey(e){
 }
 // A press on empty space pans once the pointer moves more than 4 px; a shorter move is a click.
 function startPan(e,deselects){
- viewRun=null;pan={id:e.pointerId,x:e.clientX,y:e.clientY,from:{...stageView},unit:stageUnit(),moved:false,deselects};
+ press.empty=true;viewRun=null;pan={id:e.pointerId,x:e.clientX,y:e.clientY,from:{...stageView},unit:stageUnit(),moved:false,deselects};
  stage.setPointerCapture?.(e.pointerId);stage.focus({preventScroll:true});
 }
 function movePan(e){
@@ -2020,8 +2023,8 @@ function rescaleLabels(tolerance=.01){if(!drag&&Math.abs(stageUnit()/labelUnit-1
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>{updateStageViewport();rescaleLabels();placeOpenMenu()}).observe($('#stage'));
 // A double click on a lamp opens its card; on empty space it shows the whole room or the desk.
 $('#stage').addEventListener('dblclick',e=>{
- if(!e.target.closest('[data-lamp],[data-ghost],[data-select],[data-handle],[data-edit],.obj-chip')){if(!pendingDevice)zoomAction('whole');return}
- const id=lampIdOf(e.target);if(!id||cal||menuOpen)return;
+ if(press.empty&&!e.target.closest('[data-lamp],[data-ghost],[data-select],[data-handle],[data-edit],.obj-chip')){if(!pendingDevice)zoomAction('whole');return}
+ const id=lampIdOf(e.target)||press.lamp;if(!id||cal||menuOpen)return;
  requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
 });
 
@@ -2767,7 +2770,7 @@ const stage=$('#stage');
 // A light is pressed on its drawing or on its X-ray ghost.
 const LAMP_NODES='[data-lamp],[data-ghost]';
 function lampIdOf(target){const n=target?.closest?.(LAMP_NODES);return n?n.dataset.lamp||n.dataset.ghost:undefined}
-document.addEventListener('pointerdown',()=>{skipClick=false},true);
+document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:lampIdOf(e.target)}},true);
 stage.addEventListener('click',e=>{
  const mark=e.target.closest('.health-badge.switch-on');
  if(!mark||(e.button??0)!==0)return;

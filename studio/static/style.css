@@ -470,7 +470,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 
 /* Sync bar at the bottom centre: the Sync status and Start/Stop. The bar keeps its size;
    messages and the card (box details, connect steps) pop up above it on their own. */
-.sync-bar{position:absolute;left:0;right:0;bottom:25px;margin:0 auto;width:max-content;max-width:calc(100% - 24px);z-index:6;padding:7px!important}
+/* Above the zoom group: at phone width the open Sync card reaches under it. */
+.sync-bar{position:absolute;left:0;right:0;bottom:25px;margin:0 auto;width:max-content;max-width:calc(100% - 24px);z-index:7;padding:7px!important}
 
 .sync-pop{position:absolute;left:50%;translate:-50% 0;bottom:calc(100% + 8px);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .sync-pop>*{pointer-events:auto}

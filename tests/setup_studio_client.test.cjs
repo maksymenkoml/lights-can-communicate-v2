@@ -3582,15 +3582,42 @@ test('keys + − 0 work when the stage has focus',async()=>{
 
 test('double-click on empty space toggles the whole room and the desk',async()=>{
  const app=await harness();await app.advance(1000);
- const z0=zoom(app);
- app.dispatch(app.stage,'dblclick');await app.advance(300);
+ const z0=zoom(app),dbl=async()=>{for(let i=0;i<2;i++)await app.click(app.stage);app.dispatch(app.stage,'dblclick');await app.advance(300)};
+ await dbl();
  assert.equal(zoom(app),1,'the whole room');
- app.dispatch(app.stage,'dblclick');await app.advance(300);
+ await dbl();
  assert.ok(Math.abs(zoom(app)-z0)<1e-9,'the desk');
  app.run('select("play-left")');
  app.dispatch(app.lamp('play-left'),'dblclick');await app.advance(300);
  assert.ok(Math.abs(zoom(app)-z0)<1e-9,'a double click on a light opens its card, the view stays');
  assert.equal(app.$('#object-menu').hidden,false);
+});
+
+test('a double click on a light keeps the view when the browser sends it to the stage',async()=>{
+ // A press on a light redraws the stage under pointer capture, so the clicks and the double
+ // click reach the stage itself.
+ const app=await harness();await app.advance(1000);
+ const z0=zoom(app),p=at(app,-30,40,20);
+ for(let i=0;i<2;i++){
+  app.dispatch(app.lamp('play-left').querySelector('.hit'),'pointerdown',{clientX:p.x,clientY:p.y});
+  app.dispatch(app.stage,'pointerup',{clientX:p.x,clientY:p.y});app.dispatch(app.stage,'click');await app.settle();
+ }
+ app.dispatch(app.stage,'dblclick');await app.advance(300);
+ assert.ok(Math.abs(zoom(app)-z0)<1e-9,'the view stays');
+ assert.equal(app.run('selected'),'play-left');
+ assert.equal(app.$('#object-menu').hidden,false,'the light opens its card');
+ // A press on empty space, then a double click on the stage, shows the whole room.
+ await app.press(app.document.body,'Escape');await app.advance(300);
+ for(let i=0;i<2;i++){app.dispatch(app.stage,'pointerdown',{clientX:10,clientY:10});app.dispatch(app.stage,'pointerup',{clientX:10,clientY:10});app.dispatch(app.stage,'click');await app.settle()}
+ app.dispatch(app.stage,'dblclick');await app.advance(300);
+ assert.equal(zoom(app),1);
+});
+
+test('the open Sync card stays above the zoom buttons',()=>{
+ const css=fs.readFileSync(path.join(STATIC,'style.css'),'utf8');
+ const z=sel=>+css.match(new RegExp('(?:^|\\n)'+sel.replace('.','\\.')+'\\{[^}]*z-index:(\\d+)'))[1];
+ assert.ok(z('.sync-bar')>z('.zoom'),'the Sync bar and its card are above the zoom group');
+ assert.ok(z('.sync-bar')<z('.lamp-panel'),'and under the panels');
 });
 
 test('a followed layout keeps the pan and zoom',async()=>{
