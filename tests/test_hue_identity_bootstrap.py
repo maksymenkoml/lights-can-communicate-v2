@@ -135,6 +135,12 @@ def fixture_request(g):
         g["hue_identity"].revoke = lambda state_folder, user: None
         user = next(name for name, user in config["apiUsers"].items()
                     if user.name == "Hue#iPhone")
+        # The request log on the same disk fails too: Flask answers with an error
+        # response instead, and the restart still follows it.
+        log = state / "requests.jsonl"
+        if log.exists():
+            log.rename(state / "requests.jsonl.kept")
+        log.mkdir()
         response = client.delete(f"/api/{g['api_key']}/config/whitelist/{user}")
         # The restart waits until the server has sent the answer and closes it.
         before_close = len(restarts)
@@ -142,6 +148,18 @@ def fixture_request(g):
         (state / "response-revoke-indeterminate.json").write_text(json.dumps(
             {"status": response.status_code, "before_close": before_close,
              "restarts": len(restarts)}))
+    elif phase == "pair-chunked":
+        # A chunked body without Content-Length whose first 64 KiB are a valid pairing.
+        import io
+        config["config"]["linkbutton"]["lastlinkbuttonpushed"] = time.time()
+        valid = json.dumps({"devicetype": "Hue#Chunked"}).encode()
+        body = valid + b" " * (64 * 1024 - len(valid)) + b"garbage"
+        response = client.open("/api/", method="POST", input_stream=io.BytesIO(body),
+                               content_type="application/json",
+                               environ_overrides={"wsgi.input_terminated": True})
+        (state / "pair-chunked.json").write_text(json.dumps(
+            {"status": response.status_code, "body": response.get_json(silent=True),
+             "users": sorted(user.name for user in config["apiUsers"].values())}))
     elif phase == "pair-lock":
         # A slow pairing body is read before the shared lock, and the lock is free
         # again before the request is logged.
@@ -358,7 +376,8 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.start("seed")
         self.start("revoke-indeterminate")
         result = json.loads((self.state / "response-revoke-indeterminate.json").read_text())
-        self.assertEqual(result, {"status": 503, "before_close": 0, "restarts": 1})
+        # The failed request log turns the 503 into Flask's 500; the restart follows.
+        self.assertEqual(result, {"status": 500, "before_close": 0, "restarts": 1})
 
     def test_a_pairing_holds_the_shared_lock_only_after_its_body_is_read(self):
         self.start("seed")
@@ -375,6 +394,13 @@ class IdentitySnapshotBootstrapTests(unittest.TestCase):
         self.assertEqual([item[0] for item in result["seen"]],
                          ["acquire", "release", "acquire", "release"])
         self.assertEqual(result["seen"][2], ["acquire", False])
+
+    def test_a_chunked_pairing_body_over_the_limit_is_refused_whole(self):
+        self.start("seed")
+        self.start("pair-chunked")
+        result = json.loads((self.state / "pair-chunked.json").read_text())
+        self.assertEqual(result["status"], 413, result["body"])
+        self.assertNotIn("Hue#Chunked", result["users"])
 
     def test_pairing_is_refused_while_the_record_cannot_be_read(self):
         seeded = self.start("seed")

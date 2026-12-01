@@ -81,6 +81,7 @@ from virtual_lights import load as load_registry  # noqa: E402
 from virtual_lights import signature as registry_signature  # noqa: E402
 from werkzeug.exceptions import RequestEntityTooLarge  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
+from werkzeug.wsgi import ClosingIterator  # noqa: E402
 
 # The owner's time zone comes from the environment (TZ in the project file).
 timezone = os.environ.get("TZ") or "Etc/UTC"
@@ -821,6 +822,27 @@ def restart_gateway():
     os._exit(75)
 
 
+RESTART_KEY = "lights_can_communicate_v2.restart_gateway"
+
+
+def request_restart():
+    # In the WSGI environment, not on a response: Flask may replace the response
+    # (an error in a later hook), the environment stays with the request.
+    request.environ[RESTART_KEY] = True
+
+
+def restart_after_response(wsgi_app):
+    """Restart the gateway once the final answer of a request that asked for it has
+    been sent and closed by the server, whatever response Flask sent."""
+    def application(environ, start_response):
+        return ClosingIterator(wsgi_app(environ, start_response),
+                               lambda: environ.get(RESTART_KEY) and restart_gateway())
+    return application
+
+
+app.wsgi_app = restart_after_response(app.wsgi_app)
+
+
 def pairing_name_taken(name):
     digests = g.get("pairing_digests") if has_request_context() else None
     return name in config["apiUsers"] or (digests is not None
@@ -886,7 +908,7 @@ def record_revocation():
         g.revoked_user = user
         return None
     if recorded is None:
-        g.restart_gateway = True
+        request_restart()
     response = jsonify([{"error": {"type": 901, "address": "/config/whitelist",
                                    "description": "The pairing removal could not be "
                                                   "recorded; try again"}}])
@@ -1030,14 +1052,11 @@ def settle_revocation(response):
                 isinstance(item, dict) and "success" in item for item in answer)):
             withdrawn = hue_identity.unrevoke(state, user)
             if withdrawn is None:
-                g.restart_gateway = True
+                request_restart()
             elif not withdrawn:
                 print("Hue identity: a removal diyHue refused stays recorded",
                       file=sys.stderr)
     release_revocation_lock()
-    if g.pop("restart_gateway", False):
-        # The server closes the response once it has sent it.
-        response.call_on_close(lambda: restart_gateway())
     return response
 
 
