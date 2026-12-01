@@ -1135,7 +1135,8 @@ function paintTitle(){
 function paintEmptyRoom(){$('#empty-room').hidden=activeLamps().length>0}
 
 // Light from the lights sits behind every object: on the wall in one layer over the wall
-// (#wash-layer), on the floor in one layer over the floor (#floor-light). A light's wall
+// (#wash-layer), on the floor in one layer over the floor (#floor-light), and the glow
+// round each lens where the light is drawn (#lens-glow, over the floor light). A light's wall
 // light is on the wall behind it, and a light farther from the wall makes a larger, softer
 // pool there: the radius grows by 1 + depth/150 and the strength falls by as much.
 const washSpread=l=>1+(l.d||0)/150;
@@ -1148,7 +1149,12 @@ function poolSvg(l){
  return '<ellipse class="render-pool" rx="'+num(r)+'" ry="'+num(r)+'" opacity="'+num(strength)+'"/>';
 }
 const washFor=w=>lamps.find(l=>l.id===w.dataset.washFor);
-function placeWash(w,l){setAttr(w,'transform',w.classList.contains('lamp-pool')?poolTransform(l):washTransform(l));if(!w.classList.contains('lamp-pool'))w.dataset.soft=String(num(1/washSpread(l)))}
+// A lens glow stays on the lens: it has the light's own transform and full strength.
+function placeWash(w,l){
+ const kind=['lamp-pool','lamp-glow'].find(c=>w.classList.contains(c));
+ setAttr(w,'transform',kind==='lamp-pool'?poolTransform(l):kind==='lamp-glow'?lampTransform(l):washTransform(l));
+ if(!kind)w.dataset.soft=String(num(1/washSpread(l)));
+}
 function syncWashes(){
  const stage=$('#stage');
  stage.querySelectorAll('[data-wash-for]').forEach(w=>{
@@ -1164,25 +1170,27 @@ function paintWash(w,lamp){
 }
 function layerWashes(){
  const stage=$('#stage'),NS='http://www.w3.org/2000/svg';
- stage.querySelector('#wash-layer')?.remove();stage.querySelector('#floor-light')?.remove();
+ for(const id of ['#wash-layer','#floor-light','#lens-glow'])stage.querySelector(id)?.remove();
  const layer=document.createElementNS(NS,'g');layer.id='wash-layer';layer.setAttribute('pointer-events','none');
  const floor=document.createElementNS(NS,'g');floor.id='floor-light';floor.setAttribute('pointer-events','none');
  const wall=stage.querySelector('#room-wall')||stage.querySelector(':scope > defs');if(wall)wall.after(layer);else stage.prepend(layer);
  const ground=stage.querySelector('#room-floor');if(ground)ground.after(floor);else layer.after(floor);
+ const glows=document.createElementNS(NS,'g');glows.id='lens-glow';glows.setAttribute('pointer-events','none');floor.after(glows);
  stage.querySelectorAll('.lamp[data-lamp]').forEach(n=>{
   const lit=n.querySelector('[data-beam]'),wash=lit?.querySelector(':scope > g[data-sync-power]'),l=lamps.find(l=>l.id===n.dataset.lamp);if(!wash||!l)return;
   const tint=g=>{g.style.setProperty('--beam',lit.style.getPropertyValue('--beam'));g.style.setProperty('--wash-boost',lit.style.getPropertyValue('--wash-boost'));g.style.opacity=n.style.opacity};
   const w=document.createElementNS(NS,'g');w.setAttribute('class','lamp lamp-wash');w.dataset.washFor=n.dataset.lamp;tint(w);
   wash.removeAttribute('data-sync-power');w.append(wash);
   const lens=lit.querySelector(':scope > g[data-sync-power]'),blooms=lens?[...lens.querySelectorAll('.render-bloom')]:[];
-  if(blooms.length){const glow=document.createElementNS(NS,'g');glow.setAttribute('opacity',lens.getAttribute('opacity'));
-   blooms.forEach(b=>{const parent=b.parentNode;if(parent!==lens&&parent.getAttribute('transform')){const t=document.createElementNS(NS,'g');t.setAttribute('transform',parent.getAttribute('transform'));t.append(b);glow.append(t)}else glow.append(b)});
-   w.append(glow)}
   placeWash(w,l);paintWash(w,n);layer.append(w);
+  if(blooms.length){const g=document.createElementNS(NS,'g');g.setAttribute('class','lamp lamp-glow');g.dataset.washFor=n.dataset.lamp;tint(g);
+   const glow=document.createElementNS(NS,'g');glow.setAttribute('opacity',lens.getAttribute('opacity'));
+   blooms.forEach(b=>{const parent=b.parentNode;if(parent!==lens&&parent.getAttribute('transform')){const t=document.createElementNS(NS,'g');t.setAttribute('transform',parent.getAttribute('transform'));t.append(b);glow.append(t)}else glow.append(b)});
+   g.append(glow);placeWash(g,l);paintWash(g,n);glows.append(g)}
   const pool=document.createElementNS(NS,'g');pool.setAttribute('class','lamp lamp-pool');pool.dataset.washFor=n.dataset.lamp;tint(pool);
   pool.innerHTML='<g>'+poolSvg(l)+'</g>';placeWash(pool,l);paintWash(pool,n);floor.append(pool);
  });
- requestAnimationFrame(()=>requestAnimationFrame(()=>stage.querySelectorAll('#wash-layer [data-wash-for],#floor-light [data-wash-for]').forEach(w=>{if(focusState.has(w.dataset.washFor))w.style.opacity=focusState.get(w.dataset.washFor)})));
+ requestAnimationFrame(()=>requestAnimationFrame(()=>stage.querySelectorAll('[data-wash-for]').forEach(w=>{if(focusState.has(w.dataset.washFor))w.style.opacity=focusState.get(w.dataset.washFor)})));
  maskWashes();
 }
 // In Sync a floor lamp lights the wall only next to its lit zones.
@@ -1198,7 +1206,7 @@ function washMask(w){
  mask.innerHTML='<linearGradient id="'+id+'-g" gradientUnits="userSpaceOnUse" x1="0" y1="200" x2="0" y2="-220">'+stops+'</linearGradient><rect x="-400" y="-520" width="800" height="1040" fill="url(#'+id+'-g)"/>';
  w.setAttribute('mask','url(#'+id+')');
 }
-function maskWashes(){document.querySelectorAll('#wash-layer [data-wash-for]').forEach(washMask)}
+function maskWashes(){document.querySelectorAll('#wash-layer [data-wash-for],#lens-glow [data-wash-for]').forEach(washMask)}
 
 // ------------------------------------------------- live paint (no rebuild) --
 function setAttr(node,key,value){if(node&&node.getAttribute(key)!==String(value))node.setAttribute(key,String(value))}

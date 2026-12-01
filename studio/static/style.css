@@ -68,9 +68,10 @@ h1,h2,p{margin:0}
 #wash-layer>.lamp-wash{mix-blend-mode:screen}
 #floor-light{isolation:isolate}
 #floor-light>.lamp-pool{mix-blend-mode:screen}
-.lamp.lamp-pool{transition:--beam 120ms linear,opacity .28s ease}
+#lens-glow>.lamp-glow{mix-blend-mode:screen}
+.lamp.lamp-pool,.lamp.lamp-glow{transition:--beam 120ms linear,opacity .28s ease}
 .lamp.lamp-wash{transition:--beam 120ms linear,opacity .28s ease}
-[data-sync-power],.lamp-wash>g,.lamp-pool>g{transition:opacity 120ms linear}
+[data-sync-power],.lamp-wash>g,.lamp-pool>g,.lamp-glow>g{transition:opacity 120ms linear}
 .lamp [data-beam] stop,#screen-colors stop{transition:stop-color 120ms linear,stop-opacity 120ms linear}
 .scene-snapshot{position:absolute;inset:0;z-index:2;pointer-events:none}
 .app .scene-snapshot.snapshot-light .stage{--edge:#8994a5;--line:#dce1e8;--muted:#9299a5}

@@ -509,12 +509,12 @@ test('a followed layout brings a depth change',async()=>{
 });
 
 test('a layout saved elsewhere waits while a lamp card is open',async()=>{
- const app=await harness();
+ const app=await harness({layout:flat()});
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
  app.dispatch(app.stage.querySelector('[data-chip-action="more"]'),'pointerdown');await app.settle();
  assert.equal(app.run('menuOpen'),true);
- app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x:105,height:40,depth:20};app.server.revision='r9';
- await app.advance(9000);assert.deepEqual(app.server.layout.devices[3].positionCm,{x:105,height:40,depth:20});
+ app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x:105,height:40,depth:0};app.server.revision='r9';
+ await app.advance(9000);assert.deepEqual(app.server.layout.devices[3].positionCm,{x:105,height:40,depth:0});
  assert.equal(app.run('pack().devices[3].positionCm.x'),70,'the open card is not redrawn under the owner');
  await app.click(app.$('#object-menu').querySelector('.card-head [data-menu="close"]'));
  await app.advance(3000);assert.equal(app.run('pack().devices[3].positionCm.x'),105);
@@ -722,7 +722,7 @@ test('removing a placed found lamp deletes its row so the slot is free again',as
 });
 
 test('the lamp card closes from its corner button',async()=>{
- const app=await harness();
+ const app=await harness({layout:flat()});
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
  const more=app.stage.querySelector('[data-chip-action="more"]');
  app.dispatch(more,'pointerdown');await app.settle();
@@ -734,7 +734,7 @@ test('the lamp card closes from its corner button',async()=>{
 });
 
 test('the lamp card removes with a confirmation and sets Own light during Sync',async()=>{
- const app=await harness();
+ const app=await harness({layout:flat()});
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
  assert.equal(app.run('selected'),'play-right');
  const more=app.stage.querySelector('[data-chip-action="more"]');assert.ok(more);
@@ -2184,7 +2184,7 @@ test('Found leaves out lamps of other rooms, and placing a lamp from the first r
 });
 
 test('Move to room moves a lamp with its corrections and reads the room again',async()=>{
- const app=await harness({rooms:twoRooms(),roomPost:(action,body,server)=>{
+ const app=await harness({layout:flat(),rooms:twoRooms(),roomPost:(action,body,server)=>{
   if(action!=='move')return {status:404,body:{}};
   server.index.assigned[body.light]=body.room;server.layout.devices=server.layout.devices.filter(d=>d.id!==body.light);server.revision='r9';return null}});
  await app.advance(100);
@@ -2274,7 +2274,7 @@ test('without a registered Sync Box no room shows the Sync settings',async()=>{
 });
 
 test('a click outside the lamp card keeps it open; its chip and Esc close it',async()=>{
- const app=await harness();
+ const app=await harness({layout:flat()});
  app.run('select("govee-left")');await app.settle();await openCard(app);
  const menu=app.$('#object-menu'),name=()=>menu.querySelector('.card-name').value;
  assert.equal(name(),'Govee Left');
@@ -2295,7 +2295,7 @@ test('a click outside the lamp card keeps it open; its chip and Esc close it',as
 
 test('while calibrating, a click on another lamp keeps the calibration',async()=>{
  const calls=[];
- const app=await harness({live:liveOk(SYNC_IDLE),calibrate:(url,body)=>{calls.push([url,body]);return {status:200,body:{active:true}}}});
+ const app=await harness({layout:flat(),live:liveOk(SYNC_IDLE),calibrate:(url,body)=>{calls.push([url,body]);return {status:200,body:{active:true}}}});
  app.run('select("play-center")');await openCard(app);
  await app.click(app.$('#object-menu [data-menu="calibrate"]'));await app.advance(20);
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.advance(200);
@@ -2506,9 +2506,12 @@ test('the Sync Box lies on the desk of its room only, beside the monitor stand u
 
 test('dragging the Sync Box moves it along the desktop and stores its place',async()=>{
  const app=await harness({rooms:twoRooms(),syncBox:READY_BOX});await app.advance(100);
- const start=app.run('boxX()'),x=500+start*3.3,y=740-app.run('environment.height')*3.3-5;
+ // The box lies halfway into the desk, never at the wall: the pointer takes it where it is
+ // drawn and moves 10 cm at its depth.
+ const start=app.run('boxX()'),at=json(app,'camera.at(boxX(),environment.height,boxDepth())'),x=at.x,y=at.y-5*at.k;
+ assert.ok(at.k>1,'drawn in depth');
  app.dispatch(app.stage.querySelector('[data-select="box"] .box-body'),'pointerdown',{clientX:x,clientY:y});
- app.dispatch(app.stage,'pointermove',{clientX:x-10*3.3,clientY:y-200});
+ app.dispatch(app.stage,'pointermove',{clientX:x-10*3.3*at.k,clientY:y-200});
  app.dispatch(app.stage,'pointerup');await app.settle();await app.advance(2000);
  assert.equal(app.run('boxX()'),start-10,'it follows the pointer in 5 cm steps and stays on the desktop');
  assert.equal(app.posts.at(-1).body.syncBox.x,start-10+100,'the place is saved with the layout');
@@ -2648,7 +2651,7 @@ test('a nightstand is added beside the desk, resized and moved like the desk, an
  assert.equal(json(app,'selected'),piece.id);
  assert.match(app.$('#lamp-panel').textContent,/Nightstand\s*45 × 55 cm/);
  // A table lamp put on it stands on its top and follows its height, place and removal.
- app.run('lamps.push({id:"govee-test-table",name:"Table",model:"H6022",shape:"table",form:"table",zones:1,x:'+(piece.x-100)+',h:55,scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:"sync",unbound:true});render()');
+ app.run('lamps.push({id:"govee-test-table",name:"Table",model:"H6022",shape:"table",form:"table",zones:1,x:'+(piece.x-100)+',h:55,d:0,scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:"sync",unbound:true});render()');
  const lampH=()=>json(app,'lamps.find(l=>l.id==="govee-test-table").h');
  assert.equal(lampH(),55);
  app.run('drag={handle:"cab-h",before:snapshot(),moved:false};dragHandle("cab-h",{x:0,y:740-80*3.3});drag=null;render()');
@@ -3039,4 +3042,21 @@ test('a room thumbnail draws a light farther from the wall lower, in the room vi
  const y=list=>list.map(p=>p[1]).sort((a,b)=>a-b).at(-1);
  assert.ok(y(far)>y(near),'the deepest light is the lowest dot');
  for(const [x,cy] of far)assert.ok(x>=0&&x<=200&&cy>=0&&cy<=110,'inside the card');
+});
+
+test('a lens glow stays on a light away from the wall, at full strength',async()=>{
+ const live=liveOk({lamps:{'play-left':lit([[255,120,0]],{source:'scene-output'}),'govee-left':lit(Array(7).fill([0,255,80]),{source:'scene-output'})}});
+ const app=await harness({live});await app.advance(200);
+ assert.deepEqual(json(app,'["play-left","govee-left"].map(id=>lamps.find(l=>l.id===id).d)'),[20,30],'the migrated depths');
+ for(const id of ['play-left','govee-left']){
+  const lamp=app.lamp(id),glow=app.$('#lens-glow [data-wash-for="'+id+'"]');
+  assert.ok(glow&&glow.querySelector('.render-bloom'),id+' has its lens glow');
+  assert.equal(glow.getAttribute('transform'),lamp.getAttribute('transform'),id+': the glow is drawn where the light is');
+  const power=lamp.querySelector('[data-sync-power]').getAttribute('opacity');
+  assert.ok(+power>0,id+' is lit');
+  assert.equal(glow.querySelector(':scope > g').getAttribute('opacity'),power,id+': the glow is not softened by depth');
+  assert.equal(app.$('#wash-layer [data-wash-for="'+id+'"] .render-bloom'),null,id+': no lens glow on the wall');
+  assert.notEqual(app.$('#wash-layer [data-wash-for="'+id+'"]').dataset.soft,'1','while the wall light is softened');
+ }
+ assert.ok(docIndex(app,app.$('#lens-glow'))>docIndex(app,app.$('#floor-light')),'over the floor and its light');
 });
