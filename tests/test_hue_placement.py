@@ -31,17 +31,13 @@ SERVICES = {"left": ("1", True), "play": ("4", False)}
 
 class DefaultTests(unittest.TestCase):
     def test_a_gradient_light_is_placed_by_its_first_and_last_channel(self):
-        channels = [point(-0.4, 0.8, -0.4), point(-0.4, 0.8, 0), point(0.4, 0.8, -0.4)]
-        self.assertEqual(hue_placement.default(channels, gradient=True),
-                         [channels[0], channels[-1]])
+        self.assertEqual(hue_placement.default([2, 3, 4], gradient=True), [2, 4])
 
     def test_a_gradient_light_with_one_channel_keeps_two_positions(self):
-        only = point(-0.4, 0.8, -0.4)
-        self.assertEqual(hue_placement.default([only], gradient=True), [only, only])
+        self.assertEqual(hue_placement.default([0], gradient=True), [0, 0])
 
     def test_another_light_is_placed_at_its_channel(self):
-        only = point(0, 0.8, -0.4)
-        self.assertEqual(hue_placement.default([only], gradient=False), [only])
+        self.assertEqual(hue_placement.default([12], gradient=False), [12])
 
 
 class ValidateTests(unittest.TestCase):
@@ -55,6 +51,10 @@ class ValidateTests(unittest.TestCase):
         cases = {
             "unknown light": {"rid": "other"},
             "three positions": {"positions": [point(0, 0, 0)] * 3},
+            "one position for a gradient light": {"positions": [point(0, 0, 0)]},
+            "a light id that is not a string": {"rid": ["left"]},
+            "an integer too large for a float": {"positions": [point(10 ** 400, 0, 0)] * 2},
+            "not a number at all": {"positions": [point(float("nan"), 0, 0)] * 2},
             "two positions for a single light": {"rid": "play",
                                                  "positions": [point(0, 0, 0)] * 2},
             "outside the area": {"positions": [point(0, 1.5, 0)]},
@@ -66,9 +66,12 @@ class ValidateTests(unittest.TestCase):
             with self.subTest(name):
                 location = {"service": {"rid": change.get("rid", "left"),
                                         "rtype": "entertainment"},
-                            "positions": change.get("positions", [point(0, 0, 0)])}
+                            "positions": change.get("positions", [point(0, 0, 0)] * 2)}
                 with self.assertRaises(InvalidPlacement):
                     hue_placement.validate({"service_locations": [location]}, SERVICES)
+
+    def test_an_update_without_locations_changes_nothing(self):
+        self.assertEqual(hue_placement.validate({"service_locations": []}, SERVICES), {})
 
     def test_a_body_without_service_locations_is_refused(self):
         for body in ({}, {"service_locations": "x"}, [], None):
@@ -95,6 +98,7 @@ class StoreTests(unittest.TestCase):
             state = Path(directory)
             path = state / hue_placement.FILE
             for text in ("{", json.dumps({"1": [point(0, 0, 0)] * 3}),
+                         json.dumps({"1": [point(0, 0, 0)]}),
                          json.dumps({"9": [point(0, 0, 0)]}), json.dumps([1])):
                 with self.subTest(text=text):
                     path.write_text(text)

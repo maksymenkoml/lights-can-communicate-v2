@@ -359,7 +359,8 @@ class ResourceIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tmp_parity-") as directory:
             fixture = Path(directory) / f"{name}.json"
             fixture.write_text(json.dumps({"flow": name, "source": "synthetic",
-                                           "keys": {"<key:1>": "probe"}, "steps": steps}))
+                                           "keys": {"<key:1>": "probe", "<key:9>": "invalid"},
+                                           "steps": steps}))
             return [step["response"] for step in replay(fixture)["steps"]]
 
     def listing(self):
@@ -431,12 +432,28 @@ class ResourceIntegrityTests(unittest.TestCase):
             get])
         self.assertEqual(kept["status"], 200)
         self.assertEqual(refused["status"], 400)
+        self.assertEqual(after["status"], 200)
         shown = after["body"]["data"][0]
         location = next(row for row in shown["locations"]["service_locations"]
                         if row["service"]["rid"] == "<entertainment:/lights/1>")
         self.assertEqual(location["positions"], [start, end])
         # The stream keeps its channels and their positions.
         self.assertEqual(shown["channels"], before["body"]["data"][0]["channels"])
+
+    def test_a_placement_with_a_key_the_bridge_does_not_know_is_refused_alike(self):
+        # The answer must not tell which lights the area holds.
+        area = ("/clip/v2/resource/entertainment_configuration/"
+                "<entertainment_configuration:/groups/90>")
+        position = {"x": 0, "y": 0, "z": 0}
+        answers = self.flow("placement-unknown-key", [
+            {"request": {"method": "PUT", "path": area,
+                         "headers": {"hue-application-key": "<key:9>"},
+                         "body": {"locations": {"service_locations": [{
+                             "positions": [position],
+                             "service": {"rid": rid, "rtype": "entertainment"}}]}}}}
+            for rid in ("<entertainment:/lights/4>", "00000000-0000-0000-0000-000000000000")])
+        self.assertEqual([answer["status"] for answer in answers], [403, 403])
+        self.assertEqual(answers[0]["body"], answers[1]["body"])
 
     def test_the_network_settings_read_as_on_a_hue_bridge_v2(self):
         # The Hue app reads them when it opens the bridge settings.

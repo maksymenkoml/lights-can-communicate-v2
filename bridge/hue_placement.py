@@ -12,7 +12,6 @@ sent it; diyHue does not keep the positions of an Entertainment area update.
 """
 
 import json
-import math
 
 from hue_identity import _replace
 
@@ -25,11 +24,9 @@ class InvalidPlacement(ValueError):
 
 
 def default(channels, gradient):
-    """The place of a light from its channel positions: a gradient light from its
-    first to its last channel, any other light at its first channel."""
-    if gradient:
-        return [dict(channels[0]), dict(channels[-1])]
-    return [dict(channels[0])]
+    """The channels that place a light: a gradient light from its first to its last
+    channel, any other light at its first channel."""
+    return [channels[0], channels[-1]] if gradient else [channels[0]]
 
 
 def _position(value):
@@ -38,16 +35,18 @@ def _position(value):
     result = {}
     for axis in AXES:
         number = value[axis]
+        # The comparison also refuses NaN, infinities and integers too large for
+        # a float.
         if (isinstance(number, bool) or not isinstance(number, (int, float))
-                or not math.isfinite(number) or not -1 <= number <= 1):
+                or not -1 <= number <= 1):
             raise InvalidPlacement("A position is a number from -1 to 1 on each axis")
         result[axis] = number
     return result
 
 
 def _positions(value, gradient):
-    if not isinstance(value, list) or not 1 <= len(value) <= (2 if gradient else 1):
-        raise InvalidPlacement("A gradient light has one or two positions, any other one")
+    if not isinstance(value, list) or len(value) != (2 if gradient else 1):
+        raise InvalidPlacement("A gradient light has two positions, any other light one")
     return [_position(item) for item in value]
 
 
@@ -64,7 +63,7 @@ def validate(locations, services):
     for row in rows:
         service = row.get("service") if isinstance(row, dict) else None
         rid = service.get("rid") if isinstance(service, dict) else None
-        if rid not in services:
+        if not isinstance(rid, str) or rid not in services:
             raise InvalidPlacement("A location names a light outside the area")
         light, gradient = services[rid]
         placement[light] = _positions(row.get("positions"), gradient)

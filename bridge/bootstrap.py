@@ -291,6 +291,8 @@ GRADIENT_MODELS = ("LCX002", "915005987201", "LCX004", "LCX006")
 # Hue app keeps for each of its lights (see hue_placement).
 desk_services = {}
 desk_placement = {}
+# One placement update at a time saves every update accepted before it.
+desk_placement_lock = threading.Lock()
 
 
 def desk_place(slot):
@@ -298,10 +300,9 @@ def desk_place(slot):
     light's capture channels."""
     if slot in desk_placement:
         return [dict(position) for position in desk_placement[slot]]
-    channels = [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel]))
-                for channel in SLOT_CHANNELS[slot]]
     gradient = config["lights"][slot].modelid in GRADIENT_MODELS
-    return hue_placement.default(channels, gradient)
+    return [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel]))
+            for channel in hue_placement.default(SLOT_CHANNELS[slot], gradient)]
 
 
 if include_entertainment:
@@ -321,13 +322,13 @@ if include_entertainment:
     if area.id_v2 != GROUP_ID:
         raise RuntimeError("Desk Entertainment group ID is occupied")
     area.lights = []
-    for slot, channels in SLOT_CHANNELS.items():
+    for slot in SLOT_CHANNELS:
         lamp = config["lights"][slot]
         area.add_light(lamp)
         rid = str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment"))
         desk_services[rid] = (slot, lamp.modelid in GRADIENT_MODELS)
     desk_placement.update(hue_placement.load(state, desk_services))
-    for slot, channels in SLOT_CHANNELS.items():
+    for slot in SLOT_CHANNELS:
         area.locations[config["lights"][slot]] = desk_place(slot)
 
     original_area_api = EntertainmentConfiguration.EntertainmentConfiguration.getV2Api
@@ -1150,6 +1151,9 @@ def check_desk_placement():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or "locations" not in payload:
         return None
+    # A caller diyHue refuses gets its refusal, whichever lights the update names.
+    if "user" not in v2restapi.authorizeV2(request.headers):
+        return None
     try:
         g.desk_placement = hue_placement.validate(payload["locations"], desk_services)
     except hue_placement.InvalidPlacement as error:
@@ -1161,17 +1165,17 @@ def check_desk_placement():
 def keep_desk_placement(response):
     """Keep the placement diyHue accepted (it drops the positions of an update)."""
     placement = g.pop("desk_placement", None)
-    if placement is None or response.status_code != 200:
+    if not placement or response.status_code != 200:
         return response
-    kept = {**desk_placement, **placement}
-    try:
-        hue_placement.save(state, kept)
-    except OSError:
-        return placement_answer("The light placement could not be saved; try again", 503)
-    desk_placement.update(placement)
-    area = config["groups"].get("90")
-    for slot in placement:
-        area.locations[config["lights"][slot]] = desk_place(slot)
+    with desk_placement_lock:
+        try:
+            hue_placement.save(state, {**desk_placement, **placement})
+        except OSError:
+            return placement_answer("The light placement could not be saved; try again", 503)
+        desk_placement.update(placement)
+        area = config["groups"].get("90")
+        for slot in placement:
+            area.locations[config["lights"][slot]] = desk_place(slot)
     return response
 
 
