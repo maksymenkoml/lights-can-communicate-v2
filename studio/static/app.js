@@ -5,7 +5,8 @@
  * and merges field by field. A browser draft keeps offline edits for retry.
  * /api/live telemetry only repaints existing SVG attributes: it never rebuilds
  * the layout and never saves. /api/discovery is polled only while the Lamps
- * panel is open. */
+ * panel is open. /api/layout is asked every 3 s while the page is idle, so a
+ * layout saved elsewhere (another page, the Hue app) shows without a reload. */
 
 const $=selector=>document.querySelector(selector);
 const clone=value=>structuredClone(value);
@@ -28,7 +29,7 @@ let currentRoom=ROOM_ID.test(store.get(ROOM_KEY)||'')?store.get(ROOM_KEY):null,K
 // /api/rooms: the rooms in order, the Sync Box's room and where each light is.
 // roomsKnown: the room list answered, or the page fell back to one room without it.
 let roomsKnown=false,roomsInfo=null,roomsOpen=false,roomEditing=null,roomAdding=false,roomConfirm=null,roomNote=null,roomDragged=null,roomLayouts={},moveOpen=false;
-const SAVE_DELAY_MS=300,RETRY_MS=3000,DISCOVERY_POLL_MS=3000;
+const SAVE_DELAY_MS=300,RETRY_MS=3000,DISCOVERY_POLL_MS=3000,LAYOUT_POLL_MS=3000;
 // About 20 updates a second: Sync frames arrive at 15-25 Hz and a loopback answer takes a few ms.
 const LIVE_POLL_MS=50,LIVE_DEADLINE_MS=1000,LIVE_FRESH_MS=1500;
 const STEP=5,MAX_ROWS=12,DESK_CENTER=100,FLOOR_ANCHOR=60;
@@ -2105,6 +2106,27 @@ async function connectLayout(retried=false){
  }
 }
 
+// A layout saved elsewhere (another page, a move in the Hue app) shows on its own.
+// The page asks every LAYOUT_POLL_MS while it is visible and idle: no save on its way,
+// no drag, no open lamp card, calibration or typing, so nothing changes under the owner.
+let layoutTimer,layoutAsking=false;
+function layoutIdle(){return serverReady&&!saving&&!pendingLayout&&!drag&&!menuOpen&&!cal&&!roomEditing&&!document.hidden&&!document.activeElement?.matches?.('input,textarea,select')}
+async function followLayout(){
+ clearTimeout(layoutTimer);
+ if(document.hidden)return;
+ if(layoutIdle()&&!layoutAsking){
+  layoutAsking=true;const generation=roomGeneration;
+  try{
+   const response=await fetch(layoutUrl(),{cache:'no-store'});
+   const fresh=response.ok?await response.json():null;
+   if(fresh?.layout&&fresh.revision!==revision&&generation===roomGeneration&&layoutIdle()&&fromLayout(fresh.layout))reconcile(fresh);
+  }catch{}finally{layoutAsking=false}
+ }
+ clearTimeout(layoutTimer);
+ if(!document.hidden)layoutTimer=setTimeout(followLayout,LAYOUT_POLL_MS);
+}
+document.addEventListener('visibilitychange',followLayout);
+
 // -------------------------------------------------------------- live poll --
 // A device row is connected while the core lists its light; an unreachable core keeps
 // the last known state.
@@ -2747,7 +2769,7 @@ async function moveLamp(l,target){
 $('#room-switch').addEventListener('click',e=>{e.stopPropagation();roomsOpen?closeRooms():openRooms()});
 store.remove('light-studio-view-v1');store.remove('light-studio-dark-scene-v1');
 applyMode(mode);render();annotateTooltips();
-connectLayout();
+connectLayout();layoutTimer=setTimeout(followLayout,LAYOUT_POLL_MS);
 // The Disconnect warning names Apple Home when the lamps are there.
 refreshAppleHome();
 if(!document.hidden){watchLive();refreshLive();refreshBox();}

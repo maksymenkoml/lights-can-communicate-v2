@@ -353,6 +353,40 @@ test('a stale revision refetches and merges field by field',async()=>{
  assert.equal(app.run('environment.width'),180);
 });
 
+test('an open page follows a layout saved elsewhere every 3 s while it is visible',async()=>{
+ const app=await harness();
+ const place=()=>JSON.parse(app.run('JSON.stringify(pack().devices[3].positionCm)'));
+ const moveOnServer=(x,revision)=>{app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x,height:40};app.server.revision=revision};
+ const before=app.requests.layout;
+ // The Hue app moved Play left.
+ moveOnServer(105,'r9');
+ await app.advance(2999);assert.deepEqual(place(),{x:70,height:40});
+ await app.advance(1);assert.equal(app.requests.layout,before+1);assert.deepEqual(place(),{x:105,height:40});
+ assert.equal(app.posts.length,0,'following a change saves nothing');assert.equal(app.$('#draft-status').dataset.state,'saved');
+ // An unchanged layout is fetched again but changes nothing.
+ await app.advance(3000);assert.equal(app.requests.layout,before+2);assert.equal(app.posts.length,0);
+ // A later edit saves on top of the followed revision.
+ await app.press(app.lamp('play-right'),'ArrowLeft');await app.advance(300);
+ assert.equal(app.posts.length,1);assert.equal(app.posts[0].ifMatch,'"r9"');assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:105,height:40});
+ // A hidden page does not ask; it catches up when it is shown again.
+ await app.visible(false);const hidden=app.requests.layout;moveOnServer(150,'r20');
+ await app.advance(10000);assert.equal(app.requests.layout,hidden);
+ await app.visible(true);assert.equal(app.requests.layout,hidden+1);assert.deepEqual(place(),{x:150,height:40});
+});
+
+test('a layout saved elsewhere waits while a lamp card is open',async()=>{
+ const app=await harness();
+ app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
+ app.dispatch(app.stage.querySelector('[data-chip-action="more"]'),'pointerdown');await app.settle();
+ assert.equal(app.run('menuOpen'),true);
+ app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x:105,height:40};app.server.revision='r9';
+ await app.advance(9000);assert.deepEqual(app.server.layout.devices[3].positionCm,{x:105,height:40});
+ assert.equal(app.run('pack().devices[3].positionCm.x'),70,'the open card is not redrawn under the owner');
+ await app.click(app.$('#object-menu').querySelector('.card-head [data-menu="close"]'));
+ await app.advance(3000);assert.equal(app.run('pack().devices[3].positionCm.x'),105);
+ assert.equal(app.run('selected'),'play-right','following keeps the selection');
+});
+
 test('offline edits stay in the browser draft and are retried',async()=>{
  let offline=true;
  const app=await harness({onPost:()=>{if(offline)throw new Error('offline')}});
