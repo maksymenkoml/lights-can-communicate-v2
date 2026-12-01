@@ -87,7 +87,7 @@ function boxX(env=environment){
 function defaults(){
  // A new room is empty: lamps are placed from the Found list, furniture is added.
  // The desk and display sizes are kept for when they are added.
- const environment={desk:false,display:false,deskX:0,cabinets:[],width:160,height:85,inches:32,screen:{x:0,h:110},zones:{sync:null,scene:null},fade:{sync:true,scene:false}};
+ const environment={desk:false,display:false,deskX:0,deskDepth:0,deskDeep:PIECE_DEEP.desk.fallback,cabinets:[],width:160,height:85,inches:32,screen:{x:0,h:110,d:0},seat:defaultSeat(0),zones:{sync:null,scene:null},fade:{sync:true,scene:false}};
  return {room:'Office',environment,lamps:[]};
 }
 function monitorWidthCm(inches){return inches*2.54*16/Math.hypot(16,9)}
@@ -97,8 +97,8 @@ function minimumHeight(l,env=environment){if(l.form==='floor'||l.form==='table')
 const X_LIMIT=300;
 function maximumHeight(l){return l.form==='floor'?300-FLOOR_ANCHOR:300}
 const clampX=l=>{l.x=clamp(Math.round(l.x/5)*5,-X_LIMIT,X_LIMIT)};
-function clampFixture(l,env=environment){clampX(l);l.h=clamp(Math.round(l.h/5)*5,minimumHeight(l,env),maximumHeight(l))}
-const deskPiece=(env=environment)=>env.desk?{x:env.deskX??0,width:env.width,height:env.height}:null;
+function clampFixture(l,env=environment){clampX(l);l.d=clamp(Math.round(finite(l.d,0,ROOM_DEPTH,DEPTH_DEFAULTS.free)/5)*5,0,ROOM_DEPTH);l.h=clamp(Math.round(l.h/5)*5,minimumHeight(l,env),maximumHeight(l))}
+const deskPiece=(env=environment)=>env.desk?{x:env.deskX??0,width:env.width,height:env.height,depth:env.deskDepth??0,deep:env.deskDeep??PIECE_DEEP.desk.fallback}:null;
 // A table lamp placed or moved snaps to the top under its foot nearest to its height: a
 // nightstand, the desk or the floor. A loaded lamp keeps its saved height.
 function surfaceNear(x,h,env=environment){
@@ -114,21 +114,62 @@ const finite=(v,lo,hi,fallback)=>typeof v==='number'&&Number.isFinite(v)?clamp(v
 const CALIBRATION={warmth:[-100,100],tint:[-100,100],lowLight:[0,100]};
 function calibrationOf(v){const c={};for(const [k,[lo,hi]] of Object.entries(CALIBRATION))c[k]=Math.round(finite(v?.[k],lo,hi,0));return c}
 const calibrated=c=>!!c&&Object.keys(CALIBRATION).some(k=>c[k]);
-// Layout version 8 lists the room's furniture and the screen stands on one piece. Older
-// files had one desk at the room axis and a monitor on it; they read as that version 8.
-const LAYOUT_VERSION=8,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
+// Layout version 9 adds depth: cm from the front wall, 0..300 on the same five-cm grid as x
+// and height. Every light and the screen have a depth, every piece has a depth (its back
+// edge) and a size front to back (deep), and a room with a screen has the seat, the
+// owner's eye. Version 8 lists the room's furniture and the screen stands on one piece.
+// Older files had one desk at the room axis and a monitor on it; all of them read as
+// version 9, with the depths the server gives them (bridge/desk_layout.py).
+const LAYOUT_VERSION=9,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
+const ROOM_DEPTH=300,SEAT_HEIGHT=[80,200],SEAT_DEFAULT={depth:130,height:115};
+const DEPTH_DEFAULTS={onPiece:20,free:30,screenOnPiece:15};
+// The front-to-back size of a piece: its range, and the size of a piece from before version 9.
+const PIECE_DEEP={desk:{range:[40,120],fallback:70},cabinet:{range:[20,80],fallback:40}};
 const FOREIGN_ROOM='Light Studio cannot edit the furniture of this room yet';
+// The seat starts below the screen's centre (room x).
+function defaultSeat(x){return {x,d:SEAT_DEFAULT.depth,h:SEAT_DEFAULT.height}}
+const clampToPiece=(depth,piece)=>Math.max(piece.depth,Math.min(piece.depth+piece.deep,depth));
+// Depth of a screen from before version 9: 15 cm in front of the back edge of its piece
+// (kept on the piece), 0 hanging on the wall.
+function defaultScreenDepth(support,furniture){
+ const piece=support===null||support===undefined?null:furniture.find(p=>p.id===support);
+ return piece?clampToPiece(piece.depth+DEPTH_DEFAULTS.screenOnPiece,piece):0;
+}
+const rowShape=row=>['govee-left','govee-right'].includes(row.id)?'floor':['play-left','play-center','play-right'].includes(row.id)?'bar':row.shape;
+// Depth of a row from before version 9: the monitor strip takes the screen's; a bar (a Play) over
+// a piece or a table lamp on its top stands 20 cm in front of the piece's back edge; any
+// other light is 30 cm from the wall.
+function defaultRowDepth(row,furniture,screenDepth){
+ if(row.id===MONITOR&&screenDepth!==undefined)return screenDepth;
+ const shape=rowShape(row);
+ if(shape==='bar'||shape==='table')for(const piece of furniture)
+  if(Math.abs(row.positionCm.x-piece.x)<=piece.width/2&&(shape==='bar'||row.positionCm.height===piece.height))return clampToPiece(piece.depth+DEPTH_DEFAULTS.onPiece,piece);
+ return DEPTH_DEFAULTS.free;
+}
+// A layout of any version as version 9. An older one gets the depths the server would give it.
 function currentLayout(data){
- if(!data||typeof data!=='object'||![3,4,5,6,7,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
+ if(!data||typeof data!=='object'||![3,4,5,6,7,8,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
  const result=clone(data);
  if(data.version===LAYOUT_VERSION)return Array.isArray(data.furniture)?result:null;
- if(!data.desk||typeof data.desk!=='object')return null;
- // Before version 7 the screen was monitorInches and the monitor row's position.
- const position=data.screen?.positionCm??data.devices.find(d=>d?.id===MONITOR)?.positionCm;
- delete result.desk;delete result.monitorInches;
+ if(data.version<8){
+  if(!data.desk||typeof data.desk!=='object')return null;
+  // Before version 7 the screen was monitorInches and the monitor row's position.
+  const position=data.screen?.positionCm??data.devices.find(d=>d?.id===MONITOR)?.positionCm;
+  delete result.desk;delete result.monitorInches;
+  result.furniture=[{id:MIGRATED_DESK,kind:'desk',x:DESK_CENTER,width:data.desk.width,height:data.desk.height}];
+  result.screen={positionCm:clone(position),inches:data.screen?.inches??data.monitorInches,on:MIGRATED_DESK};
+ }else if(!Array.isArray(data.furniture))return null;
  result.version=LAYOUT_VERSION;
- result.furniture=[{id:MIGRATED_DESK,kind:'desk',x:DESK_CENTER,width:data.desk.width,height:data.desk.height}];
- result.screen={positionCm:clone(position),inches:data.screen?.inches??data.monitorInches,on:MIGRATED_DESK};
+ for(const piece of result.furniture)if(piece&&typeof piece==='object'){piece.depth=0;piece.deep=PIECE_DEEP[piece.kind]?.fallback??PIECE_DEEP.desk.fallback}
+ const furniture=result.furniture.filter(p=>p&&typeof p==='object');
+ let screenDepth;
+ if(result.screen&&result.screen.positionCm&&typeof result.screen.positionCm==='object'){
+  screenDepth=defaultScreenDepth(result.screen.on,furniture);
+  result.screen.positionCm.depth=screenDepth;
+  result.seat={x:result.screen.positionCm.x,...SEAT_DEFAULT};
+ }
+ for(const row of result.devices)if(row&&typeof row==='object'&&row.positionCm&&typeof row.positionCm==='object')
+  row.positionCm.depth=defaultRowDepth(row,furniture,screenDepth);
  return result;
 }
 // The piece the screen stands on.
@@ -148,18 +189,23 @@ function fromLayout(source){
  const {desk}=pieces;
  const environment={desk:!!desk,display:!!data.screen,width:finite(desk?.width,80,240,160),height:finite(desk?.height,50,120,85),inches:finite(data.screen?.inches,...DISPLAY_INCHES,32),
   support:desk?.id,deskX:finite(desk?.x,-200,400,DESK_CENTER)-DESK_CENTER,
-  cabinets:pieces.cabinets.map(p=>({id:p.id,kind:'cabinet',x:finite(p.x,-200,400,DESK_CENTER)-DESK_CENTER,width:finite(p.width,...CABINET.width,45),height:finite(p.height,...CABINET.height,55)})),
+  deskDepth:finite(desk?.depth,0,ROOM_DEPTH,0),deskDeep:finite(desk?.deep,...PIECE_DEEP.desk.range,PIECE_DEEP.desk.fallback),
+  cabinets:pieces.cabinets.map(p=>({id:p.id,kind:'cabinet',x:finite(p.x,-200,400,DESK_CENTER)-DESK_CENTER,width:finite(p.width,...CABINET.width,45),height:finite(p.height,...CABINET.height,55),depth:finite(p.depth,0,ROOM_DEPTH,0),deep:finite(p.deep,...PIECE_DEEP.cabinet.range,PIECE_DEEP.cabinet.fallback)})),
   zones:{sync:null,scene:null},fade:{sync:data.syncFalloff!==false,scene:data.sceneFalloff===true}};
  for(const [c,key] of [['sync','syncZone'],['scene','sceneZone']])if(validSyncZone(data[key]))environment.zones[c]=data[key].points.map(p=>({u:p.u,h:p.h}));
  const rows=new Map(data.devices.filter(r=>r&&typeof r.id==='string'&&r.positionCm&&typeof r.positionCm==='object').map(r=>[r.id,r]));
  const screenAt=data.screen?data.screen.positionCm:{x:DESK_CENTER,height:110};
  if(!screenAt||typeof screenAt!=='object')return null;
- environment.screen={x:finite(screenAt.x,-400,600,DESK_CENTER)-DESK_CENTER,h:finite(screenAt.height,-400,600,110)};
+ environment.screen={x:finite(screenAt.x,-400,600,DESK_CENTER)-DESK_CENTER,h:finite(screenAt.height,-400,600,110),d:finite(screenAt.depth,0,ROOM_DEPTH,0)};
+ // The seat belongs to a room with a screen; a missing one starts at its default.
+ const seat=data.seat&&typeof data.seat==='object'?data.seat:{};
+ environment.seat=data.screen?{x:finite(seat.x,-400,600,environment.screen.x+DESK_CENTER)-DESK_CENTER,d:finite(seat.depth,0,ROOM_DEPTH,SEAT_DEFAULT.depth),h:finite(seat.height,...SEAT_HEIGHT,SEAT_DEFAULT.height)}:defaultSeat(environment.screen.x);
  if(typeof data.syncBox?.x==='number'&&Number.isFinite(data.syncBox.x))environment.box={kind:'box',x:clampBoxX(data.syncBox.x-DESK_CENTER,environment),h:0};
  const place=(lamp,row)=>{
   lamp.x=finite(row.positionCm.x,-400,600,DESK_CENTER)-DESK_CENTER;
   const height=finite(row.positionCm.height,-400,600,0);
   lamp.h=lamp.form==='floor'?height-FLOOR_ANCHOR:height;
+  lamp.d=finite(row.positionCm.depth,0,ROOM_DEPTH,DEPTH_DEFAULTS.free);
   lamp.scale=Math.round(finite(row.scale,0,100,lamp.scale));
   if(isRole(row.id)&&typeof row.name==='string'&&row.name.trim()){lamp.name=row.name.trim().slice(0,nameLimit(row.id));lamp.named=true}
   // The correction without Sync is the lamp's own value; a row without it starts from the Sync one.
@@ -180,6 +226,8 @@ function fromLayout(source){
  }
  return {room:typeof data.room==='string'&&data.room?data.room.slice(0,40):'Office',environment,lamps};
 }
+// The seat in layout coordinates, in the server's key order.
+function packSeat(env){const seat=env.seat??defaultSeat(env.screen.x);return {x:seat.x+DESK_CENTER,depth:seat.d,height:seat.h}}
 function pack(m={room,environment,lamps}){
  const env=m.environment;
  const zone=z=>z?{version:1,points:z.map(p=>({u:p.u,h:p.h}))}:null;
@@ -187,13 +235,14 @@ function pack(m={room,environment,lamps}){
  const monitor=wrapOf(m.lamps,env)||env.screen;
  // The desk keeps its id; the display stands on it, or hangs in a room without one.
  const support=env.support??MIGRATED_DESK;
- return {version:LAYOUT_VERSION,gridStepCm:STEP,room:m.room,furniture:[...(env.desk?[{id:support,kind:'desk',x:(env.deskX??0)+DESK_CENTER,width:env.width,height:env.height}]:[]),
-  ...(env.cabinets??[]).map(c=>({id:c.id,kind:'cabinet',x:c.x+DESK_CENTER,width:c.width,height:c.height}))],
-  ...(env.display?{screen:{positionCm:{x:monitor.x+DESK_CENTER,height:monitor.h},inches:env.inches,on:env.desk?support:null}}:{}),
+ return {version:LAYOUT_VERSION,gridStepCm:STEP,room:m.room,furniture:[...(env.desk?[{id:support,kind:'desk',x:(env.deskX??0)+DESK_CENTER,width:env.width,height:env.height,depth:env.deskDepth??0,deep:env.deskDeep??PIECE_DEEP.desk.fallback}]:[]),
+  ...(env.cabinets??[]).map(c=>({id:c.id,kind:'cabinet',x:c.x+DESK_CENTER,width:c.width,height:c.height,depth:c.depth??0,deep:c.deep??PIECE_DEEP.cabinet.fallback}))],
+  ...(env.display?{screen:{positionCm:{x:monitor.x+DESK_CENTER,height:monitor.h,depth:monitor.d??env.screen.d??0},inches:env.inches,on:env.desk?support:null}}:{}),
+  ...(env.display?{seat:packSeat(env)}:{}),
   syncZone:zone(env.zones.sync),sceneZone:zone(env.zones.scene),syncFalloff:env.fade.sync,sceneFalloff:env.fade.scene,
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
-  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h},orientation:l.vertical?'vertical':'horizontal',
+  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
    ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),...(isRole(l.id)&&l.named?{name:l.name}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
@@ -952,11 +1001,11 @@ function syncScreen(){
  const w=wrapOf(lamps);
  for(const l of lamps){
   if(l.form==='floor'||l.form==='table')continue;
-  if(l===w&&l.form!=='strip'){l.barAt={x:l.x,h:l.h};l.x=environment.screen.x;l.h=environment.screen.h}
-  else if(l!==w&&l.form==='strip'&&l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;delete l.barAt}
+  if(l===w&&l.form!=='strip'){l.barAt={x:l.x,h:l.h,d:l.d};l.x=environment.screen.x;l.h=environment.screen.h;l.d=environment.screen.d}
+  else if(l!==w&&l.form==='strip'&&l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
   l.form=l===w?'strip':'bar';
  }
- if(w)environment.screen={x:w.x,h:w.h};
+ if(w)environment.screen={x:w.x,h:w.h,d:w.d};
 }
 function render(){syncScreen();renderScene();renderInspector();renderList();renderHistory()}
 function renderInspector(){if(menuOpen&&!lamps.some(l=>l.id===selected)&&!(furnitureId(selected)&&present(selected)))closeObjectMenu()}
@@ -1642,7 +1691,7 @@ function addCabinet(){
  if(pieceCount()>=MAX_PIECES)return;
  const x=freeCabinetX(45);if(x===null){tell('No free floor for a nightstand');return}
  remember();
- const c={id:newPieceId(),kind:'cabinet',x,width:45,height:55};
+ const c={id:newPieceId(),kind:'cabinet',x,width:45,height:55,depth:0,deep:PIECE_DEEP.cabinet.fallback};
  environment.cabinets=[...(environment.cabinets??[]),c];
  selected=c.id;render();tell(CABINET.name+' added');
 }
@@ -1661,11 +1710,13 @@ function addFurniture(kind){
  remember();
  const clearance=()=>Math.ceil((monitorHalfCm()+5)/STEP)*STEP;
  if(kind==='desk'){
-  environment.desk=true;environment.deskX=0;
+  environment.desk=true;environment.deskX=0;environment.deskDepth=0;environment.deskDeep=PIECE_DEEP.desk.fallback;
   if(environment.display){const s=strip(),edge=Math.floor((environment.width/2-10)/STEP)*STEP;s.x=clamp(s.x,-edge,edge);s.h=Math.max(s.h,environment.height+clearance())}
  }else{
   environment.display=true;
-  environment.screen={x:environment.desk?environment.deskX??0:0,h:environment.desk?environment.height+clearance():110};
+  // A display on the desk stands 15 cm in front of its back edge; a hanging one is on the wall.
+  environment.screen={x:environment.desk?environment.deskX??0:0,h:environment.desk?environment.height+clearance():110,d:environment.desk?clampToPiece(deskPiece().depth+DEPTH_DEFAULTS.screenOnPiece,deskPiece()):0};
+  environment.seat=defaultSeat(environment.screen.x);
  }
  selected=kind;render();tell(FURNITURE[kind].name+' added');
 }
@@ -1961,6 +2012,15 @@ function paintPlacementGhost(position){
  const f=lampFrame(lamp),off=position.x===0?'0 cm':(position.x>0?'+':'−')+Math.abs(position.x)+' cm';
  ghost.innerHTML=lampSvg(lamp)+atScreenSize(f.x,f.top-10,'<text class="ghost-label" x="'+f.x+'" y="'+(f.top-10)+'">'+esc(pendingDevice.name)+'<tspan class="sub"> · '+off+'</tspan></text>');
 }
+// A newly placed light gets the depth the server gives a migrated one: a bar over a piece or
+// a table lamp on its top stands 20 cm in front of the piece's back edge, else 30 cm from the wall.
+function placedDepth(shape,position,env=environment){
+ if(shape==='bar'||shape==='table'){
+  const piece=[deskPiece(env),...(env.cabinets??[])].find(p=>p&&Math.abs(position.x-p.x)<=p.width/2&&(shape==='bar'||position.h===p.height));
+  if(piece)return clampToPiece(piece.depth+DEPTH_DEFAULTS.onPiece,piece);
+ }
+ return DEPTH_DEFAULTS.free;
+}
 function placeDevice(entry,position){
  if(lamps.length>=MAX_ROWS||lamps.some(l=>l.id===entry.id))return;
  if(roomsInfo&&roomOf(entry.id)!==currentRoom){
@@ -1973,8 +2033,8 @@ function placeDevice(entry,position){
  // The monitor strip wraps the screen, so it takes the screen's place.
  // A migrated lamp is connected unless the core lists its lights without it.
  const listed=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights);
- const l=m?{...migratedLamp(m),...(m.id===MONITOR?{x:environment.screen.x,h:environment.screen.h}:{x:position.x,h:position.h}),unbound:listed&&!enrolled.has(m.id)}
-  :{id:entry.id,name:entry.name,model:entry.model,shape:entry.shape,form:entry.form,zones:entry.zones,x:position.x,h:position.h,scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:'sync',unbound:!enrolled.has(entry.id)};
+ const l=m?{...migratedLamp(m),...(m.id===MONITOR?{x:environment.screen.x,h:environment.screen.h,d:environment.screen.d}:{x:position.x,h:position.h,d:placedDepth(m.shape,position)}),unbound:listed&&!enrolled.has(m.id)}
+  :{id:entry.id,name:entry.name,model:entry.model,shape:entry.shape,form:entry.form,zones:entry.zones,x:position.x,h:position.h,d:placedDepth(entry.shape,position),scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:'sync',unbound:!enrolled.has(entry.id)};
  clampFixture(l);lamps.push(l);selected=l.id;
  cancelPlacement();render();
  // A lamp the core already drives needs no prompt.
@@ -2015,8 +2075,15 @@ function mergeLayouts(base,local,remote){
  const field=(out,key,b,l)=>{if(!equal(b,l)){if(l===undefined)delete out[key];else out[key]=clone(l);}};
  field(result,'room',base.room,local.room);
  // Screen fields merge one by one, so a local resize keeps a remote change of support.
- if(result.screen&&base.screen&&local.screen)for(const key of ['positionCm','inches','on'])field(result.screen,key,base.screen[key],local.screen[key]);
- else field(result,'screen',base.screen,local.screen);
+ if(result.screen&&base.screen&&local.screen){
+  for(const key of ['inches','on'])field(result.screen,key,base.screen[key],local.screen[key]);
+  const [target,before,after]=[result.screen,base.screen,local.screen].map(s=>s.positionCm);
+  if(target&&before&&after)for(const key of ['x','height','depth'])field(target,key,before[key],after[key]);
+  else field(result.screen,'positionCm',before,after);
+ }else field(result,'screen',base.screen,local.screen);
+ // The seat likewise, one coordinate at a time.
+ if(result.seat&&base.seat&&local.seat)for(const key of ['x','depth','height'])field(result.seat,key,base.seat[key],local.seat[key]);
+ else field(result,'seat',base.seat,local.seat);
  // Canonical responses omit an automatic zone; treat that like this client's explicit null.
  for(const key of ['syncZone','sceneZone'])field(result,key,base[key]??null,local[key]??null);
  // Canonical responses also omit fade switches at their defaults.
@@ -2026,7 +2093,7 @@ function mergeLayouts(base,local,remote){
  const pieces=l=>new Map(l.furniture.map(p=>[p.id,p])),was=pieces(base),now=pieces(local);
  for(const [id,piece] of now){
   const target=result.furniture.find(p=>p.id===id),previous=was.get(id);
-  if(target&&previous)for(const key of ['x','width','height'])field(target,key,previous[key],piece[key]);
+  if(target&&previous)for(const key of ['x','width','height','depth','deep'])field(target,key,previous[key],piece[key]);
  }
  const old=new Map(base.devices.map(d=>[d.id,d])),mine=new Map(local.devices.map(d=>[d.id,d]));
  for(const [id]of old)if(!mine.has(id))result.devices=result.devices.filter(d=>d.id!==id);
@@ -2037,7 +2104,7 @@ function mergeLayouts(base,local,remote){
   for(const key of ['scale','sceneScale','orientation','name','shape','model','zones','calibration'])field(target,key,previous[key],current[key]);
   field(target,'enabled',previous.enabled===false?false:undefined,current.enabled===false?false:undefined);
   field(target,'syncRole',previous.syncRole!=='sync'?previous.syncRole:undefined,current.syncRole!=='sync'?current.syncRole:undefined);
-  for(const key of ['x','height'])field(target.positionCm,key,previous.positionCm[key],current.positionCm[key]);
+  for(const key of ['x','height','depth'])field(target.positionCm,key,previous.positionCm[key],current.positionCm[key]);
  }
  return result;
 }

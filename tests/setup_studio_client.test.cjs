@@ -153,10 +153,23 @@ function saved(){return {version:3,gridStepCm:5,room:'Office',desk:{width:160,he
  ['govee-left',20,60,65],['govee-right',180,60,65],['hue-monitor',100,110,100],
  ['play-left',70,40,100],['play-center',100,40,50],['play-right',130,40,100]
 ].map(([id,x,height,scale])=>({id,scale,positionCm:{x,height},orientation:'horizontal'}))};}
+// The depth rules of bridge/desk_layout.py for a layout from before version 9.
+const deepOf={desk:70,cabinet:40};
+const clampPiece=(depth,piece)=>Math.max(piece.depth,Math.min(piece.depth+piece.deep,depth));
+function migratedDepth(row,furniture,screen){
+ if(row.id==='hue-monitor'&&screen)return screen.positionCm.depth;
+ const shape=['govee-left','govee-right'].includes(row.id)?'floor':['play-left','play-center','play-right'].includes(row.id)?'bar':row.shape;
+ if(shape==='bar'||shape==='table'){
+  const piece=furniture.find(p=>Math.abs(row.positionCm.x-p.x)<=p.width/2&&(shape==='bar'||row.positionCm.height===p.height));
+  if(piece)return clampPiece(piece.depth+20,piece);
+ }
+ return 30;
+}
 function canonical(layout){
- // What the page sends: version 8 with the desk as a piece, the monitor on it, and both
- // configurations' zones and fade switches.
- const result=structuredClone(layout);result.version=8;
+ // What the server answers: version 9. An older layout gets the desk as a piece, the monitor
+ // on it, the depths of the server's migration, and the default seat; both configurations'
+ // zones and fade switches are always present.
+ const result=structuredClone(layout);
  // Older files carry the screen as monitorInches and the monitor row.
  if(result.desk){
   const screen=result.screen??{positionCm:structuredClone(result.devices.find(row=>row.id==='hue-monitor').positionCm),inches:result.monitorInches};
@@ -164,6 +177,16 @@ function canonical(layout){
   result.screen={positionCm:screen.positionCm,inches:screen.inches,on:'piece-00000001'};
  }
  delete result.monitorInches;delete result.desk;
+ if(result.version<9){
+  for(const piece of result.furniture){piece.depth=0;piece.deep=deepOf[piece.kind]}
+  if(result.screen){
+   const support=result.furniture.find(p=>p.id===result.screen.on);
+   result.screen.positionCm.depth=support?clampPiece(support.depth+15,support):0;
+   result.seat={x:result.screen.positionCm.x,depth:130,height:115};
+  }
+  for(const row of result.devices)row.positionCm.depth=migratedDepth(row,result.furniture,result.screen);
+ }else if(result.screen&&!result.seat)result.seat={x:result.screen.positionCm.x,depth:130,height:115};
+ result.version=9;
  result.syncZone??=null;result.sceneZone??=null;result.syncFalloff??=true;result.sceneFalloff??=false;
  for(const row of result.devices){if(row.enabled!==false)delete row.enabled;if(row.syncRole!=='own')delete row.syncRole;row.orientation??='horizontal';row.sceneScale??=row.scale;}
  return result;
@@ -296,8 +319,8 @@ test('in a room without the Monitor Strip a light strip wraps the monitor',async
  assert.equal(lamp(strip).form,'strip','the first strip wraps the monitor');
  assert.deepEqual([lamp(strip).x,lamp(strip).h],[0,110],'it takes the screen place');
  const row=id=>app.run('JSON.stringify(pack().devices.find(d=>d.id==="'+id+'").positionCm)');
- assert.equal(row(strip),JSON.stringify({x:180,height:60}),'its saved place is kept');
- assert.equal(app.run('JSON.stringify(pack().screen.positionCm)'),JSON.stringify({x:100,height:110}));
+ assert.equal(row(strip),JSON.stringify({x:180,height:60,depth:30}),'its saved place is kept');
+ assert.equal(app.run('JSON.stringify(pack().screen.positionCm)'),JSON.stringify({x:100,height:110,depth:15}));
  assert.equal(lamp(other).form,'bar','a second strip draws as a bar');
  assert.deepEqual([lamp(removed).x,lamp(removed).h],[-40,50],'a removed strip keeps its place');
  assert.equal(app.lamp(strip).querySelectorAll('stop').length>0,true);
@@ -322,23 +345,23 @@ test('a chosen monitor dims its strip like any lamp; a chosen strip keeps the mo
  assert.deepEqual({...opacity()},{monitor:1,strip:1,play:0.22});
 });
 
-test('edits autosave once after 300 ms with If-Match and version 8, undo saves too',async()=>{
+test('edits autosave once after 300 ms with If-Match and version 9, undo saves too',async()=>{
  const app=await harness();
  app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'ArrowRight');
  assert.equal(app.$('#draft-status').dataset.state,'pending');
  await app.advance(299);assert.equal(app.posts.length,0);
  await app.advance(1);assert.equal(app.posts.length,1);
- assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,8);
+ assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,9);
  assert.equal(app.posts[0].body.monitorInches,undefined);
- assert.deepEqual(app.posts[0].body.screen,{positionCm:{x:100,height:110},inches:32,on:'piece-00000001'});
- assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:75,height:40});
+ assert.deepEqual(app.posts[0].body.screen,{positionCm:{x:100,height:110,depth:15},inches:32,on:'piece-00000001'});
+ assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:75,height:40,depth:20});
  assert.equal(app.$('#draft-status').dataset.state,'saved');
  // Rapid edits coalesce into one request.
  for(const key of ['ArrowUp','ArrowUp','ArrowUp'])await app.press(app.lamp('play-left'),key);
  await app.advance(300);assert.equal(app.posts.length,2);assert.equal(app.posts[1].ifMatch,'"r2"');
- assert.deepEqual(app.posts[1].body.devices[3].positionCm,{x:75,height:55});
+ assert.deepEqual(app.posts[1].body.devices[3].positionCm,{x:75,height:55,depth:20});
  await app.click(app.$('#undo'));await app.advance(300);
- assert.equal(app.posts.length,3);assert.deepEqual(app.posts[2].body.devices[3].positionCm,{x:75,height:50},'undo reverts one step');
+ assert.equal(app.posts.length,3);assert.deepEqual(app.posts[2].body.devices[3].positionCm,{x:75,height:50,depth:20},'undo reverts one step');
 });
 
 test('a stale revision refetches and merges field by field',async()=>{
@@ -349,29 +372,140 @@ test('a stale revision refetches and merges field by field',async()=>{
  assert.equal(app.posts.length,2);
  assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[1].ifMatch,'"r9"');
  const merged=app.posts[1].body;
- assert.equal(merged.furniture[0].width,180);assert.equal(merged.devices[1].scale,30);assert.deepEqual(merged.devices[3].positionCm,{x:75,height:40});
+ assert.equal(merged.furniture[0].width,180);assert.equal(merged.devices[1].scale,30);assert.deepEqual(merged.devices[3].positionCm,{x:75,height:40,depth:20});
  assert.equal(app.run('environment.width'),180);
 });
 
 test('an open page follows a layout saved elsewhere every 3 s while it is visible',async()=>{
  const app=await harness();
  const place=()=>JSON.parse(app.run('JSON.stringify(pack().devices[3].positionCm)'));
- const moveOnServer=(x,revision)=>{app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x,height:40};app.server.revision=revision};
+ const moveOnServer=(x,revision)=>{app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x,height:40,depth:20};app.server.revision=revision};
  const before=app.requests.layout;
  // The Hue app moved Play left.
  moveOnServer(105,'r9');
- await app.advance(2999);assert.deepEqual(place(),{x:70,height:40});
- await app.advance(1);assert.equal(app.requests.layout,before+1);assert.deepEqual(place(),{x:105,height:40});
+ await app.advance(2999);assert.deepEqual(place(),{x:70,height:40,depth:20});
+ await app.advance(1);assert.equal(app.requests.layout,before+1);assert.deepEqual(place(),{x:105,height:40,depth:20});
  assert.equal(app.posts.length,0,'following a change saves nothing');assert.equal(app.$('#draft-status').dataset.state,'saved');
  // An unchanged layout is fetched again but changes nothing.
  await app.advance(3000);assert.equal(app.requests.layout,before+2);assert.equal(app.posts.length,0);
  // A later edit saves on top of the followed revision.
  await app.press(app.lamp('play-right'),'ArrowLeft');await app.advance(300);
- assert.equal(app.posts.length,1);assert.equal(app.posts[0].ifMatch,'"r9"');assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:105,height:40});
+ assert.equal(app.posts.length,1);assert.equal(app.posts[0].ifMatch,'"r9"');assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:105,height:40,depth:20});
  // A hidden page does not ask; it catches up when it is shown again.
  await app.visible(false);const hidden=app.requests.layout;moveOnServer(150,'r20');
  await app.advance(10000);assert.equal(app.requests.layout,hidden);
- await app.visible(true);assert.equal(app.requests.layout,hidden+1);assert.deepEqual(place(),{x:150,height:40});
+ await app.visible(true);assert.equal(app.requests.layout,hidden+1);assert.deepEqual(place(),{x:150,height:40,depth:20});
+});
+
+// A version 9 room: a desk and a nightstand with depth, a Play 25 cm from the front wall, a
+// screen 15 cm in front of the desk's back edge and a seat of its own.
+function depthRoom(){
+ const layout=canonical(saved());
+ layout.furniture=[{id:'piece-00000001',kind:'desk',x:100,width:160,height:85,depth:10,deep:80},{id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:5,deep:30}];
+ layout.screen.positionCm.depth=25;layout.devices.find(r=>r.id==='hue-monitor').positionCm.depth=25;
+ layout.devices.find(r=>r.id==='play-left').positionCm.depth=25;
+ layout.devices.find(r=>r.id==='govee-left').positionCm.depth=45;
+ layout.seat={x:130,depth:150,height:120};
+ return layout;
+}
+
+test('version 9 keeps depth through a round trip',async()=>{
+ const layout=depthRoom();
+ const app=await harness({layout});await app.advance(1000);
+ assert.equal(app.posts.length,0,'loading saves nothing');
+ const packed=json(app,'pack()');
+ assert.equal(packed.version,9);
+ assert.equal(packed.devices.find(r=>r.id==='play-left').positionCm.depth,25);
+ assert.deepEqual(packed.seat,{x:130,depth:150,height:120});
+ assert.deepEqual(packed,layout);
+ // The model: lamp depth, pieces, screen and seat, in room coordinates like x.
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").d'),45);
+ assert.deepEqual(json(app,'[environment.deskDepth,environment.deskDeep,environment.cabinets[0].depth,environment.cabinets[0].deep]'),[10,80,5,30]);
+ assert.deepEqual(json(app,'environment.screen'),{x:0,h:110,d:25});
+ assert.deepEqual(json(app,'environment.seat'),{x:30,d:150,h:120});
+ // An edit keeps every depth.
+ await app.press(app.lamp('play-right'),'ArrowLeft');await app.advance(300);
+ const body=app.posts.at(-1).body;
+ assert.deepEqual(body.furniture,layout.furniture);assert.deepEqual(body.seat,layout.seat);assert.deepEqual(body.screen,layout.screen);
+ assert.equal(body.devices.find(r=>r.id==='govee-left').positionCm.depth,45);
+});
+
+test('an older layout loads with the server\'s depths',async()=>{
+ // Version 8: a desk and a nightstand; a Play and a table lamp stand on the nightstand.
+ const table='virtual-table1',high='virtual-table2',strip='virtual-strip1';
+ const layout=saved();layout.version=8;delete layout.desk;delete layout.monitorInches;
+ layout.furniture=[{id:'piece-00000001',kind:'desk',x:100,width:160,height:85},{id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50}];
+ layout.screen={positionCm:{x:100,height:110},inches:32,on:'piece-00000001'};
+ layout.devices.find(r=>r.id==='play-left').positionCm={x:300,height:90};
+ layout.devices.push(
+  {id:table,scale:80,positionCm:{x:300,height:50},orientation:'horizontal',shape:'table',name:'Nightstand lamp'},
+  {id:high,scale:80,positionCm:{x:300,height:40},orientation:'horizontal',shape:'table',name:'Low lamp'},
+  {id:strip,scale:80,positionCm:{x:100,height:85},orientation:'horizontal',shape:'strip',name:'Back strip'});
+ const app=await harness({layout});await app.advance(1000);
+ assert.equal(app.posts.length,0,'a fresh load of an older layout saves nothing');
+ const packed=json(app,'pack()');
+ const row=id=>packed.devices.find(r=>r.id===id).positionCm.depth;
+ assert.equal(row('play-left'),20,'a Play on a piece stands 20 cm in front of its back edge, at any height');
+ assert.equal(row(table),20,'a table lamp on the top of a piece');
+ assert.equal(row(high),30,'a table lamp below the top is not on the piece');
+ assert.equal(row(strip),30,'a strip that is not the Monitor Strip');
+ assert.equal(row('hue-monitor'),15,'the Monitor Strip takes the screen depth');
+ assert.equal(row('govee-left'),30);
+ assert.deepEqual(packed.screen.positionCm,{x:100,height:110,depth:15});
+ assert.deepEqual(packed.seat,{x:100,depth:130,height:115});
+ assert.deepEqual(packed.furniture.map(p=>[p.depth,p.deep]),[[0,70],[0,40]]);
+ assert.deepEqual(packed,app.server.layout,'the page writes what the server answers');
+});
+
+test('a newly placed light gets the depth the server gives a migrated one',async()=>{
+ const app=await harness({layout:depthRoom()});await app.advance(1000);
+ const at=(shape,x,h)=>app.run('placedDepth("'+shape+'",{x:'+x+',h:'+h+'})');
+ assert.equal(at('bar',0,40),30,'a Play over the desk (back edge 10): 10 + 20');
+ assert.equal(at('table',0,85),30,'a table lamp on the desk top');
+ assert.equal(at('table',0,0),30,'a table lamp on the floor under the desk');
+ assert.equal(at('table',200,50),25,'a table lamp on the nightstand (back edge 5): 5 + 20');
+ assert.equal(at('bar',200,90),25,'a Play over the nightstand at any height');
+ assert.equal(at('floor',0,0),30,'a floor lamp');
+ assert.equal(at('bar',-150,40),30,'a Play away from every piece');
+});
+
+test('a stale save merges a remote depth change field by field',async()=>{
+ const app=await harness({layout:depthRoom()});await app.advance(1000);
+ // Another tab moved Play right toward the wall, deepened the desk and moved the seat back.
+ const remote=structuredClone(app.server.layout);
+ remote.devices.find(r=>r.id==='play-right').positionCm.depth=45;
+ remote.furniture[0].deep=90;remote.seat.depth=170;remote.screen.positionCm.depth=30;remote.devices.find(r=>r.id==='hue-monitor').positionCm.depth=30;
+ app.server.layout=remote;app.server.revision='r9';
+ await app.press(app.lamp('play-left'),'ArrowRight');await app.advance(300);
+ assert.equal(app.posts.length,2);assert.equal(app.posts[1].ifMatch,'"r9"');
+ const merged=app.posts[1].body,row=id=>merged.devices.find(r=>r.id===id).positionCm;
+ assert.deepEqual(row('play-left'),{x:75,height:40,depth:25},'the local x stays');
+ assert.equal(row('play-right').depth,45,'the remote depth stays');
+ assert.equal(merged.furniture[0].deep,90);assert.equal(merged.seat.depth,170);assert.equal(merged.screen.positionCm.depth,30);
+ assert.deepEqual(json(app,'[environment.deskDeep,environment.seat.d,environment.screen.d,lamps.find(l=>l.id==="play-right").d]'),[90,170,30,45]);
+});
+
+test('a stale save keeps a local depth next to a remote change of the other fields',async()=>{
+ const app=await harness({layout:depthRoom()});await app.advance(1000);
+ const remote=structuredClone(app.server.layout);
+ remote.devices.find(r=>r.id==='play-left').positionCm.x=140;remote.seat.x=150;
+ app.server.layout=remote;app.server.revision='r9';
+ app.run('lamps.find(l=>l.id==="play-left").d=40;environment.seat.d=155;persistIfChanged()');await app.advance(300);
+ const merged=app.posts.at(-1).body;
+ assert.deepEqual(merged.devices.find(r=>r.id==='play-left').positionCm,{x:140,height:40,depth:40});
+ assert.deepEqual(merged.seat,{x:150,depth:155,height:120});
+});
+
+test('a followed layout brings a depth change',async()=>{
+ const app=await harness({layout:depthRoom()});await app.advance(1000);
+ const depth=()=>app.run('lamps.find(l=>l.id==="play-left").d');
+ assert.equal(depth(),25);
+ const remote=structuredClone(app.server.layout);
+ remote.devices.find(r=>r.id==='play-left').positionCm.depth=60;remote.seat.depth=140;
+ app.server.layout=remote;app.server.revision='r9';
+ await app.advance(3000);
+ assert.equal(depth(),60);assert.equal(app.run('environment.seat.d'),140);
+ assert.equal(app.posts.length,0,'following a change saves nothing');
 });
 
 test('a layout saved elsewhere waits while a lamp card is open',async()=>{
@@ -379,8 +513,8 @@ test('a layout saved elsewhere waits while a lamp card is open',async()=>{
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
  app.dispatch(app.stage.querySelector('[data-chip-action="more"]'),'pointerdown');await app.settle();
  assert.equal(app.run('menuOpen'),true);
- app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x:105,height:40};app.server.revision='r9';
- await app.advance(9000);assert.deepEqual(app.server.layout.devices[3].positionCm,{x:105,height:40});
+ app.server.layout=structuredClone(app.server.layout);app.server.layout.devices[3].positionCm={x:105,height:40,depth:20};app.server.revision='r9';
+ await app.advance(9000);assert.deepEqual(app.server.layout.devices[3].positionCm,{x:105,height:40,depth:20});
  assert.equal(app.run('pack().devices[3].positionCm.x'),70,'the open card is not redrawn under the owner');
  await app.click(app.$('#object-menu').querySelector('.card-head [data-menu="close"]'));
  await app.advance(3000);assert.equal(app.run('pack().devices[3].positionCm.x'),105);
@@ -393,9 +527,9 @@ test('offline edits stay in the browser draft and are retried',async()=>{
  await app.press(app.lamp('play-right'),'ArrowLeft');await app.advance(300);
  assert.equal(app.posts.length,1);assert.equal(app.$('#draft-status').dataset.state,'error');
  assert.equal(app.storage.get('light-studio-grid-v3-pending'),'true');
- assert.deepEqual(JSON.parse(app.storage.get('light-studio-grid-v3')).devices[5].positionCm,{x:125,height:40});
+ assert.deepEqual(JSON.parse(app.storage.get('light-studio-grid-v3')).devices[5].positionCm,{x:125,height:40,depth:20});
  offline=false;await app.advance(3000);await app.advance(300);
- assert.equal(app.posts.length,2);assert.deepEqual(app.posts[1].body.devices[5].positionCm,{x:125,height:40});
+ assert.equal(app.posts.length,2);assert.deepEqual(app.posts[1].body.devices[5].positionCm,{x:125,height:40,depth:20});
  assert.equal(app.storage.has('light-studio-grid-v3-pending'),false);assert.equal(app.$('#draft-status').dataset.state,'saved');
 });
 
@@ -508,9 +642,9 @@ test('valid saved positions far from the desk load unchanged and widen the room'
  assert.equal(app.posts.length,0,'loading and viewing never rewrite positions');
  app.lamp('play-center').focus();await app.press(app.lamp('play-center'),'ArrowRight');await app.advance(300);
  const body=app.posts.at(-1).body;
- assert.deepEqual(body.devices[4].positionCm,{x:105,height:40});
- assert.deepEqual(body.devices[0].positionCm,{x:-200,height:300},'another edit keeps the far lamp');
- assert.deepEqual(body.devices[3].positionCm,{x:400,height:300});
+ assert.deepEqual(body.devices[4].positionCm,{x:105,height:40,depth:20});
+ assert.deepEqual(body.devices[0].positionCm,{x:-200,height:300,depth:30},'another edit keeps the far lamp');
+ assert.deepEqual(body.devices[3].positionCm,{x:400,height:300,depth:30});
 });
 
 test('placing a found lamp adds a configuration-only device row with its canonical fields',async()=>{
@@ -523,7 +657,7 @@ test('placing a found lamp adds a configuration-only device row with its canonic
  assert.ok(!app.$('#app').classList.contains('placing'));
  await app.advance(300);
  const row=app.posts.at(-1).body.devices.at(-1);
- assert.deepEqual(row,{id:discovered().id,scale:80,sceneScale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
+ assert.deepEqual(row,{id:discovered().id,scale:80,sceneScale:80,positionCm:{x:200,height:60,depth:30},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
  const placed=app.lamp(discovered().id);
  assert.equal(placed.querySelector('[data-sync-power]').getAttribute('opacity'),'0','not connected rows stay neutral');
  await app.click(app.$('#list-toggle'));
@@ -546,7 +680,7 @@ test('a table lamp stands on the desk by default, keeps its shape and draws a sh
  app.dispatch(app.stage,'pointerdown',{clientX:500+40*3.3,clientY:740});await app.settle();
  await app.advance(300);
  const row=app.posts.at(-1).body.devices.at(-1);
- assert.deepEqual([row.shape,row.zones,row.positionCm],['table',1,{x:140,height:0}]);
+ assert.deepEqual([row.shape,row.zones,row.positionCm],['table',1,{x:140,height:0,depth:30}]);
  app.run('render()');assert.equal(json(app,"lamps.find(l=>l.id==='"+table.id+"').h"),0,'it stays under the desk');
  const lamp=app.lamp(table.id);
  assert.ok(lamp.querySelector('path.lens-off.solid'),'an unlit shade is black');
@@ -564,7 +698,7 @@ test('removing asks inline, keeps the place, and Found returns the lamp',async()
  await app.click(panel.querySelector('[data-remove="play-center"]'));
  await app.click(panel.querySelector('[data-remove-ok="play-center"]'));
  await app.advance(300);
- assert.deepEqual(app.posts.at(-1).body.devices[4],{id:'play-center',scale:50,sceneScale:50,positionCm:{x:100,height:40},orientation:'horizontal',enabled:false});
+ assert.deepEqual(app.posts.at(-1).body.devices[4],{id:'play-center',scale:50,sceneScale:50,positionCm:{x:100,height:40,depth:20},orientation:'horizontal',enabled:false});
  assert.equal(app.lamp('play-center'),null);assert.equal(app.$('#count').textContent,'5');
  await app.click(app.$('#list-toggle'));
  await app.click(app.$('#lamp-panel').querySelector('[data-restore="play-center"]'));
@@ -1251,22 +1385,22 @@ test('fromLayout reads version 6 and version 7 screens and pack writes the scree
  // The monitor lamp's position is the screen position.
  app.run('lamps.find(l=>l.id==="hue-monitor").x=-20;lamps.find(l=>l.id==="hue-monitor").h=125');
  const packed=json(app,'pack()');
- assert.deepEqual(packed.screen.positionCm,{x:80,height:125});
- assert.deepEqual(packed.devices.find(r=>r.id==='hue-monitor').positionCm,{x:80,height:125});
+ assert.deepEqual(packed.screen.positionCm,{x:80,height:125,depth:15});
+ assert.deepEqual(packed.devices.find(r=>r.id==='hue-monitor').positionCm,{x:80,height:125,depth:15});
  assert.equal('monitorInches' in packed,false);
 });
 
 test('version 8 keeps the desk id and place; a room with only lamps or a hanging display opens',async()=>{
  const app=await harness();
  const layout=canonical(saved());
- layout.furniture=[{id:'piece-12345678',kind:'desk',x:100,width:140,height:75}];
+ layout.furniture=[{id:'piece-12345678',kind:'desk',x:100,width:140,height:75,depth:0,deep:70}];
  layout.screen.on='piece-12345678';
  const model=json(app,'fromLayout('+JSON.stringify(layout)+').environment');
  assert.deepEqual([model.desk,model.display,model.width,model.height,model.support],[true,true,140,75,'piece-12345678']);
  app.run('applyModel(fromLayout('+JSON.stringify(layout)+'));environment.width=150');
  const packed=json(app,'pack()');
- assert.deepEqual(packed.furniture,[{id:'piece-12345678',kind:'desk',x:100,width:150,height:75}]);
- assert.deepEqual([packed.version,packed.screen.on],[8,'piece-12345678']);
+ assert.deepEqual(packed.furniture,[{id:'piece-12345678',kind:'desk',x:100,width:150,height:75,depth:0,deep:70}]);
+ assert.deepEqual([packed.version,packed.screen.on],[9,'piece-12345678']);
  // Lamps only: no desk, no display.
  const bare={...structuredClone(layout),furniture:[]};delete bare.screen;
  const empty=json(app,'fromLayout('+JSON.stringify(bare)+').environment');
@@ -1304,8 +1438,8 @@ test('version 8 keeps the desk id and place; a room with only lamps or a hanging
  app.run('environment.display=false;removeFurniture("desk");addFurniture("desk")');
  assert.equal(json(app,'pack()').furniture[0].x,100);
  // A display on a cabinet, or hanging over a desk, is not drawn yet.
- const cabinet={...structuredClone(layout),furniture:[...layout.furniture,{id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50}]};
- assert.deepEqual(json(app,'fromLayout('+JSON.stringify(cabinet)+').environment.cabinets'),[{id:'piece-0000abcd',kind:'cabinet',x:200,width:60,height:50}]);
+ const cabinet={...structuredClone(layout),furniture:[...layout.furniture,{id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:0,deep:40}]};
+ assert.deepEqual(json(app,'fromLayout('+JSON.stringify(cabinet)+').environment.cabinets'),[{id:'piece-0000abcd',kind:'cabinet',x:200,width:60,height:50,depth:0,deep:40}]);
  assert.equal(app.run('fromLayout('+JSON.stringify({...cabinet,screen:{...cabinet.screen,on:'piece-0000abcd'}})+')'),null);
  assert.equal(app.run('fromLayout('+JSON.stringify({...layout,screen:{...layout.screen,on:null}})+')'),null);
 });
@@ -1392,7 +1526,7 @@ test('the desk, monitor and zone are edited in place and saved in layout units',
  app.run('select("desk")');app.run('changeField("height",90)');
  await app.advance(300);
  const body=app.posts.at(-1).body;
- assert.deepEqual(body.furniture,[{id:'piece-00000001',kind:'desk',x:100,width:160,height:90}]);assert.deepEqual(body.devices[2].positionCm,{x:100,height:115},'the monitor rides on the tabletop');
+ assert.deepEqual(body.furniture,[{id:'piece-00000001',kind:'desk',x:100,width:160,height:90,depth:0,deep:70}]);assert.deepEqual(body.devices[2].positionCm,{x:100,height:115,depth:15},'the monitor rides on the tabletop');
  app.run('select("monitor")');app.run('changeField("inches",34)');await app.advance(300);
  assert.equal(app.posts.at(-1).body.screen.inches,34);assert.equal(app.posts.at(-1).body.monitorInches,undefined);
  await startSync(app);app.run('select("zone")');
@@ -1910,7 +2044,7 @@ test('a room without some of the six lamps loads as saved and writes no lamp bac
  app.run('setLamp(lamps.find(l=>l.id==="play-left"),l=>{l.scale=70})');await app.advance(300);
  const body=app.posts.at(-1).body;
  assert.deepEqual(body.devices.map(r=>r.id),['govee-right','play-left','play-center','play-right']);
- assert.deepEqual(body.screen.positionCm,{x:100,height:110},'the screen keeps its place without the strip row');
+ assert.deepEqual(body.screen.positionCm,{x:100,height:110,depth:15},'the screen keeps its place without the strip row');
 });
 
 test('an empty room has no lamps and the monitor alone moves the screen',async()=>{
@@ -1919,7 +2053,7 @@ test('an empty room has no lamps and the monitor alone moves the screen',async()
  assert.equal(app.run('lamps.length'),0);
  assert.equal(app.$('#count').textContent,'0');
  app.run('strip().x=20;persistIfChanged()');await app.advance(300);
- assert.deepEqual(app.posts.at(-1).body.screen.positionCm,{x:120,height:110});
+ assert.deepEqual(app.posts.at(-1).body.screen.positionCm,{x:120,height:110,depth:15});
  assert.deepEqual(app.posts.at(-1).body.devices,[]);
 });
 
@@ -1948,7 +2082,7 @@ test('the screen keeps the place of a moved monitor strip after the strip row go
  const app=await harness({layout:screenLayout(['hue-monitor','play-left'])});
  await app.advance(1000);
  app.run('lamps.find(l=>l.id==="hue-monitor").x=20;render();lamps=lamps.filter(l=>l.id!=="hue-monitor");render()');
- assert.deepEqual(json(app,'pack().screen.positionCm'),{x:120,height:110});
+ assert.deepEqual(json(app,'pack().screen.positionCm'),{x:120,height:110,depth:15});
 });
 
 test('a migrated lamp disconnects with a HomeKit note and reconnects through its found device',async()=>{
@@ -2618,7 +2752,7 @@ test('without a display the Monitor Strip draws as a bar where it was, and wraps
  app.run('removeFurniture("monitor")');await app.advance(300);
  assert.deepEqual(json(app,'(l=>[l.form,l.x,l.h])(lamps.find(l=>l.id==="hue-monitor"))'),['bar',before[1],before[2]]);
  const row=app.posts.at(-1).body.devices.find(d=>d.id==='hue-monitor');
- assert.deepEqual(row.positionCm,{x:before[1]+100,height:before[2]});
+ assert.deepEqual(row.positionCm,{x:before[1]+100,height:before[2],depth:15});
  // The strip, moved meanwhile, keeps its own place; the new display hangs at 110 cm on the axis.
  app.run('(l=>{l.x=60;l.h=70})(lamps.find(l=>l.id==="hue-monitor"));render()');
  app.run('addFurniture("monitor")');await app.advance(300);
