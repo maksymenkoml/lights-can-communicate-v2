@@ -579,13 +579,48 @@ const chipIcons={
 function iconSvg(id){return '<svg viewBox="-7 -7 14 14" aria-hidden="true">'+chipIcons[id]+'</svg>'}
 function knob(kind,x,y,cursor,label){return '<g class="handle'+(drag?.handle===kind?' active':'')+'" data-handle="'+kind+'" style="cursor:'+cursor+'" data-tooltip="'+label+'" aria-label="'+label+'"><circle cx="'+x+'" cy="'+y+'" r="14" fill="transparent"/><circle class="knob" cx="'+x+'" cy="'+y+'" r="5.5"/></g>'}
 function signed(v){return (v>0?'+':v<0?'−':'')+Math.abs(v)+' cm'}
-function lampFrame(l){
- const x=500+l.x*3.3,y=740-l.h*3.3-(l.form==='floor'?224:0);
- if(l.form==='floor')return {x,y,left:x-25,right:x+25,top:y-239,bottom:y+238,ref:740-l.h*3.3};
- if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16;return {x,y,left:x-w-24,right:x+w+24,top:y-h-24,bottom:y+h+6,ref:y}}
- if(l.form==='table')return {x,y,left:x-32,right:x+32,top:y-94,bottom:y+6,ref:y};
- return l.vertical?{x,y,left:x-23,right:x+23,top:y-55,bottom:y+55,ref:y}:{x,y,left:x-55,right:x+55,top:y-23,bottom:y+23,ref:y};
+// ------------------------------------------------------------- camera --
+// The room in front three-quarter view: one-point perspective from a raised eye in front
+// of the room, on the axis through the desk centre (room x 0). The front wall (depth 0)
+// keeps the flat mapping of the wall-only view, 3.3 units per cm with the floor at y 740,
+// so everything at the wall is drawn exactly as before. A plane parallel to the wall at
+// depth d is the wall drawing scaled by k about the vanishing point; with the eye at the
+// ceiling and 10 m away, the front of a 3 m deep room is drawn 1.43 times the wall's size.
+const CAMERA_SCALE=3.3,CAMERA_X=500,FLOOR_Y=740,EYE_HEIGHT_CM=300,CAMERA_DISTANCE_CM=1000;
+const HORIZON_Y=FLOOR_Y-EYE_HEIGHT_CM*CAMERA_SCALE;
+const camera={
+ scale:d=>d?CAMERA_DISTANCE_CM/(CAMERA_DISTANCE_CM-d):1,
+ // The SVG point of room x, height and depth (cm), and the drawing scale there.
+ at(x,h,d=0){const k=camera.scale(d),wall=FLOOR_Y-h*CAMERA_SCALE;return {x:CAMERA_X+x*CAMERA_SCALE*k,y:wall+(k-1)*(wall-HORIZON_Y),k}},
+ // The room point under an SVG point on the horizontal plane at height h (h 0 is the
+ // floor). A point at or above the horizon has no place on the plane: it reads as the wall.
+ plane(sx,sy,h){
+  const k=(sy-HORIZON_Y)/((EYE_HEIGHT_CM-h)*CAMERA_SCALE);
+  if(!(h<EYE_HEIGHT_CM)||!(k>0))return {x:(sx-CAMERA_X)/CAMERA_SCALE,d:0};
+  return {x:(sx-CAMERA_X)/(CAMERA_SCALE*k),d:CAMERA_DISTANCE_CM*(1-1/k)};
+ },
+ floor:(sx,sy)=>camera.plane(sx,sy,0),
+ // The wall drawing moved to depth d: a uniform scale about the vanishing point.
+ depth(d){const k=camera.scale(d),f=v=>+v.toFixed(6);return k===1?'':' transform="matrix('+f(k)+' 0 0 '+f(k)+' '+f(CAMERA_X*(1-k))+' '+f(HORIZON_Y*(1-k))+')"'},
+ // The SVG radii of a circle of r cm lying on the floor at depth d.
+ floorRadii(r,d){const k=camera.scale(d);return {rx:r*CAMERA_SCALE*k,ry:r*CAMERA_SCALE*k*k*EYE_HEIGHT_CM/CAMERA_DISTANCE_CM}}
+};
+const num=v=>+v.toFixed(3);
+// Where a light is drawn: its origin (a floor lamp's is its middle, 224 units above its
+// foot at the wall), its base on its support and the scale at its depth.
+function lampOrigin(l){const p=camera.at(l.x,l.h,l.d||0);return {x:p.x,y:l.form==='floor'?p.y-224*p.k:p.y,base:p.y,k:p.k}}
+// A light's box around its origin, in wall units.
+function lampBox(l){
+ if(l.form==='floor')return {left:-25,right:25,top:-239,bottom:238};
+ if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16;return {left:-w-24,right:w+24,top:-h-24,bottom:h+6}}
+ if(l.form==='table')return {left:-32,right:32,top:-94,bottom:6};
+ return l.vertical?{left:-23,right:23,top:-55,bottom:55}:{left:-55,right:55,top:-23,bottom:23};
 }
+function lampFrame(l){
+ const o=lampOrigin(l),b=lampBox(l),k=o.k;
+ return {x:o.x,y:o.y,left:o.x+b.left*k,right:o.x+b.right*k,top:o.y+b.top*k,bottom:o.y+b.bottom*k,ref:l.form==='floor'?o.base:o.y,k};
+}
+function lampTransform(l){const o=lampOrigin(l);return 'translate('+o.x+' '+o.y+')'+(o.k===1?'':' scale('+(+o.k.toFixed(6))+')')}
 // Labels in the scene (chips, dimension tags, the placement label) keep the UI's type size:
 // the scene scales with the window, so each label is drawn at one screen pixel per unit
 // around its anchor. labelUnit is the scene units per screen pixel at the last render.
@@ -614,7 +649,7 @@ function vDim(x,y1,y2){return Math.abs(y2-y1)<2?'':'<path class="dim" d="M'+(x-4
 function hDim(x1,x2,y){return Math.abs(x2-x1)<2?'':'<path class="dim" d="M'+x1+' '+(y-4)+'v8M'+x2+' '+(y-4)+'v8M'+x1+' '+y+'H'+x2+'"/>'}
 function frameOf({cx,cy,mw,mh,w,left,top}){
  if(selected==='desk')return {left,right:left+w,top:top-8,bottom:top+18,x:left+w/2};
- const c=cabinetOf(selected);if(c){const cw=c.width*3.3,cl=500+c.x*3.3-cw/2;return {left:cl,right:cl+cw,top:740-c.height*3.3-8,bottom:740,x:cl+cw/2}}
+ const c=cabinetOf(selected);if(c){const a=camera.at(c.x-c.width/2,c.height,c.depth??0),cw=c.width*3.3*a.k;return {left:a.x,right:a.x+cw,top:a.y-8,bottom:camera.at(c.x,0,c.depth??0).y,x:a.x+cw/2}}
  if(selected==='monitor'){const mx=cx-mw/2,my=cy-mh/2;return {left:mx-24,right:mx+mw+24,top:my-24,bottom:my+mh+6,x:cx}}
  const l=lamps.find(l=>l.id===selected&&l.enabled!==false);return l?lampFrame(l):null;
 }
@@ -638,32 +673,33 @@ function chipStatus(l){
 function handlesSvg(geo){
  if(!selected)return '';
  if(selected==='zone')return '<g class="handles">'+zoneHandlesSvg()+'</g>';
- const {cx,cy,mw,mh,w,left,top}=geo,f=frameOf(geo);if(!f)return '';
+ const {cx,cy,mw,mh,w,left,top,ax}=geo,f=frameOf(geo);if(!f)return '';
  const s=strip(),l=lamps.find(l=>l.id===selected&&l.enabled!==false);
  const m=[];let knobs='',extra='',chip='',diag=null;
  if(selected==='desk'){
   m.push({axis:'h',x1:left,x2:left+w,y:top+44,text:environment.width+' cm',edit:'width',value:environment.width});
-  const hx=deskHeightX(left,top);m.push({axis:'v',x:hx,y1:740,y2:top,text:environment.height+' cm',edit:'height',value:environment.height});
+  const hx=deskHeightX(left,top);m.push({axis:'v',x:hx,y1:camera.at(0,0,environment.deskDepth??0).y,y2:top,text:environment.height+' cm',edit:'height',value:environment.height});
   knobs+=knob('desk-w',left,top+8,'ew-resize','Desk width')+knob('desk-w',left+w,top+8,'ew-resize','Desk width')+knob('desk-h',hx,top,'ns-resize','Tabletop height');
   chip=chipSvg(left+w/2,top-12,'Desk','',[{id:'more',label:'Desk'+' settings'}]);
  }else if(selected==='monitor'){
   const mx=cx-mw/2,my=cy-mh/2,gap=monitorGap();
   m.push({axis:'v',x:f.left-12,y1:top,y2:my+mh,text:gap+' cm',edit:'gap',value:gap,leader:mx-4});
-  m.push({axis:'h',x1:500,x2:cx,y:758,text:signed(s.x),edit:'x',value:s.x});
+  m.push({axis:'h',x1:500,x2:ax,y:758,text:signed(s.x),edit:'x',value:s.x});
   knobs+=knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
  }else if(isCabinet(selected)){
-  const c=cabinetOf(selected),ct=740-c.height*3.3,hx=deskHeightX(f.left,ct);
+  const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,hx=deskHeightX(f.left,ct);
   m.push({axis:'h',x1:500,x2:f.x,y:758,text:signed(c.x),edit:'x',value:c.x});
   m.push({axis:'h',x1:f.left,x2:f.right,y:786,text:c.width+' cm',edit:'width',value:c.width});
-  m.push({axis:'v',x:hx,y1:740,y2:ct,text:c.height+' cm',edit:'height',value:c.height});
+  m.push({axis:'v',x:hx,y1:f.bottom,y2:ct,text:c.height+' cm',edit:'height',value:c.height});
   knobs+=knob('cab-w',f.left,ct+8,'ew-resize','Width')+knob('cab-w',f.right,ct+8,'ew-resize','Width')+knob('cab-h',hx,ct,'ns-resize','Height');
   chip=chipSvg(f.x,ct-12,CABINET.name,'',[{id:'more',label:CABINET.name+' settings'}]);
  }else if(l){
   if(l.form!=='strip'){
-   m.push({axis:'v',x:f.left-12,y1:740,y2:f.ref,text:l.h+' cm',edit:'h',value:l.h,leader:f.left});
-   m.push({axis:'h',x1:cx,x2:f.x,y:758,text:signed(l.x-s.x),edit:'x',value:l.x-s.x});
+   // Height from the floor under the light; left-right along the wall base from the screen axis.
+   m.push({axis:'v',x:f.left-12,y1:camera.at(l.x,0,l.d||0).y,y2:f.ref,text:l.h+' cm',edit:'h',value:l.h,leader:f.left});
+   m.push({axis:'h',x1:ax,x2:camera.at(l.x,0).x,y:758,text:signed(l.x-s.x),edit:'x',value:l.x-s.x});
   }
   const actions=[{id:'more',label:'Lamp settings'}];
   chip=chipSvg(f.x,f.top-6,l.name,chipStatus(l),actions);
@@ -694,7 +730,7 @@ const POWER_ICON='<path class="power" d="M0 -4.2V-0.8M2.5 -2.6A3.6 3.6 0 1 1 -2.
 const UNLINKED_ICON='<path d="M-1.3 1.3 -2.4 2.4A1.8 1.8 0 0 1 -4.9 -0.1L-3.8 -1.2M1.3 -1.3 2.4 -2.4A1.8 1.8 0 0 1 4.9 0.1L3.8 1.2M-0.6 -3.4V-4.6M3.4 0.6H4.6"/>';
 function healthMarkSvg(l){
  if(selected===l.id||l.enabled===false)return '';
- const f=lampFrame(l),cx=f.right-f.x-3,cy=f.top-f.y+3;
+ const edge=lampBox(l),cx=edge.right-3,cy=edge.top+3;
  if(l.unbound)return '<g class="health-badge unlinked" data-link-badge data-tooltip="Not connected"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/><g transform="translate('+cx+' '+cy+')">'+UNLINKED_ICON+'</g></g>';
  const p=livePower(l),m=lampBadge(l,p),b=m?.b;
  return '<g class="health-badge'+(m?.off?' off':'')+(m?.off&&p.can&&!p.busy?' switch-on':'')+(m?.off&&p.busy?' busy':'')+'" data-badge visibility="'+(b?'visible':'hidden')+'" style="--h-color:'+(b?levelColor[blockerLevel(b)]:'var(--bad)')+'" data-tooltip="'+esc(badgeTip(p,m))+'"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/><text x="'+cx+'" y="'+(cy+3.6)+'">!</text><g transform="translate('+cx+' '+cy+')">'+POWER_ICON+'</g></g>';
@@ -737,7 +773,6 @@ function washBoost(colors){
  return +(1+.8*(1-sat)).toFixed(3);
 }
 function lampSvg(l){
- const x=500+l.x*3.3,y=740-l.h*3.3-(l.form==='floor'?224:0);
  const colors=liveColors(l),beam=beamColor(colors),power=opacityText(lampLevel(colors));
  let box='',body='',wash='',off='',lens='',hit='';
  const glowOpacity=.21;
@@ -780,57 +815,118 @@ function lampSvg(l){
   lens='<g transform="rotate('+rotation+')"><rect x="-35" y="-7" width="70" height="13" rx="6.5" fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="29" opacity=".25" d="M-30 -2H30"/></g>';
  }
  const mark=healthMarkSvg(l);
- return '<g class="lamp '+(selected===l.id?'chosen':'')+'" data-lamp="'+l.id+'" transform="translate('+x+' '+y+')" role="button" tabindex="0" aria-label="'+esc(l.name)+'"><g data-beam style="--beam:'+beam+';--wash-boost:'+washBoost(colors)+'" pointer-events="none"><defs><linearGradient id="lens-'+l.id+'" '+lensAxis(l)+'>'+lensStops(l,colors,beam)+'</linearGradient>'+washGradient(l,colors)+'</defs><g data-sync-power opacity="'+power+'">'+wash+'</g>'+body+off+'<g data-sync-power opacity="'+power+'">'+lens+'</g></g>'+(hit||'<rect class="hit" '+box+' rx="8"/>')+'<rect class="outline" '+box+' rx="8" pointer-events="none"/>'+mark+'</g>';
+ return '<g class="lamp '+(selected===l.id?'chosen':'')+'" data-lamp="'+l.id+'" transform="'+lampTransform(l)+'" role="button" tabindex="0" aria-label="'+esc(l.name)+'"><g data-beam style="--beam:'+beam+';--wash-boost:'+washBoost(colors)+'" pointer-events="none"><defs><linearGradient id="lens-'+l.id+'" '+lensAxis(l)+'>'+lensStops(l,colors,beam)+'</linearGradient>'+washGradient(l,colors)+'</defs><g data-sync-power opacity="'+power+'">'+wash+'</g>'+body+off+'<g data-sync-power opacity="'+power+'">'+lens+'</g></g>'+(hit||'<rect class="hit" '+box+' rx="8"/>')+'<rect class="outline" '+box+' rx="8" pointer-events="none"/>'+mark+'</g>';
 }
 const BEZEL=5;
-function environmentSvg({cx,cy,mw,mh,w,left,top}){
- const right=left+w,bottom=cy+mh/2,mx=cx-mw/2,my=cy-mh/2;
- // The bloom region is in each lamp's own coordinates, not its bounding box: a floor lamp's
- // glow is a vertical line and a Play's a horizontal one, whose zero-width box would switch the
- // blur off and leave a hard coloured capsule around the lens.
- const defs='<defs><linearGradient id="wood-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--wood-top)"/><stop offset="1" stop-color="var(--wood-front)"/></linearGradient><linearGradient id="glass-face" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--glass-top)"/><stop offset=".5" stop-color="var(--glass-bottom)"/><stop offset="1" stop-color="var(--glass-top)"/></linearGradient><filter id="furniture-shadow" x="-100%" y="-200%" width="300%" height="500%"><feGaussianBlur stdDeviation="5"/></filter></defs>';
- // A room without a desk or a display draws neither; a display without a desk hangs, with no stand.
- if(!environment.desk&&!environment.display&&!environment.cabinets?.length)return '';
- let out=defs+(environment.cabinets??[]).map(cabinetSvg).join('');
- if(environment.desk){
-  let desk='<ellipse cx="'+(left+w/2)+'" cy="741" rx="'+(w/2-3)+'" ry="5" fill="#243247" opacity=".08" filter="url(#furniture-shadow)"/>';
-  for(const x of [left+15,right-27])desk+='<rect x="'+x+'" y="'+(top+13)+'" width="12" height="'+(740-top-15)+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+(x-9)+'" y="736" width="30" height="4" rx="2" fill="var(--furniture-metal)"/>';
-  desk+='<rect x="'+(left+17)+'" y="'+(top+23)+'" width="'+(w-34)+'" height="5" rx="2" fill="var(--furniture-metal)" opacity=".55"/><rect x="'+left+'" y="'+top+'" width="'+w+'" height="16" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/><path d="M'+(left+8)+' '+(top+8)+'H'+(right-8)+'M'+(left+17)+' '+(top+11)+'H'+(right-28)+'" stroke="#70451f" stroke-opacity=".12" stroke-width=".6"/>';
-  const deskHit='<rect x="'+(left-5)+'" y="'+(top-12)+'" width="'+(w+10)+'" height="45" fill="transparent"/>';
-  out+='<g class="desk-group '+(selected==='desk'?'chosen':'')+'" data-select="desk" tabindex="0" role="button" aria-label="Desk">'+desk+'<path class="furniture-select" d="M'+left+' '+(top-6)+'H'+right+'"/>'+deskHit+'</g>';
- }
- if(environment.display){
-  // The diagonal measures the picture, so the bezel is drawn outside it and Sync samples sit on the picture's edge.
-  const B=BEZEL,stand=environment.desk?'<path d="M'+cx+' '+(bottom+B)+'v'+Math.max(0,top-bottom-B-9)+'" stroke="var(--furniture-metal)" stroke-width="5"/><path d="M'+cx+' '+(top-10)+'l-31 7h62Z" fill="var(--furniture-metal)"/>':'';
-  const monitor='<rect x="'+(mx-B)+'" y="'+(my-B)+'" width="'+(mw+2*B)+'" height="'+(mh+2*B)+'" rx="7" fill="#445367" stroke="#77879b" stroke-width="1"/><rect x="'+mx+'" y="'+my+'" width="'+mw+'" height="'+mh+'" rx="3" fill="url(#glass-face)"/><path d="M'+(mx+3)+' '+(my+1)+'H'+(mx+mw-3)+'" stroke="#eaf5ff" stroke-opacity=".4"/>'+stand+'<circle cx="'+cx+'" cy="'+(my+mh+B/2)+'" r=".9" fill="#c8d7e9" opacity=".5"/>';
-  out+='<g class="monitor-group '+(selected==='monitor'?'chosen':'')+(selected&&selected===wrapOf(lamps)?.id?' paired':'')+'" data-select="monitor" tabindex="0" role="button" aria-label="Display">'+monitor+'<rect class="furniture-select" x="'+(mx-3-BEZEL)+'" y="'+(my-3-BEZEL)+'" width="'+(mw+6+2*BEZEL)+'" height="'+(mh+6+2*BEZEL)+'" rx="9"/></g>';
- }
- return out;
+// The room: the front wall, a floor with a 50 cm grid that runs toward the viewer and faint
+// side walls, 600 cm wide (x -300..300), 300 cm high and 300 cm deep.
+const ROOM_HEIGHT=300;
+// An SVG path point of a room place.
+const spot=(x,h,d)=>{const p=camera.at(x,h,d);return num(p.x)+' '+num(p.y)};
+function roomWallSvg(){
+ const a=camera.at(-X_LIMIT,ROOM_HEIGHT),b=camera.at(X_LIMIT,0);
+ return '<g id="room-wall" pointer-events="none"><rect x="'+a.x+'" y="'+a.y+'" width="'+(b.x-a.x)+'" height="'+(b.y-a.y)+'" fill="url(#wall-face)"/></g>';
 }
-// A cabinet: a wood top over a body with one drawer and a plinth, at any width and height.
+function roomFloorSvg(){
+ const X=X_LIMIT,D=ROOM_DEPTH,H=ROOM_HEIGHT;let grid='';
+ for(let x=-X;x<=X;x+=50)grid+='M'+spot(x,0,0)+'L'+spot(x,0,D);
+ for(let d=50;d<=D;d+=50)grid+='M'+spot(-X,0,d)+'L'+spot(X,0,d);
+ return '<g id="room-floor" pointer-events="none">'
+  +'<path class="side-wall" d="M'+spot(-X,0,0)+'L'+spot(-X,0,D)+'L'+spot(-X,H,D)+'L'+spot(-X,H,0)+'Z" fill="url(#side-left)"/>'
+  +'<path class="side-wall" d="M'+spot(X,0,0)+'L'+spot(X,0,D)+'L'+spot(X,H,D)+'L'+spot(X,H,0)+'Z" fill="url(#side-right)"/>'
+  +'<path class="floor-face" d="M'+spot(-X,0,0)+'L'+spot(X,0,0)+'L'+spot(X,0,D)+'L'+spot(-X,0,D)+'Z" fill="url(#floor-face)"/>'
+  +'<path class="floor-grid" d="'+grid+'"/>'
+  +'<path class="room-edge" d="M'+spot(-X,0,D)+'L'+spot(-X,0,0)+'L'+spot(X,0,0)+'L'+spot(X,0,D)+'M'+spot(-X,0,0)+'L'+spot(-X,H,0)+'M'+spot(X,0,0)+'L'+spot(X,H,0)+'"/></g>';
+}
+// The objects of the room, far first: a piece by its back edge, a light by its base, the
+// display and the Sync Box where they stand on the desk, the chair at the seat.
+function sceneObjectsSvg(){
+ const g=wallGeometry(),items=[];
+ for(const c of environment.cabinets??[])items.push([c.depth??0,cabinetSvg(c)]);
+ if(environment.desk)items.push([environment.deskDepth??0,deskSvg(g)]);
+ if(environment.display)items.push([strip().d??0,displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g))]);
+ if(syncHere())items.push([boxDepth(),syncBoxSvg()]);
+ if(environment.display)items.push([environment.seat.d,seatSvg()]);
+ for(const l of activeLamps())items.push([l.d||0,lampSvg(l)]);
+ return items.map((item,i)=>[...item,i]).sort((a,b)=>a[0]-b[0]||a[2]-b[2]).map(item=>item[1]).join('');
+}
+// The desk: a tabletop from its back edge to its front, the wall drawing of its front edge
+// and legs moved to their depths.
+function deskSvg({w,left,top}){
+ const right=left+w,d0=environment.deskDepth??0,d1=d0+(environment.deskDeep??PIECE_DEEP.desk.fallback),ht=environment.height,x0=(environment.deskX??0)-environment.width/2,x1=x0+environment.width;
+ const legs=xs=>xs.map(x=>'<rect x="'+x+'" y="'+(top+13)+'" width="12" height="'+(740-top-15)+'" rx="2" fill="var(--furniture-metal)"/><path d="M'+(x+1)+' '+(top+22)+'V736" stroke="#ffffff" stroke-opacity=".18"/><rect x="'+(x-9)+'" y="736" width="30" height="4" rx="2" fill="var(--furniture-metal)"/>').join('');
+ let desk='<path class="furniture-shadow" d="M'+spot(x0-3,0,d0)+'L'+spot(x1+3,0,d0)+'L'+spot(x1+6,0,d1+6)+'L'+spot(x0-6,0,d1+6)+'Z" fill="#172334" opacity=".14" filter="url(#furniture-shadow)"/>';
+ desk+='<g'+camera.depth(d0+4)+'>'+legs([left+15,right-27])+'<rect x="'+(left+17)+'" y="'+(top+23)+'" width="'+(w-34)+'" height="5" rx="2" fill="var(--furniture-metal)" opacity=".55"/></g>';
+ desk+='<g'+camera.depth(d1-4)+'>'+legs([left+15,right-27])+'</g>';
+ desk+='<path class="desk-top" d="M'+spot(x0,ht,d0)+'L'+spot(x1,ht,d0)+'L'+spot(x1,ht,d1)+'L'+spot(x0,ht,d1)+'Z" fill="url(#wood-top)"/>';
+ desk+='<g'+camera.depth(d1)+'><rect x="'+left+'" y="'+top+'" width="'+w+'" height="16" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/><path d="M'+(left+8)+' '+(top+8)+'H'+(right-8)+'M'+(left+17)+' '+(top+11)+'H'+(right-28)+'" stroke="#70451f" stroke-opacity=".12" stroke-width=".6"/></g>';
+ const deskHit='<path d="M'+spot(x0-1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht+3.6,d0)+'L'+spot(x1+1.5,ht-10,d1)+'L'+spot(x0-1.5,ht-10,d1)+'Z" fill="transparent"/>';
+ return '<g class="desk-group '+(selected==='desk'?'chosen':'')+'" data-select="desk" tabindex="0" role="button" aria-label="Desk">'+desk+'<path class="furniture-select"'+camera.depth(d0)+' d="M'+left+' '+(top-6)+'H'+right+'"/>'+deskHit+'</g>';
+}
+// The display at the screen's depth; on a desk it stands on the tabletop, else it hangs.
+function displaySvg({cx,cy,mw,mh,top}){
+ const bottom=cy+mh/2,mx=cx-mw/2,my=cy-mh/2;
+ // The diagonal measures the picture, so the bezel is drawn outside it and Sync samples sit on the picture's edge.
+ const B=BEZEL,stand=environment.desk?'<path d="M'+cx+' '+(bottom+B)+'v'+Math.max(0,top-bottom-B-9)+'" stroke="var(--furniture-metal)" stroke-width="5"/><path d="M'+cx+' '+(top-10)+'l-31 7h62Z" fill="var(--furniture-metal)"/>':'';
+ const monitor='<rect x="'+(mx-B)+'" y="'+(my-B)+'" width="'+(mw+2*B)+'" height="'+(mh+2*B)+'" rx="7" fill="#445367" stroke="#77879b" stroke-width="1"/><rect x="'+mx+'" y="'+my+'" width="'+mw+'" height="'+mh+'" rx="3" fill="url(#glass-face)"/><path d="M'+(mx+3)+' '+(my+1)+'H'+(mx+mw-3)+'" stroke="#eaf5ff" stroke-opacity=".4"/>'+stand+'<circle cx="'+cx+'" cy="'+(my+mh+B/2)+'" r=".9" fill="#c8d7e9" opacity=".5"/>';
+ return '<g class="monitor-group '+(selected==='monitor'?'chosen':'')+(selected&&selected===wrapOf(lamps)?.id?' paired':'')+'" data-select="monitor" tabindex="0" role="button" aria-label="Display"'+camera.depth(strip().d??0)+'>'+monitor+'<rect class="furniture-select" x="'+(mx-3-BEZEL)+'" y="'+(my-3-BEZEL)+'" width="'+(mw+6+2*BEZEL)+'" height="'+(mh+6+2*BEZEL)+'" rx="9"/></g>';
+}
+// A cabinet: a wood top from its back edge to its front over a front with one drawer and a
+// plinth, at any width and height.
 function cabinetSvg(c){
  const w=c.width*3.3,left=500+c.x*3.3-w/2,right=left+w,top=740-c.height*3.3,cx=left+w/2,body=732-top-14,dh=Math.min(18*3.3,body*.4),pw=Math.min(34,w*.4);
- let s='<ellipse cx="'+cx+'" cy="741" rx="'+(w/2-2)+'" ry="5" fill="#243247" opacity=".1" filter="url(#furniture-shadow)"/><rect x="'+(left+6)+'" y="732" width="'+(w-12)+'" height="8" fill="#2b3442" opacity=".5"/>';
- s+='<rect x="'+(left+2)+'" y="'+(top+10)+'" width="'+(w-4)+'" height="'+(732-top-10)+'" rx="2" fill="var(--wood-front)"/>';
- s+='<rect x="'+(left+5)+'" y="'+(top+16)+'" width="'+(w-10)+'" height="'+(dh-3)+'" rx="2" fill="var(--wood-top)" fill-opacity=".3" stroke="#5a3d22" stroke-opacity=".25"/>';
- s+='<rect x="'+(cx-pw/2)+'" y="'+(top+14.5+dh/2-2.5)+'" width="'+pw+'" height="5" rx="2.5" fill="var(--furniture-metal)"/>';
- if(body-dh>8)s+='<rect x="'+(left+5)+'" y="'+(top+16+dh)+'" width="'+(w-10)+'" height="'+(732-top-19-dh)+'" rx="2" fill="none" stroke="#5a3d22" stroke-opacity=".2"/>';
- s+='<rect x="'+left+'" y="'+top+'" width="'+w+'" height="14" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/>';
- return '<g class="cabinet-group'+(selected===c.id?' chosen':'')+'" data-select="'+c.id+'" tabindex="0" role="button" aria-label="'+CABINET.name+'">'+s+'<path class="furniture-select" d="M'+left+' '+(top-6)+'H'+right+'"/></g>';
+ const d0=c.depth??0,d1=d0+(c.deep??PIECE_DEEP.cabinet.fallback),x0=c.x-c.width/2,x1=c.x+c.width/2;
+ let s='<path class="furniture-shadow" d="M'+spot(x0-2,0,d0)+'L'+spot(x1+2,0,d0)+'L'+spot(x1+4,0,d1+4)+'L'+spot(x0-4,0,d1+4)+'Z" fill="#172334" opacity=".16" filter="url(#furniture-shadow)"/>';
+ s+='<path class="cabinet-top" d="M'+spot(x0,c.height,d0)+'L'+spot(x1,c.height,d0)+'L'+spot(x1,c.height,d1)+'L'+spot(x0,c.height,d1)+'Z" fill="url(#wood-top)"/>';
+ let f='<rect x="'+(left+6)+'" y="732" width="'+(w-12)+'" height="8" fill="#2b3442" opacity=".5"/>';
+ f+='<rect x="'+(left+2)+'" y="'+(top+10)+'" width="'+(w-4)+'" height="'+(732-top-10)+'" rx="2" fill="var(--wood-front)"/>';
+ f+='<rect x="'+(left+5)+'" y="'+(top+16)+'" width="'+(w-10)+'" height="'+(dh-3)+'" rx="2" fill="var(--wood-top)" fill-opacity=".3" stroke="#5a3d22" stroke-opacity=".25"/>';
+ f+='<rect x="'+(cx-pw/2)+'" y="'+(top+14.5+dh/2-2.5)+'" width="'+pw+'" height="5" rx="2.5" fill="var(--furniture-metal)"/>';
+ if(body-dh>8)f+='<rect x="'+(left+5)+'" y="'+(top+16+dh)+'" width="'+(w-10)+'" height="'+(732-top-19-dh)+'" rx="2" fill="none" stroke="#5a3d22" stroke-opacity=".2"/>';
+ f+='<rect x="'+left+'" y="'+top+'" width="'+w+'" height="14" rx="3" fill="url(#wood-face)"/><path d="M'+(left+3)+' '+(top+1)+'H'+(right-3)+'" stroke="var(--wood-edge)" stroke-width="2"/>';
+ return '<g class="cabinet-group'+(selected===c.id?' chosen':'')+'" data-select="'+c.id+'" tabindex="0" role="button" aria-label="'+CABINET.name+'">'+s+'<g'+camera.depth(d1)+'>'+f+'</g><path class="furniture-select"'+camera.depth(d0)+' d="M'+left+' '+(top-6)+'H'+right+'"/></g>';
 }
-// The Sync Box on the desktop of its room. Its front light shows the box: dark when it is
-// not connected or not answering, dim when ready, lit while it syncs.
+// The Sync Box on the desktop of its room, halfway between the desk's back and front edges.
+// Its front light shows the box: dark when it is not connected or not answering, dim when
+// ready, lit while it syncs.
 function boxLed(){return box.syncing===true?'sync':box.state==='ready'?'ready':'off'}
+function boxDepth(){return environment.desk?(environment.deskDepth??0)+(environment.deskDeep??PIECE_DEEP.desk.fallback)/2:0}
 function syncBoxSvg(){
  if(!syncHere())return '';
  const top=740-deskTop()*3.3;
  const bx=500+boxX()*3.3,w=BOX_W*3.3,h=BOX_H*3.3,x=bx-w/2,y=top-h;
- return '<g class="box-group'+(selected==='box'?' chosen':'')+'" data-select="box" data-led="'+boxLed()+'" tabindex="0" role="button" aria-label="Sync Box">'
+ return '<g class="box-group'+(selected==='box'?' chosen':'')+'" data-select="box" data-led="'+boxLed()+'" tabindex="0" role="button" aria-label="Sync Box"'+camera.depth(boxDepth())+'>'
   +'<rect x="'+(x-5)+'" y="'+(y-10)+'" width="'+(w+10)+'" height="'+(h+12)+'" fill="transparent"/>'
   +'<rect class="box-body" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/>'
   +'<path d="M'+(x+3)+' '+(y+1)+'H'+(x+w-3)+'" stroke="#ffffff" stroke-opacity=".2"/>'
   +'<rect class="box-led" x="'+(bx-10)+'" y="'+(y+h-3.6)+'" width="20" height="1.6" rx=".8"/>'
   +'<rect class="furniture-select" x="'+(x-4)+'" y="'+(y-4)+'" width="'+(w+8)+'" height="'+(h+8)+'" rx="5"/></g>';
+}
+// The seat, the owner's eye: an office chair seen from behind, a ring on the floor where it
+// stands and a dot at the eye's height. Seat editing is not here yet, so the chair lets
+// the pointer through to the lights behind it.
+function seatSvg(){
+ const s=environment.seat,X=500+s.x*3.3,y=h=>740-h*3.3,foot=camera.at(s.x,0,s.d),ring=camera.floorRadii(28,s.d),eye=camera.at(s.x,s.h,s.d);
+ const base='<path d="M'+(X-90)+' '+y(3)+'H'+(X+90)+'M'+X+' '+y(3)+'V'+y(44)+'" stroke="var(--chair-frame)" stroke-width="6" stroke-linecap="round"/>'+[-90,0,90].map(dx=>'<circle cx="'+(X+dx)+'" cy="'+y(1.5)+'" r="5" fill="var(--chair-frame)"/>').join('');
+ const cushion='<rect x="'+(X-80)+'" y="'+y(50)+'" width="160" height="'+(6*3.3)+'" rx="8" fill="var(--chair)" stroke="var(--chair-frame)" stroke-width="1.2"/>';
+ const back='<path d="M'+(X-14)+' '+y(50)+'V'+y(62)+'M'+(X+14)+' '+y(50)+'V'+y(62)+'" stroke="var(--chair-frame)" stroke-width="5"/><rect x="'+(X-76)+'" y="'+y(105)+'" width="152" height="'+(43*3.3)+'" rx="22" fill="var(--chair)" stroke="var(--chair-frame)" stroke-width="1.2"/>';
+ return '<g id="seat-chair" class="seat-group" data-seat="seat" pointer-events="none" aria-hidden="true">'
+  +'<ellipse class="seat-ring" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(ring.rx)+'" ry="'+num(ring.ry)+'"/>'
+  +'<g class="chair"><g'+camera.depth(s.d)+'>'+base+cushion+'</g><g'+camera.depth(Math.min(ROOM_DEPTH,s.d+22))+'>'+back+'</g></g>'
+  +'<circle class="seat-eye" cx="'+eye.x+'" cy="'+eye.y+'" r="4.5"/></g>';
+}
+// What is drawn under each light, over the objects: a ring where it stands on the floor
+// and, for a light above the floor, a line down to it.
+function lightMarksSvg(){
+ let out='<g id="light-marks" pointer-events="none">';
+ for(const l of activeLamps()){
+  if(l.form==='strip')continue;
+  const d=l.d||0,foot=camera.at(l.x,0,d),r=camera.floorRadii(l.form==='floor'?12:l.form==='table'?10:14,d);
+  out+='<g class="light-mark" data-mark-for="'+l.id+'"><ellipse class="floor-mark" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(r.rx)+'" ry="'+num(r.ry)+'"/>';
+  if(l.h>0){const top=camera.at(l.x,l.h,d);out+='<path class="drop-line" d="M'+top.x+' '+top.y+'V'+foot.y+'"/>'}
+  out+='</g>';
+ }
+ return out+'</g>';
 }
 // The monitor picture in the Sync view: a soft gradient of the strip's emitted colours
 // while Sync runs; otherwise a fixed radial demo picture that the lamps preview.
@@ -849,7 +945,7 @@ function sceneDemoColors(l){
 }
 // The view without Sync has no picture; while its scene is a demo the screen says so.
 function sceneScreenSvg({cx,cy,mh}){
- return '<g id="scene-screen" pointer-events="none"><text class="screen-demo" x="'+(cx+mh*.03)+'" y="'+cy+'" font-size="'+(+(mh*.2).toFixed(1))+'" text-anchor="middle" dominant-baseline="central" opacity="'+(scenePreview()?1:0)+'" data-scene-demo>Demo</text></g>';
+ return '<g id="scene-screen" pointer-events="none"'+camera.depth(strip().d??0)+'><text class="screen-demo" x="'+(cx+mh*.03)+'" y="'+cy+'" font-size="'+(+(mh*.2).toFixed(1))+'" text-anchor="middle" dominant-baseline="central" opacity="'+(scenePreview()?1:0)+'" data-scene-demo>Demo</text></g>';
 }
 const screenDemo=()=>mode==='sync'&&!liveScreenStops();
 const screenStops=()=>liveScreenStops()||Array(5).fill(SCREEN_DARK);
@@ -886,12 +982,11 @@ function demoWheelSvg(cx,cy,mw,mh){
 }
 function syncScreenSvg({cx,cy,mw,mh}){
  const stops=screenStops(),offsets=[0,25,50,75,100],x=cx-mw/2,y=cy-mh/2,w=mw,h=mh,demo=screenDemo();
- return '<g id="sync-screen" pointer-events="none"><defs><clipPath id="screen-clip"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/></clipPath><linearGradient id="screen-colors" x1="0" y1="0" x2="1" y2="0">'+offsets.map((o,i)=>'<stop offset="'+o+'%" stop-color="'+stops[i]+'"/>').join('')+'</linearGradient><linearGradient id="screen-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f1c2a" stop-opacity="0"/><stop offset="1" stop-color="#0f1c2a" stop-opacity=".45"/></linearGradient></defs><rect class="screen-off" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/><rect id="screen-image" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-colors)" opacity="'+(demo?0:1)+'"/><g id="screen-demo-image" clip-path="url(#screen-clip)" opacity="'+(demo?1:0)+'">'+demoWheelSvg(cx,cy,mw,mh)+'</g><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-shade)"/><text class="screen-demo" x="'+(cx+h*.03)+'" y="'+cy+'" font-size="'+(+(h*.2).toFixed(1))+'" text-anchor="middle" dominant-baseline="central" opacity="'+(demo?1:0)+'" data-screen-demo>Demo</text></g>';
+ return '<g id="sync-screen" pointer-events="none"'+camera.depth(strip().d??0)+'><defs><clipPath id="screen-clip"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/></clipPath><linearGradient id="screen-colors" x1="0" y1="0" x2="1" y2="0">'+offsets.map((o,i)=>'<stop offset="'+o+'%" stop-color="'+stops[i]+'"/>').join('')+'</linearGradient><linearGradient id="screen-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f1c2a" stop-opacity="0"/><stop offset="1" stop-color="#0f1c2a" stop-opacity=".45"/></linearGradient></defs><rect class="screen-off" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3"/><rect id="screen-image" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-colors)" opacity="'+(demo?0:1)+'"/><g id="screen-demo-image" clip-path="url(#screen-clip)" opacity="'+(demo?1:0)+'">'+demoWheelSvg(cx,cy,mw,mh)+'</g><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="url(#screen-shade)"/><text class="screen-demo" x="'+(cx+h*.03)+'" y="'+cy+'" font-size="'+(+(h*.2).toFixed(1))+'" text-anchor="middle" dominant-baseline="central" opacity="'+(demo?1:0)+'" data-screen-demo>Demo</text></g>';
 }
 function syncZones(l,{cx,cy,mw,mh}){
- const x=500+l.x*3.3;
  return syncProjection(l).map((row,i)=>{
-  const y=740-(l.form==='floor'?l.h+6+(i+.5)*128/7:sampleHeight(l))*3.3;
+  const {x,y}=camera.at(l.x,l.form==='floor'?l.h+6+(i+.5)*128/7:sampleHeight(l),l.d||0);
   if(!row.point||row.gain<=0)return {x,y,on:false};
   const [u,v]=row.point;
   return {x,y,on:true,u,v,sx:cx+(u-.5)*mw,sy:cy+(.5-v)*mh,c:zoneColor(l,i)};
@@ -928,11 +1023,19 @@ function syncVisibilitySvg(){
  if(on)out+='<g pointer-events="none">'+tagSvg(sx(P[1].x)+4,sy(P[1].h),'100%','',0,'start')+tagSvg(sx(P[2].x)+4,sy(P[2].h),'0%','',0,'start')+'</g>';
  return out+'</g>';
 }
-function sceneGeometry(){const s=strip(),cx=500+s.x*3.3,cy=740-s.h*3.3,mw=monitorWidthCm(environment.inches)*3.3,mh=mw*9/16,w=environment.width*3.3,dc=500+(environment.deskX??0)*3.3;return {cx,cy,mw,mh,w,left:dc-w/2,top:740-environment.height*3.3}}
+// The wall drawing of the display and the desk (depth 0, as the flat view drew them);
+// camera.depth moves each to its depth.
+function wallGeometry(){const s=strip(),cx=500+s.x*3.3,cy=740-s.h*3.3,mw=monitorWidthCm(environment.inches)*3.3,mh=mw*9/16,w=environment.width*3.3,dc=500+(environment.deskX??0)*3.3;return {cx,cy,mw,mh,w,left:dc-w/2,top:740-environment.height*3.3}}
+// Where they are drawn: the display at the screen's depth, the tabletop's back edge (the
+// desk's stored depth, where its handles are) and ax, the screen centre on the wall.
+function sceneGeometry(){
+ const s=strip(),m=camera.at(s.x,s.h,s.d??0),mw=monitorWidthCm(environment.inches)*3.3*m.k,a=camera.at((environment.deskX??0)-environment.width/2,environment.height,environment.deskDepth??0);
+ return {cx:m.x,cy:m.y,mw,mh:mw*9/16,k:m.k,w:environment.width*3.3*a.k,left:a.x,top:a.y,ax:camera.at(s.x,0).x};
+}
 
 // ------------------------------------------------------------ render --
 let focusState=new Map(),skipClick=false,menuOpen=false;
-function focusKey(n){return n.dataset.lamp||n.dataset.washFor||n.dataset.select}
+function focusKey(n){return n.dataset.lamp||n.dataset.washFor||n.dataset.markFor||n.dataset.select||n.dataset.seat}
 function applyFocus(){
  const on=!!selected,keep=new Set([selected]);
  if(cal?.mode==='test')keep.add(cal.reference);
@@ -941,7 +1044,7 @@ function applyFocus(){
  if(selected==='monitor'&&mode==='sync')lamps.forEach(l=>{if(!l.unbound&&l.enabled!==false&&!lampDark(l)&&syncSummary(l).active)keep.add(l.id)});
  // The strip wraps the monitor, so a chosen strip keeps it.
  if(selected&&selected===wrapOf(lamps)?.id)keep.add('monitor');
- const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.desk-group,.cabinet-group,.monitor-group,.box-group');
+ const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.light-mark,.seat-group,.desk-group,.cabinet-group,.monitor-group,.box-group');
  nodes.forEach(n=>{
   const key=focusKey(n),want=on&&!keep.has(key)?.22:1,was=focusState.has(key)?focusState.get(key):want;
   next.set(key,want);n.style.transition='none';n.style.opacity=was;if(was!==want)changed.push([n,want]);
@@ -951,11 +1054,21 @@ function applyFocus(){
 }
 function renderBaseScene(){
  updateStageViewport();labelUnit=stageUnit();
- const g=sceneGeometry(),{cx}=g;
- let out='<defs><linearGradient id="body-metal" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#344257"/><stop offset=".22" stop-color="#73829a"/><stop offset=".48" stop-color="#a6b2c3"/><stop offset=".62" stop-color="#738198"/><stop offset="1" stop-color="#344257"/></linearGradient><filter id="wall-wash" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="35"/></filter><filter id="bloom" filterUnits="userSpaceOnUse" x="-600" y="-600" width="1200" height="1200"><feGaussianBlur stdDeviation="23"/></filter></defs><path class="floor" d="M-4000 740H5000"/>';
- out+='<path class="desk-axis" d="M500 120V740"/>';if(selected&&Math.abs(cx-500)>1)out+='<path class="axis" d="M'+cx+' 170V740"/>';
- out+=syncVisibilitySvg();
- out+=environmentSvg(g)+syncBoxSvg()+(!environment.display?'':mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g))+activeLamps().map(lampSvg).join('')+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
+ const g=sceneGeometry();
+ // The bloom region is in each lamp's own coordinates, not its bounding box: a floor lamp's
+ // glow is a vertical line and a Play's a horizontal one, whose zero-width box would switch the
+ // blur off and leave a hard coloured capsule around the lens.
+ let out='<defs><linearGradient id="body-metal" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#344257"/><stop offset=".22" stop-color="#73829a"/><stop offset=".48" stop-color="#a6b2c3"/><stop offset=".62" stop-color="#738198"/><stop offset="1" stop-color="#344257"/></linearGradient><filter id="wall-wash" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="35"/></filter><filter id="bloom" filterUnits="userSpaceOnUse" x="-600" y="-600" width="1200" height="1200"><feGaussianBlur stdDeviation="23"/></filter>'
+  +'<filter id="floor-glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="16"/></filter>'
+  +'<linearGradient id="wall-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--wall-top)"/><stop offset="1" stop-color="var(--wall)"/></linearGradient>'
+  +'<linearGradient id="floor-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--floor-far)"/><stop offset="1" stop-color="var(--floor-near)"/></linearGradient>'
+  +'<linearGradient id="side-left" x1="0" y1="0" x2="1" y2="0"><stop stop-color="var(--wall-side)" stop-opacity="0"/><stop offset="1" stop-color="var(--wall-side)" stop-opacity=".85"/></linearGradient>'
+  +'<linearGradient id="side-right" x1="1" y1="0" x2="0" y2="0"><stop stop-color="var(--wall-side)" stop-opacity="0"/><stop offset="1" stop-color="var(--wall-side)" stop-opacity=".85"/></linearGradient>'
+  +'<linearGradient id="wood-face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--wood-top)"/><stop offset="1" stop-color="var(--wood-front)"/></linearGradient><linearGradient id="wood-top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--wood-front)"/><stop offset="1" stop-color="var(--wood-top)"/></linearGradient><linearGradient id="glass-face" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--glass-top)"/><stop offset=".5" stop-color="var(--glass-bottom)"/><stop offset="1" stop-color="var(--glass-top)"/></linearGradient><filter id="furniture-shadow" x="-100%" y="-200%" width="300%" height="500%"><feGaussianBlur stdDeviation="5"/></filter></defs>';
+ // The wall with its light and the lines drawn on it, then the floor and the light on it,
+ // the objects far first, the marks under the lights and the labels.
+ out+=roomWallSvg()+'<path class="desk-axis" d="M500 120V740"/>';if(selected&&Math.abs(g.ax-500)>1)out+='<path class="axis" d="M'+g.ax+' 170V740"/>';
+ out+=syncVisibilitySvg()+roomFloorSvg()+sceneObjectsSvg()+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
  $('#stage').innerHTML=out;applyFocus();
 }
 const RAY_MS=280;
@@ -980,16 +1093,22 @@ function animateRays(prev){
   host.append(el);setTimeout(()=>el.remove(),RAY_MS-(now-g.dead)+20);
  });
 }
+// The stage fits every object where it is drawn, from the highest top to the floor in front
+// of the deepest object (the seat, a light, the front edge of a piece) and the labels below.
 function updateStageViewport(){
  if(drag)return;
- const m=strip(),halfWidth=monitorWidthCm(environment.inches)/2,half=halfWidth*9/16*3.3;
- const top=Math.min(90,environment.display?740-m.h*3.3-half-28:90,...activeLamps().map(l=>740-l.h*3.3-(l.form==='floor'?470:l.form==='table'?110:l.vertical?65:35)),...(environment.cabinets??[]).map(c=>740-c.height*3.3-50));
+ const g=sceneGeometry(),lit=activeLamps(),cabinets=environment.cabinets??[],far=x=>Math.abs(x-CAMERA_X),seat=environment.display?environment.seat:null;
+ const front=p=>(p.depth??0)+(p.deep??0),desk=deskPiece(),pieces=[desk,...cabinets].filter(Boolean);
+ const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.vertical?65:35;
+ const top=Math.min(90,environment.display?g.cy-g.mh/2-28:90,...lit.map(l=>{const o=lampOrigin(l);return o.base-lift(l)*o.k}),...cabinets.map(c=>camera.at(c.x,c.height,c.depth??0).y-50));
  // Widen the room symmetrically so a lamp placed far from the desk stays visible.
- const reach=Math.max(500,...activeLamps().map(l=>Math.abs(l.x)*3.3+90),environment.desk?(Math.abs(environment.deskX??0)+environment.width/2)*3.3+90:0,
-  environment.display?(Math.abs(m.x)+halfWidth)*3.3+90:0,...(environment.cabinets??[]).map(c=>(Math.abs(c.x)+c.width/2)*3.3+90));
- $('#stage').setAttribute('viewBox',(500-reach)+' '+top+' '+(2*reach)+' '+(830-top));
+ const reach=Math.max(500,...lit.map(l=>{const f=lampFrame(l);return far(f.x)+90*f.k}),environment.display?far(g.cx)+g.mw/2+90:0,
+  ...pieces.map(p=>Math.max(...[-1,1].map(side=>far(camera.at(p.x+side*p.width/2,0,front(p)).x)))+90),seat?far(camera.at(seat.x,0,seat.d).x)+100*camera.scale(seat.d)+90:0);
+ const deepest=Math.max(0,...lit.map(l=>l.d||0),...pieces.map(front),seat?seat.d:0);
+ const bottom=Math.max(830,camera.at(0,0,deepest).y+90);
+ $('#stage').setAttribute('viewBox',(500-reach)+' '+top+' '+(2*reach)+' '+(bottom-top));
 }
-function syncScreenAxis(){const g=sceneGeometry(),stage=$('#stage'),ax=stage.querySelector('.axis'),need=!!selected&&Math.abs(g.cx-500)>1,d='M'+g.cx+' 170V740';if(!need){ax?.remove();return}if(ax){ax.setAttribute('d',d);return}const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('class','axis');p.setAttribute('d',d);stage.querySelector('.desk-axis')?.after(p)}
+function syncScreenAxis(){const g=sceneGeometry(),stage=$('#stage'),ax=stage.querySelector('.axis'),need=!!selected&&Math.abs(g.ax-500)>1,d='M'+g.ax+' 170V740';if(!need){ax?.remove();return}if(ax){ax.setAttribute('d',d);return}const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('class','axis');p.setAttribute('d',d);stage.querySelector('.desk-axis')?.after(p)}
 function refreshHandles(washes=true){syncScreenAxis();const old=$('#stage').querySelector('.handles'),box=document.createElementNS('http://www.w3.org/2000/svg','g');box.innerHTML=handlesSvg(sceneGeometry());const fresh=box.firstElementChild;if(old&&fresh)old.replaceWith(fresh);else if(fresh)$('#stage').append(fresh);else old?.remove();if(washes)syncWashes()}
 function renderHistory(){$('#undo').disabled=!past.length;$('#redo').disabled=!future.length;persistIfChanged()}
 function renderList(){$('#count').textContent=activeLamps().length}
@@ -1015,37 +1134,55 @@ function paintTitle(){
 }
 function paintEmptyRoom(){$('#empty-room').hidden=activeLamps().length>0}
 
-// Wall washes sit behind every object, in one layer after the scene defs.
+// Light from the lights sits behind every object: on the wall in one layer over the wall
+// (#wash-layer), on the floor in one layer over the floor (#floor-light). A light's wall
+// light is on the wall behind it, and a light farther from the wall makes a larger, softer
+// pool there: the radius grows by 1 + depth/150 and the strength falls by as much.
+const washSpread=l=>1+(l.d||0)/150;
+function washTransform(l){const o=lampOrigin({...l,d:0}),g=washSpread(l);return 'translate('+o.x+' '+o.y+')'+(g===1?'':' scale('+num(g)+')')}
+// The floor pool is a circle in centimetres on the floor at the light's place, fainter for a
+// light high above it.
+function poolTransform(l){const d=l.d||0,p=camera.at(l.x,0,d),r=camera.floorRadii(1,d);return 'translate('+p.x+' '+p.y+') scale('+num(r.rx)+' '+num(r.ry)+')'}
+function poolSvg(l){
+ const d=l.d||0,r=(l.form==='floor'?45:l.form==='strip'?55:35)+d*.2,strength=(l.form==='floor'?.38:.22)*(1-clamp(Math.max(0,l.h)/220,0,.7));
+ return '<ellipse class="render-pool" rx="'+num(r)+'" ry="'+num(r)+'" opacity="'+num(strength)+'"/>';
+}
+const washFor=w=>lamps.find(l=>l.id===w.dataset.washFor);
+function placeWash(w,l){setAttr(w,'transform',w.classList.contains('lamp-pool')?poolTransform(l):washTransform(l));if(!w.classList.contains('lamp-pool'))w.dataset.soft=String(num(1/washSpread(l)))}
 function syncWashes(){
  const stage=$('#stage');
- stage.querySelectorAll('#wash-layer [data-wash-for]').forEach(w=>{
-  const lamp=stage.querySelector('[data-lamp="'+w.dataset.washFor+'"]');if(!lamp){w.remove();return}
-  w.setAttribute('transform',lamp.getAttribute('transform')||'');
-  paintWash(w,lamp);
+ stage.querySelectorAll('[data-wash-for]').forEach(w=>{
+  const lamp=stage.querySelector('[data-lamp="'+w.dataset.washFor+'"]'),l=washFor(w);if(!lamp||!l){w.remove();return}
+  placeWash(w,l);paintWash(w,lamp);
  });
  maskWashes();
 }
 function paintWash(w,lamp){
  const lit=lamp.querySelector('[data-beam]');if(lit)for(const k of ['--beam','--wash-boost'])if(w.style.getPropertyValue(k)!==lit.style.getPropertyValue(k))w.style.setProperty(k,lit.style.getPropertyValue(k));
- const power=lamp.querySelector('[data-sync-power]');if(power)[...w.children].forEach(g=>{if(g.tagName.toLowerCase()==='g'&&g.getAttribute('opacity')!==power.getAttribute('opacity'))g.setAttribute('opacity',power.getAttribute('opacity'))});
+ const power=lamp.querySelector('[data-sync-power]'),soft=+(w.dataset.soft??1);
+ if(power){const v=soft===1?power.getAttribute('opacity'):String(num(+power.getAttribute('opacity')*soft));[...w.children].forEach(g=>{if(g.tagName.toLowerCase()==='g'&&g.getAttribute('opacity')!==v)g.setAttribute('opacity',v)})}
 }
 function layerWashes(){
  const stage=$('#stage'),NS='http://www.w3.org/2000/svg';
- stage.querySelector('#wash-layer')?.remove();
+ stage.querySelector('#wash-layer')?.remove();stage.querySelector('#floor-light')?.remove();
  const layer=document.createElementNS(NS,'g');layer.id='wash-layer';layer.setAttribute('pointer-events','none');
- const defs=stage.querySelector(':scope > defs');if(defs)defs.after(layer);else stage.prepend(layer);
+ const floor=document.createElementNS(NS,'g');floor.id='floor-light';floor.setAttribute('pointer-events','none');
+ const wall=stage.querySelector('#room-wall')||stage.querySelector(':scope > defs');if(wall)wall.after(layer);else stage.prepend(layer);
+ const ground=stage.querySelector('#room-floor');if(ground)ground.after(floor);else layer.after(floor);
  stage.querySelectorAll('.lamp[data-lamp]').forEach(n=>{
-  const lit=n.querySelector('[data-beam]'),wash=lit?.querySelector(':scope > g[data-sync-power]');if(!wash)return;
-  const w=document.createElementNS(NS,'g');w.setAttribute('class','lamp lamp-wash');w.dataset.washFor=n.dataset.lamp;
-  w.setAttribute('transform',n.getAttribute('transform')||'');w.style.setProperty('--beam',lit.style.getPropertyValue('--beam'));w.style.setProperty('--wash-boost',lit.style.getPropertyValue('--wash-boost'));
-  w.style.opacity=n.style.opacity;wash.removeAttribute('data-sync-power');w.append(wash);
+  const lit=n.querySelector('[data-beam]'),wash=lit?.querySelector(':scope > g[data-sync-power]'),l=lamps.find(l=>l.id===n.dataset.lamp);if(!wash||!l)return;
+  const tint=g=>{g.style.setProperty('--beam',lit.style.getPropertyValue('--beam'));g.style.setProperty('--wash-boost',lit.style.getPropertyValue('--wash-boost'));g.style.opacity=n.style.opacity};
+  const w=document.createElementNS(NS,'g');w.setAttribute('class','lamp lamp-wash');w.dataset.washFor=n.dataset.lamp;tint(w);
+  wash.removeAttribute('data-sync-power');w.append(wash);
   const lens=lit.querySelector(':scope > g[data-sync-power]'),blooms=lens?[...lens.querySelectorAll('.render-bloom')]:[];
   if(blooms.length){const glow=document.createElementNS(NS,'g');glow.setAttribute('opacity',lens.getAttribute('opacity'));
    blooms.forEach(b=>{const parent=b.parentNode;if(parent!==lens&&parent.getAttribute('transform')){const t=document.createElementNS(NS,'g');t.setAttribute('transform',parent.getAttribute('transform'));t.append(b);glow.append(t)}else glow.append(b)});
    w.append(glow)}
-  layer.append(w);
+  placeWash(w,l);paintWash(w,n);layer.append(w);
+  const pool=document.createElementNS(NS,'g');pool.setAttribute('class','lamp lamp-pool');pool.dataset.washFor=n.dataset.lamp;tint(pool);
+  pool.innerHTML='<g>'+poolSvg(l)+'</g>';placeWash(pool,l);paintWash(pool,n);floor.append(pool);
  });
- requestAnimationFrame(()=>requestAnimationFrame(()=>layer.querySelectorAll('[data-wash-for]').forEach(w=>{if(focusState.has(w.dataset.washFor))w.style.opacity=focusState.get(w.dataset.washFor)})));
+ requestAnimationFrame(()=>requestAnimationFrame(()=>stage.querySelectorAll('#wash-layer [data-wash-for],#floor-light [data-wash-for]').forEach(w=>{if(focusState.has(w.dataset.washFor))w.style.opacity=focusState.get(w.dataset.washFor)})));
  maskWashes();
 }
 // In Sync a floor lamp lights the wall only next to its lit zones.
@@ -1087,7 +1224,7 @@ function paintLive(){
   const badge=node.querySelector('[data-badge]');
   if(badge){const p=livePower(l),m=lampBadge(l,p),b=m?.b;badge.classList.toggle('off',!!m?.off);badge.classList.toggle('switch-on',!!m?.off&&p.can&&!p.busy);badge.classList.toggle('busy',!!m?.off&&!!p.busy);setAttr(badge,'visibility',b?'visible':'hidden');setVar(badge,'--h-color',b?levelColor[blockerLevel(b)]:'var(--bad)');setAttr(badge,'data-tooltip',badgeTip(p,m))}
  }
- stage.querySelectorAll('#wash-layer [data-wash-for]').forEach(w=>{const lamp=stage.querySelector('[data-lamp="'+w.dataset.washFor+'"]');if(lamp)paintWash(w,lamp)});
+ stage.querySelectorAll('[data-wash-for]').forEach(w=>{const lamp=stage.querySelector('[data-lamp="'+w.dataset.washFor+'"]');if(lamp)paintWash(w,lamp)});
  setAttr(stage.querySelector('[data-scene-demo]'),'opacity',scenePreview()?1:0);
  const screen=stage.querySelector('#sync-screen');
  if(screen){const stops=screenStops();screen.querySelectorAll('#screen-colors stop').forEach((s,i)=>setAttr(s,'stop-color',stops[i]));const demo=screenDemo()?1:0;setAttr(screen.querySelector('[data-screen-demo]'),'opacity',demo);setAttr(screen.querySelector('#screen-demo-image'),'opacity',demo);setAttr(screen.querySelector('#screen-image'),'opacity',1-demo)}
@@ -1147,11 +1284,13 @@ function changeField(key,value){
 function dragHandle(kind,p){
  if(kind.startsWith('zp-')){const before=snapshot();dragZone(kind,p);if(snapshot()!==before){drag.moved=true;renderScene();renderHistory()}return}
  const s=strip(),c=cabinetOf(selected),before=snapshot();
- if(kind==='cab-w'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.width=clamp(Math.round(Math.abs(p.x-500-c.x*3.3)*2/3.3/STEP)*STEP,...CABINET.width));
- else if(kind==='cab-h'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.height=clamp(Math.round((740-p.y)/3.3/STEP)*STEP,...CABINET.height));
- else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(Math.abs(p.x-500-(environment.deskX??0)*3.3)*2/3.3/5)*5,80,240));
- else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round((740-p.y)/3.3/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
- else if(kind==='mon-size'){const cx=500+s.x*3.3,cy=740-s.h*3.3,wcm=Math.max(Math.abs(p.x-cx)*2,Math.abs(p.y-cy)*2*16/9)/3.3;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);clampFixture(s)}
+ // Each handle reads the pointer at the depth of what it moves: a piece's back edge, the screen.
+ const halfWidth=(x,d)=>{const o=camera.at(x,0,d);return Math.abs(p.x-o.x)*2/3.3/o.k},heightAt=d=>{const o=camera.at(0,0,d);return (o.y-p.y)/3.3/o.k};
+ if(kind==='cab-w'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.width=clamp(Math.round(halfWidth(c.x,c.depth??0)/STEP)*STEP,...CABINET.width));
+ else if(kind==='cab-h'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.height=clamp(Math.round(heightAt(c.depth??0)/STEP)*STEP,...CABINET.height));
+ else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(halfWidth(environment.deskX??0,environment.deskDepth??0)/5)*5,80,240));
+ else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(environment.deskDepth??0)/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
+ else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);clampFixture(s)}
 
  if(snapshot()===before)return;
  drag.moved=true;renderScene();renderInspector();renderHistory();
@@ -2243,10 +2382,10 @@ document.addEventListener('visibilitychange',()=>{
 // ----------------------------------------------------------------- hover --
 let hoverKey=null;
 function hoverAnchor(key){
- if(key==='box'){const top=740-deskTop()*3.3;return {x:500+boxX()*3.3,y:top-BOX_H*3.3-17,name:'Sync Box'}}
- const c=cabinetOf(key);if(c)return {x:500+c.x*3.3,y:740-c.height*3.3-23,name:CABINET.name};
- if(key==='desk'){if(!environment.desk)return null;const top=740-environment.height*3.3;return {x:500+(environment.deskX??0)*3.3,y:top-23,name:'Desk'}}
- if(key==='monitor'){if(!environment.display)return null;const m=strip(),mw=monitorWidthCm(environment.inches)*3.3,mh=mw*9/16;return {x:500+m.x*3.3,y:740-m.h*3.3-mh/2-41,name:'Display'}}
+ if(key==='box'){const p=camera.at(boxX(),deskTop()+BOX_H,boxDepth());return {x:p.x,y:p.y-17*p.k,name:'Sync Box'}}
+ const c=cabinetOf(key);if(c){const p=camera.at(c.x,c.height,c.depth??0);return {x:p.x,y:p.y-23,name:CABINET.name}}
+ if(key==='desk'){if(!environment.desk)return null;const p=camera.at(environment.deskX??0,environment.height,environment.deskDepth??0);return {x:p.x,y:p.y-23,name:'Desk'}}
+ if(key==='monitor'){if(!environment.display)return null;const g=sceneGeometry();return {x:g.cx,y:g.cy-g.mh/2-41,name:'Display'}}
  if(key==='zone'){const P=zonePoints();if(!P)return null;const {x:rx,half}=zoneRef();return {x:(500+P[0].x*3.3+500+(rx-half)*3.3)/2,y:740-P[0].h*3.3-23,name:'Fade zone'}}
  const l=lamps.find(l=>l.id===key&&l.enabled!==false);if(!l)return null;const f=lampFrame(l);return {x:f.x,y:f.top-17,name:l.name};
 }
@@ -2359,7 +2498,8 @@ function keepsCard(e){
 stage.addEventListener('pointermove',e=>{
  if(!drag)return;if(drag.handle){dragHandle(drag.handle,point(e));placeOpenMenu();return}
  const l=movableFixture();if(!l)return;const p=point(e),oldX=l.x,oldH=l.h;
- const move=()=>{l.x=drag.x+(p.x-drag.start.x)/3.3;if(l.kind!=='cabinet')l.h=drag.h-(p.y-drag.start.y)/3.3;clampMovable(l)};
+ // Left-right and up-down at the object's depth: a light follows the pointer where it is drawn.
+ const k=camera.scale(l.kind==='cabinet'?l.depth??0:l.kind==='box'?boxDepth():l.d??0),move=()=>{l.x=drag.x+(p.x-drag.start.x)/3.3/k;if(l.kind!=='cabinet')l.h=drag.h-(p.y-drag.start.y)/3.3/k;clampMovable(l)};
  if(l.kind==='cabinet')keepRiders(()=>l,move);else move();
  if(l.x===oldX&&l.h===oldH)return;
  drag.moved=l.x!==drag.x||l.h!==drag.h;
@@ -2712,25 +2852,37 @@ function closeRooms(){
  if(!roomsOpen)return;roomsOpen=false;roomEditing=null;roomAdding=false;roomConfirm=null;roomNote=null;
  $('#room-cards').hidden=true;$('#room-switch').setAttribute('aria-expanded','false');
 }
-// The room drawn small: floor, desk, screen and a dot per lamp, in the room's own centimetres.
+// The room drawn small in the room view's perspective: floor, furniture, screen and a dot
+// per lamp at its place in all three axes, in the room's own centimetres.
 function roomThumb(layout){
  layout=currentLayout(layout);
  if(!layout)return '<svg class="rc-thumb" viewBox="0 0 200 110" aria-hidden="true"></svg>';
  // Each piece is drawn around its own centre, the display where it is: a room may have
  // a desk, a display, both or neither.
  const pieces=layout.furniture.filter(p=>p&&typeof p.x==='number'),screen=layout.screen;
- const sw=screen?monitorWidthCm(screen.inches):0,sh=sw*9/16,sx=screen?.positionCm.x??0,sy=screen?.positionCm.height??0;
- // The card shows at least -40..280 cm and 0..220 cm high, and grows to fit the furniture,
- // the display and every lamp.
+ const sw=screen?monitorWidthCm(screen.inches):0,sh=sw*9/16,sx=screen?.positionCm.x??0,sy=screen?.positionCm.height??0,sd=screen?.positionCm.depth??0;
  const placed=layout.devices.filter(d=>d.enabled!==false&&d.positionCm),xs=placed.map(d=>d.positionCm.x);
+ const depth=p=>p.depth??0,front=p=>depth(p)+(p.deep??PIECE_DEEP[p.kind]?.fallback??0);
+ // The card shows at least -40..280 cm and 0..220 cm high at the wall, and grows to fit the
+ // furniture, the display and every lamp where they are drawn.
  const edges=pieces.flatMap(p=>[p.x-p.width/2,p.x+p.width/2]).concat(screen?[sx-sw/2,sx+sw/2]:[]);
  const lo=Math.min(-40,...edges,...xs.map(x=>x-10)),hi=Math.max(280,...edges,...xs.map(x=>x+10));
  const top=Math.max(220,screen?sy+sh/2:0,...pieces.map(p=>p.height),...placed.map(d=>d.positionCm.height+10));
- const scaleY=80/top,X=x=>20+(x-lo)*160/(hi-lo),Y=h=>100-h*scaleY;
- let out='<line class="rc-floor" x1="8" y1="100" x2="192" y2="100"/>';
- for(const p of pieces){const dl=p.x-p.width/2,dr=p.x+p.width/2;if(p.kind==='cabinet'){out+='<rect class="rc-cabinet" x="'+X(dl)+'" y="'+Y(p.height)+'" width="'+(X(dr)-X(dl))+'" height="'+(100-Y(p.height))+'" rx="1"/>';continue}out+='<rect class="rc-desk" x="'+X(dl)+'" y="'+Y(p.height)+'" width="'+(X(dr)-X(dl))+'" height="3"/><path class="rc-leg" d="M'+X(dl+6)+' '+Y(p.height)+'V100M'+X(dr-6)+' '+Y(p.height)+'V100"/>'}
- if(screen)out+='<rect class="rc-screen" x="'+X(sx-sw/2)+'" y="'+Y(sy+sh/2)+'" width="'+(X(sx+sw/2)-X(sx-sw/2))+'" height="'+sh*scaleY+'" rx="1"/>';
- for(const d of placed)out+='<circle class="rc-lamp" cx="'+X(d.positionCm.x)+'" cy="'+Y(d.positionCm.height)+'" r="4"/>';
+ const deep=Math.max(0,...pieces.map(front),...placed.map(d=>d.positionCm.depth??0));
+ const P=(x,h,d)=>camera.at(x-DESK_CENTER,h,d);
+ const box=[P(lo,0,0),P(hi,top,0),P(lo,0,deep),P(hi,0,deep),...pieces.flatMap(p=>[P(p.x-p.width/2,0,front(p)),P(p.x+p.width/2,0,front(p))]),
+  ...(screen?[P(sx-sw/2,sy+sh/2,sd),P(sx+sw/2,sy-sh/2,sd)]:[]),...placed.map(d=>P(d.positionCm.x,d.positionCm.height,d.positionCm.depth??0))];
+ const x0=Math.min(...box.map(p=>p.x)),x1=Math.max(...box.map(p=>p.x)),y0=Math.min(...box.map(p=>p.y)),y1=Math.max(...box.map(p=>p.y));
+ const X=v=>+(20+(v-x0)*160/(x1-x0)).toFixed(2),Y=v=>+(12+(v-y0)*92/(y1-y0)).toFixed(2),pt=(x,h,d)=>{const p=P(x,h,d);return X(p.x)+' '+Y(p.y)};
+ let out='<path class="rc-room" d="M'+pt(lo,0,deep)+'L'+pt(lo,0,0)+'L'+pt(hi,0,0)+'L'+pt(hi,0,deep)+'"/><line class="rc-floor" x1="'+X(P(lo,0,0).x)+'" y1="'+Y(P(lo,0,0).y)+'" x2="'+X(P(hi,0,0).x)+'" y2="'+Y(P(hi,0,0).y)+'"/>';
+ for(const p of [...pieces].sort((a,b)=>depth(a)-depth(b))){
+  const dl=p.x-p.width/2,dr=p.x+p.width/2,d0=depth(p),d1=front(p),a=P(dl,p.height,d0),b=P(dr,p.height,d0);
+  out+='<path class="rc-top" d="M'+pt(dl,p.height,d0)+'L'+pt(dr,p.height,d0)+'L'+pt(dr,p.height,d1)+'L'+pt(dl,p.height,d1)+'Z"/>';
+  if(p.kind==='cabinet'){const f=P(dl,p.height,d1),g=P(dr,0,d1);out+='<rect class="rc-cabinet" x="'+X(f.x)+'" y="'+Y(f.y)+'" width="'+(X(g.x)-X(f.x))+'" height="'+(Y(g.y)-Y(f.y))+'" rx="1"/>';continue}
+  out+='<rect class="rc-desk" x="'+X(a.x)+'" y="'+Y(a.y)+'" width="'+(X(b.x)-X(a.x))+'" height="3"/><path class="rc-leg" d="M'+pt(dl+6,p.height,d1)+'L'+pt(dl+6,0,d1)+'M'+pt(dr-6,p.height,d1)+'L'+pt(dr-6,0,d1)+'"/>';
+ }
+ if(screen){const a=P(sx-sw/2,sy+sh/2,sd),b=P(sx+sw/2,sy-sh/2,sd);out+='<rect class="rc-screen" x="'+X(a.x)+'" y="'+Y(a.y)+'" width="'+(X(b.x)-X(a.x))+'" height="'+(Y(b.y)-Y(a.y))+'" rx="1"/>'}
+ for(const d of [...placed].sort((a,b)=>(a.positionCm.depth??0)-(b.positionCm.depth??0))){const p=P(d.positionCm.x,d.positionCm.height,d.positionCm.depth??0);out+='<circle class="rc-lamp" cx="'+X(p.x)+'" cy="'+Y(p.y)+'" r="4"/>'}
  return '<svg class="rc-thumb" viewBox="0 0 200 110" aria-hidden="true">'+out+'</svg>';
 }
 function roomCount(id){

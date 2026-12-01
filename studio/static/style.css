@@ -24,7 +24,15 @@ h1,h2,p{margin:0}
 .header button{pointer-events:auto}
 .stage{position:absolute;inset:80px 40px 95px;width:calc(100% - 80px);height:calc(100% - 175px);touch-action:none;overflow:visible}
 .scene-background{position:absolute;inset:0;z-index:-1}
-.floor{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.floor-grid{fill:none;stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.room-edge{fill:none;stroke:var(--edge);stroke-width:1.2;opacity:.6;vector-effect:non-scaling-stroke}
+/* Under each light, over the objects: its place on the floor and a line down to it. */
+.floor-mark{fill:var(--ink);fill-opacity:.08;stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3;opacity:.7;vector-effect:non-scaling-stroke}
+.drop-line{fill:none;stroke:var(--accent);stroke-width:1;stroke-dasharray:2 4;opacity:.55;vector-effect:non-scaling-stroke}
+/* The seat: the owner's chair seen from behind, its place on the floor and the eye. */
+.seat-ring{fill:none;stroke:var(--edge);stroke-width:1.2;stroke-dasharray:4 5;vector-effect:non-scaling-stroke}
+.seat-group .chair{opacity:.4}
+.seat-eye{fill:var(--accent);stroke:var(--halo);stroke-width:2;vector-effect:non-scaling-stroke}
 .desk-group,.monitor-group,.box-group{cursor:pointer;outline:none}.cabinet-group{cursor:grab;outline:none}.cabinet-group:active{cursor:grabbing}
 .box-body{fill:#1c2431;stroke:#465468;stroke-width:1}
 .box-led{fill:#3b4657;transition:fill .3s ease}
@@ -58,14 +66,18 @@ h1,h2,p{margin:0}
    clips, so overlapping warm whites do not burn out into a white spot. */
 #wash-layer{isolation:isolate}
 #wash-layer>.lamp-wash{mix-blend-mode:screen}
+#floor-light{isolation:isolate}
+#floor-light>.lamp-pool{mix-blend-mode:screen}
+.lamp.lamp-pool{transition:--beam 120ms linear,opacity .28s ease}
 .lamp.lamp-wash{transition:--beam 120ms linear,opacity .28s ease}
-[data-sync-power],.lamp-wash>g{transition:opacity 120ms linear}
+[data-sync-power],.lamp-wash>g,.lamp-pool>g{transition:opacity 120ms linear}
 .lamp [data-beam] stop,#screen-colors stop{transition:stop-color 120ms linear,stop-opacity 120ms linear}
 .scene-snapshot{position:absolute;inset:0;z-index:2;pointer-events:none}
 .app .scene-snapshot.snapshot-light .stage{--edge:#8994a5;--line:#dce1e8;--muted:#9299a5}
 
 .lamp .render-emission{fill:none;stroke:var(--beam);stroke-linecap:round;stroke-linejoin:round}
 .lamp .render-wash{fill:var(--beam);filter:url(#wall-wash);pointer-events:none}
+.lamp .render-pool{fill:var(--beam);filter:url(#floor-glow);pointer-events:none}
 .lamp .render-bloom{fill:none;stroke:var(--beam);filter:url(#bloom);stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .lamp .contact-shadow{fill:#172334;opacity:.12;filter:url(#bloom);pointer-events:none}
 .lamp .object-edge{stroke:#ffffff;stroke-opacity:.5;stroke-width:1;fill:none;pointer-events:none}
@@ -83,7 +95,7 @@ h1,h2,p{margin:0}
 .ui-tooltip{position:fixed;z-index:1000;max-width:min(270px,calc(100vw - 20px));padding:8px 11px;border:1px solid #ffffff17;font-weight:400;letter-spacing:0;pointer-events:none;opacity:0;transition:opacity 100ms ease;white-space:normal}
 .ui-tooltip.visible{opacity:1}
 
-.lamp,.desk-group,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
+.lamp,.light-mark,.seat-group,.desk-group,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
 .handles{pointer-events:none}
 .handle{pointer-events:all;outline:none}
 .handle .knob{fill:var(--surface);stroke:var(--accent);vector-effect:non-scaling-stroke}
@@ -248,9 +260,10 @@ body{font-family:Commissioner,system-ui,sans-serif;font-size:var(--fs-ui);font-f
 
 
 
-/* Light scene in half-tone: glow reads as light */
-.app>.scene-background,.app .scene-snapshot.snapshot-light .scene-background{background-color:#c9d3db}
-.app #stage,.app .scene-snapshot.snapshot-light .stage{--halo:#c9d3db;--canvas:#c9d3db;--zone-off:#8e9cab}
+/* One dimmed dusk scene: a cool wall, a darker floor, navy ink and a deep teal accent, so
+   light from the lamps reads as light. Labels sit on a wall-coloured halo at 4.5:1 or more. */
+.app>.scene-background,.app .scene-snapshot.snapshot-light .scene-background{background-color:#c1ccd6}
+.app #stage,.app .scene-snapshot.snapshot-light .stage{--wall:#a9b7c4;--wall-top:#b4c0cb;--wall-side:#97a6b4;--floor-far:#9aa9b7;--floor-near:#8796a6;--ink:#0e2235;--text:#0e2235;--tag-text:#0e2235;--accent:#064a52;--muted:#2c3f53;--line:rgba(14,34,53,.15);--edge:rgba(14,34,53,.38);--halo:#a9b7c4;--canvas:#a9b7c4;--zone-off:#7a8998;--chair:#c3cdd6;--chair-frame:#566272}
 .app #stage .lamp .render-wash,.app .scene-snapshot.snapshot-light .lamp .render-wash{opacity:calc(var(--wash-a,.7)*var(--wash-boost,1));filter:url(#wall-wash) saturate(1.5) brightness(1.15)}
 .app #stage .lamp .render-bloom,.app .scene-snapshot.snapshot-light .lamp .render-bloom{opacity:calc(var(--wash-a,.38)*var(--wash-boost,1));filter:url(#bloom) saturate(1.5) brightness(1.15)}
 
@@ -535,7 +548,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .rc-pick::after{content:'';position:absolute;inset:0;z-index:1}
 .rc-card .field,.rc-card .confirm,.rc-note{position:relative;z-index:2}
 .rc-thumb{display:block;width:100%;height:auto}
-.rc-floor{stroke:var(--line);stroke-width:1}.rc-desk{fill:#c8a77f}.rc-cabinet{fill:#c8a77f;opacity:.85}.rc-leg{stroke:#8f9aa8;stroke-width:1.5;fill:none}
+.rc-floor{stroke:var(--line);stroke-width:1}.rc-room{fill:#e3e9ee;stroke:var(--line);stroke-width:1}.rc-top{fill:#dcc3a2}.rc-desk{fill:#c8a77f}.rc-cabinet{fill:#c8a77f;opacity:.85}.rc-leg{stroke:#8f9aa8;stroke-width:1.5;fill:none}
 .rc-screen{fill:#7d90aa}.rc-lamp{fill:#f2c46d;stroke:#a9802f;stroke-width:1}
 .rc-foot{display:flex;align-items:center;gap:8px;padding:8px 10px}
 .rc-box{position:absolute;top:8px;left:8px;width:20px;height:20px;color:var(--muted)}.rc-box svg{width:20px;height:20px}

@@ -1470,7 +1470,7 @@ test('a local resize keeps a remote change of the screen support',async()=>{
 
 test('a room thumbnail draws the desk around its own centre',async()=>{
  const app=await harness();
- const layout=canonical(saved());layout.furniture[0]={...layout.furniture[0],x:250,width:80};layout.screen.positionCm.x=250;
+ const layout=flat();layout.furniture[0]={...layout.furniture[0],x:250,width:80};layout.screen.positionCm.x=250;
  const svg=app.run('roomThumb('+JSON.stringify(layout)+')');
  const desk=/class="rc-desk" x="([\d.]+)"[^>]*width="([\d.]+)"/.exec(svg),screen=/class="rc-screen" x="([\d.]+)"[^>]*width="([\d.]+)"/.exec(svg);
  const centre=m=>+m[1]+ +m[2]/2;
@@ -2630,8 +2630,8 @@ test('the Delete key removes a selected desk; the display of the Sync Box room s
  await app.click(panel.querySelector('[data-remove-ok="desk"]'));await app.advance(300);
  assert.deepEqual(app.posts.at(-1).body.furniture,[]);
  // The display hangs without its desktop stand; the Sync Box lies on the floor under it.
- assert.doesNotMatch(app.run('environmentSvg(sceneGeometry())'),/l-31 7h62Z/);
- assert.match(app.run('(environment.desk=true,environmentSvg(sceneGeometry()))'),/l-31 7h62Z/,'on a desk it has its stand');app.run('environment.desk=false');
+ assert.doesNotMatch(app.run('displaySvg(wallGeometry())'),/l-31 7h62Z/);
+ assert.match(app.run('(environment.desk=true,displaySvg(wallGeometry()))'),/l-31 7h62Z/,'on a desk it has its stand');app.run('environment.desk=false');
  const y=+app.stage.querySelector('.box-group .box-body').getAttribute('y');
  assert.ok(y>720,'on the floor');
 });
@@ -2905,4 +2905,138 @@ test('a Hue bridge stopped by an unreadable pairing removal record names the fil
  await app.settle();
  assert.equal(app.$('#sync-status span').textContent,"Hue bridge can't start");
  assert.equal(app.run('cornerStatus().detail'),"The pairing removal record can't be read (state/hue-revoked.json)");
+});
+
+// --------------------------------------------------------------- depth view --
+// A version 9 layout with every light, the screen and the furniture at the front wall:
+// drawn exactly as the flat wall of earlier versions.
+function flat(layout=saved()){
+ const result=canonical(layout);
+ for(const row of result.devices)row.positionCm.depth=0;
+ if(result.screen)result.screen.positionCm.depth=0;
+ for(const piece of result.furniture)piece.depth=0;
+ return result;
+}
+const docIndex=(app,node)=>[app.stage,...app.stage.descendants()].indexOf(node);
+
+test('the camera keeps the wall mapping at depth 0',async()=>{
+ const app=await harness();
+ assert.deepEqual(json(app,'camera.at(40,85,0)'),{x:632,y:459.5,k:1});
+ for(const [x,h] of [[-300,0],[300,300],[-35,40],[0,110],[115,62]])
+  assert.deepEqual(json(app,'camera.at('+x+','+h+',0)'),{x:500+x*3.3,y:740-h*3.3,k:1},'the old wall numbers at '+x+','+h);
+ assert.ok(app.run('CAMERA_DISTANCE_CM')>300,'the camera stands in front of the deepest place');
+});
+
+test('a light farther from the wall is drawn lower and larger',async()=>{
+ const app=await harness();
+ const wall=json(app,'camera.at(40,0,0)'),deep=json(app,'camera.at(40,0,100)');
+ assert.ok(deep.k>1,'larger');
+ assert.ok(deep.y>wall.y,'lower');
+ assert.ok(Math.abs(deep.x-500)>Math.abs(wall.x-500),'farther from the axis');
+ const layout=flat();layout.devices[0].positionCm.depth=100;
+ const room=await harness({layout});
+ const lamp=json(room,'(({x,h,d})=>({x,h,d}))(lamps.find(l=>l.id==="govee-left"))'),k=room.run('camera.at(0,0,100).k');
+ const t=room.lamp('govee-left').getAttribute('transform'),m=/translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)/.exec(t);
+ assert.ok(m,'a light at depth is scaled: '+t);
+ assert.ok(Math.abs(+m[3]-k)<1e-3);
+ const base=json(room,'camera.at('+lamp.x+','+lamp.h+','+lamp.d+')');
+ assert.ok(Math.abs(+m[1]-base.x)<1e-3);
+ assert.ok(Math.abs(+m[2]-(base.y-224*k))<1e-3,'the floor lamp stands on the floor at its depth');
+ assert.equal(room.lamp('govee-right').getAttribute('transform'),'translate('+(500+80*3.3)+' '+(740-224)+')','a light at the wall keeps its numbers');
+});
+
+test('camera.floor inverts camera.at on the floor',async()=>{
+ const app=await harness();
+ for(const [x,d] of [[0,0],[-300,0],[300,300],[-120,45],[75,130],[200,295]]){
+  const back=json(app,'(p=>camera.floor(p.x,p.y))(camera.at('+x+',0,'+d+'))');
+  assert.ok(Math.abs(back.x-x)<.01&&Math.abs(back.d-d)<.01,'floor '+x+','+d+' came back as '+JSON.stringify(back));
+ }
+ for(const [x,h,d] of [[40,85,20],[-200,150,250],[10,40,0]]){
+  const back=json(app,'(p=>camera.plane(p.x,p.y,'+h+'))(camera.at('+x+','+h+','+d+'))');
+  assert.ok(Math.abs(back.x-x)<.01&&Math.abs(back.d-d)<.01,'plane '+h+': '+JSON.stringify(back));
+ }
+});
+
+test('objects are drawn far first',async()=>{
+ const layout=canonical(saved());layout.devices[1].positionCm.depth=120;
+ const app=await harness({layout});
+ const desk=docIndex(app,app.$('.desk-group')),display=docIndex(app,app.$('.monitor-group')),far=docIndex(app,app.lamp('govee-right'));
+ assert.ok(desk>0&&display>desk,'the display stands on the desk');
+ assert.ok(far>desk&&far>display,'a floor lamp at depth 120 is drawn after the desk and the display');
+ assert.ok(docIndex(app,app.lamp('play-left'))<far,'a Play at depth 20 is drawn before it');
+ assert.ok(docIndex(app,app.$('#room-floor'))<desk,'the floor is under every object');
+ assert.ok(docIndex(app,app.$('#wash-layer'))<docIndex(app,app.$('#room-floor')),'wall light is on the wall, behind the floor');
+ assert.ok(docIndex(app,app.$('#floor-light'))>docIndex(app,app.$('#room-floor'))&&docIndex(app,app.$('#floor-light'))<desk,'floor light lies on the floor');
+});
+
+test('each light has a floor mark and a drop line',async()=>{
+ const app=await harness();app.run('select("monitor")');
+ for(const l of json(app,'activeLamps().filter(l=>l.form!=="strip").map(({id,x,h,d})=>({id,x,h,d}))')){
+  const mark=app.$('.light-mark[data-mark-for="'+l.id+'"]');
+  assert.ok(mark,'a mark for '+l.id);
+  assert.ok(docIndex(app,mark)>docIndex(app,app.lamp(l.id))&&docIndex(app,mark)<docIndex(app,app.$('.handles')),'over the objects, under the labels');
+  const foot=json(app,'camera.at('+l.x+',0,'+l.d+')'),ring=mark.querySelector('.floor-mark');
+  assert.ok(Math.abs(+ring.getAttribute('cx')-foot.x)<.01&&Math.abs(+ring.getAttribute('cy')-foot.y)<.01,l.id+' marks its place on the floor');
+  const drop=mark.querySelector('.drop-line');
+  if(l.h>0){const top=json(app,'camera.at('+l.x+','+l.h+','+l.d+')');assert.equal(drop.getAttribute('d'),'M'+top.x+' '+top.y+'V'+foot.y,l.id+' drops to the floor')}
+  else assert.equal(drop,null,l.id+' stands on the floor');
+ }
+ assert.ok(app.$('.light-mark[data-mark-for="play-left"] .drop-line'),'a Play on the desk is above the floor');
+});
+
+test('the chair is drawn at the seat',async()=>{
+ const layout=canonical(saved());layout.seat={x:140,depth:150,height:120};
+ const app=await harness({layout});
+ const chair=app.$('#seat-chair'),seat=json(app,'environment.seat');
+ assert.deepEqual(seat,{x:40,d:150,h:120});
+ assert.ok(chair,'a chair');
+ const foot=json(app,'camera.at(40,0,150)'),ring=chair.querySelector('.seat-ring');
+ assert.ok(Math.abs(+ring.getAttribute('cx')-foot.x)<.01&&Math.abs(+ring.getAttribute('cy')-foot.y)<.01,'on the floor at the seat');
+ const eye=json(app,'camera.at(40,120,150)'),dot=chair.querySelector('.seat-eye');
+ assert.ok(Math.abs(+dot.getAttribute('cx')-eye.x)<.01&&Math.abs(+dot.getAttribute('cy')-eye.y)<.01,'the eye at its height');
+ assert.equal(chair.getAttribute('pointer-events'),'none','the chair does not catch the lights behind it yet');
+ const none=canonical(saved());delete none.screen;delete none.seat;
+ const bare=await harness({layout:none});
+ assert.equal(bare.$('#seat-chair'),null,'a room without a screen has no seat');
+});
+
+test('the scene has one dusk palette and no theme toggle',async()=>{
+ const css=fs.readFileSync(path.join(STATIC,'style.css'),'utf8');
+ const rule=/\.app #stage,\.app \.scene-snapshot\.snapshot-light \.stage\{([^}]*)\}/.exec(css)?.[1]||'';
+ for(const token of ['--wall:#a9b7c4','--wall-top:#b4c0cb','--ink:#0e2235','--accent:#064a52','--muted:#2c3f53','--tag-text:#0e2235','--halo:#a9b7c4'])
+  assert.ok(rule.includes(token),'the scene sets '+token);
+ assert.doesNotMatch(css,/prefers-color-scheme|data-theme/,'one scene, no theme');
+ const app=await harness();
+ assert.equal(app.document.querySelectorAll('[data-theme],[data-view-toggle],#theme,#night').length,0);
+ assert.doesNotMatch(app.document.body.textContent,/\bNight\b|\bDay mode\b|\bTheme\b/);
+ assert.match(app.$('#room-wall rect').getAttribute('fill'),/url\(#wall-face\)/,'the wall');
+ assert.match(app.$('#room-floor .floor-face').getAttribute('fill'),/url\(#floor-face\)/,'a darker floor');
+ const grid=app.$('#room-floor .floor-grid').getAttribute('d');
+ assert.equal((grid.match(/M/g)||[]).length,13+6,'a 50 cm grid: 13 lines into the room, 6 across');
+});
+
+test('a light farther from the wall makes a larger, softer pool on the wall and one on the floor',async()=>{
+ const layout=flat();layout.devices[3].positionCm.depth=150;
+ const app=await harness({layout});
+ const near=app.$('#wash-layer [data-wash-for="play-center"]'),far=app.$('#wash-layer [data-wash-for="play-left"]');
+ assert.equal(near.getAttribute('transform'),app.lamp('play-center').getAttribute('transform'),'at the wall the pool is where it was');
+ assert.equal(near.dataset.soft,'1');
+ const wall=json(app,'camera.at(-30,40,0)');
+ assert.equal(far.getAttribute('transform'),'translate('+wall.x+' '+wall.y+') scale(2)','twice the radius at 150 cm, on the wall behind the light');
+ assert.equal(far.dataset.soft,'0.5','half the strength');
+ assert.equal(far.querySelector(':scope > g').getAttribute('opacity'),String(+(app.run('opacityText(lampLevel(liveColors(lamps.find(l=>l.id==="play-left"))))')*.5).toFixed(3)));
+ for(const id of ['govee-left','play-left','play-center'])assert.ok(app.$('#floor-light [data-wash-for="'+id+'"] .render-pool'),id+' lights the floor');
+ const pool=app.$('#floor-light [data-wash-for="play-left"]'),foot=json(app,'camera.at(-30,0,150)');
+ assert.match(pool.getAttribute('transform'),new RegExp('^translate\\('+foot.x+' '+foot.y+'\\)'),'under the light');
+});
+
+test('a room thumbnail draws a light farther from the wall lower, in the room view perspective',async()=>{
+ const app=await harness();
+ const dots=layout=>[...app.run('roomThumb('+JSON.stringify(layout)+')').matchAll(/class="rc-lamp" cx="([-\d.]+)" cy="([-\d.]+)"/g)].map(m=>[+m[1],+m[2]]);
+ const wall=flat(),deep=flat();deep.devices[1].positionCm.depth=200;
+ const near=dots(wall),far=dots(deep);
+ assert.equal(far.length,6);assert.equal(near.length,6);
+ const y=list=>list.map(p=>p[1]).sort((a,b)=>a-b).at(-1);
+ assert.ok(y(far)>y(near),'the deepest light is the lowest dot');
+ for(const [x,cy] of far)assert.ok(x>=0&&x<=200&&cy>=0&&cy<=110,'inside the card');
 });
