@@ -248,5 +248,40 @@ class RemainderTests(unittest.TestCase):
         self.assertEqual(position, {"x": 100, "height": 295})
 
 
+class AxesAreIndependentTests(unittest.TestCase):
+    """An axis the app did not move keeps Light Studio's place and its remainder."""
+
+    def after_a_move_and_a_studio_edit(self, first, studio, second):
+        row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        sent = moved_by(shown, **first)
+        position, remainder = hue_placement.moved(row, shown, sent, {})
+        self.assertEqual(position["x"], 120 if "dx" in first else 100)
+        edited = {**row, "positionCm": studio}
+        again = moved_by(sent, **second)
+        return hue_placement.moved(edited, sent, again, remainder), remainder
+
+    def test_a_height_update_keeps_a_studio_edit_of_x(self):
+        # x moves 17.5 cm (to 120, remainder -2.5); Light Studio puts the light at
+        # 125; the app moves only the height. Applying the -2.5 cm would snap x back.
+        (position, remainder), before = self.after_a_move_and_a_studio_edit(
+            dict(dx=17.5 / 300), {"x": 125, "height": 100}, dict(dz=10 / 150))
+        self.assertEqual(position, {"x": 125, "height": 110})
+        self.assertAlmostEqual(remainder["x"], before["x"])
+
+    def test_an_x_update_keeps_a_studio_edit_of_the_height(self):
+        (position, remainder), before = self.after_a_move_and_a_studio_edit(
+            dict(dz=17.6 / 150), {"x": 100, "height": 125}, dict(dx=10 / 300))
+        self.assertEqual(position, {"x": 110, "height": 125})
+        self.assertAlmostEqual(remainder["height"], before["height"])
+
+    def test_a_resent_number_that_differs_by_noise_moves_nothing(self):
+        row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        noisy = moved_by(shown, dx=1e-9, dz=-1e-9)
+        self.assertEqual(hue_placement.moved(row, shown, noisy, {"x": 2.5, "height": -2.5}),
+                         (None, {"x": 2.5, "height": -2.5}))
+
+
 if __name__ == "__main__":
     unittest.main()
