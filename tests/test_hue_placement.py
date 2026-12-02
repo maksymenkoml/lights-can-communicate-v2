@@ -158,7 +158,7 @@ class ShownTests(unittest.TestCase):
 class MovedTests(unittest.TestCase):
     def check(self, row, gradient, zones, dx=0, dz=0):
         shown = hue_placement.shown(row, SCREEN, gradient=gradient, zones=zones)
-        return hue_placement.moved(row, shown, moved_by(shown, dx, dz))
+        return hue_placement.moved(row, shown, moved_by(shown, dx, dz))[0]
 
     def test_an_echo_of_the_shown_placement_moves_nothing(self):
         self.assertIsNone(self.check(PLAY, False, 1))
@@ -179,12 +179,73 @@ class MovedTests(unittest.TestCase):
         # The top zone shows at the area's top; an echo stays, a move down moves.
         top = {**GOVEE, "positionCm": {"x": 400, "height": 300}}
         shown = hue_placement.shown(top, SCREEN, gradient=True, zones=3)
-        self.assertIsNone(hue_placement.moved(top, shown, shown))
-        self.assertEqual(hue_placement.moved(top, shown, moved_by(shown, dx=-0.1, dz=-0.2)),
+        self.assertIsNone(hue_placement.moved(top, shown, shown)[0])
+        self.assertEqual(hue_placement.moved(top, shown, moved_by(shown, dx=-0.1, dz=-0.2))[0],
                          {"x": 370, "height": 270})
 
     def test_the_monitor_strip_follows_the_screen_not_the_app(self):
         self.assertIsNone(self.check(MONITOR, True, 9, dx=0.3))
+
+
+class RemainderTests(unittest.TestCase):
+    """What the grid step leaves of a move carries to the next update of the app."""
+
+    def send(self, row, shown, remainder, dx=0, dz=0):
+        after = moved_by(shown, dx, dz)
+        position, remainder = hue_placement.moved(row, shown, after, remainder)
+        return position, remainder, after
+
+    def test_the_same_coordinates_again_never_move_a_light(self):
+        # 17.5 cm snaps from x=100 to 120: the remainder is -2.5. The Hue baseline at
+        # 120.0001 cm of the old rounding made the same update move back to 115.
+        row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        position, remainder, sent = self.send(row, shown, {}, dx=17.5 / 300)
+        self.assertEqual(position, {"x": 120, "height": 100})
+        row = {**row, "positionCm": position}
+        again, kept = hue_placement.moved(row, sent, sent, remainder)
+        self.assertIsNone(again)
+        self.assertAlmostEqual(kept["x"], -2.5)
+
+    def test_the_same_height_again_never_moves_a_light(self):
+        row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        position, remainder, sent = self.send(row, shown, {}, dz=17.6 / 150)
+        self.assertEqual(position, {"x": 100, "height": 120})
+        row = {**row, "positionCm": position}
+        self.assertIsNone(hue_placement.moved(row, sent, sent, remainder)[0])
+
+    def test_the_remainder_is_under_half_a_step_and_adds_up(self):
+        row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        # Two 2 cm moves, the second measured from the first, make one 5 cm step.
+        position, remainder, first = self.send(row, shown, {}, dx=2 / 300)
+        self.assertIsNone(position)
+        self.assertAlmostEqual(remainder["x"], 2)
+        position, remainder, _ = self.send(row, first, remainder, dx=2 / 300)
+        self.assertEqual(position, {"x": 105, "height": 100})
+        self.assertAlmostEqual(remainder["x"], -1)
+
+    def test_a_move_the_wall_blocks_is_dropped(self):
+        # From x=390 a move of 30 cm stops at the wall (400); moving 5 cm back left
+        # then moves the light at once.
+        row = {**PLAY, "positionCm": {"x": 390, "height": 100}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        position, remainder, sent = self.send(row, shown, {}, dx=30 / 300)
+        self.assertEqual(position, {"x": 400, "height": 100})
+        self.assertAlmostEqual(remainder["x"], 0)
+        row = {**row, "positionCm": position}
+        position, _, _ = self.send(row, sent, remainder, dx=-5 / 300)
+        self.assertEqual(position, {"x": 395, "height": 100})
+
+    def test_a_height_the_wall_blocks_is_dropped(self):
+        row = {**PLAY, "positionCm": {"x": 100, "height": 290}}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        position, remainder, sent = self.send(row, shown, {}, dz=30 / 150)
+        self.assertEqual(position, {"x": 100, "height": 300})
+        row = {**row, "positionCm": position}
+        position, _, _ = self.send(row, sent, remainder, dz=-5 / 150)
+        self.assertEqual(position, {"x": 100, "height": 295})
 
 
 if __name__ == "__main__":

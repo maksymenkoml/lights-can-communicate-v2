@@ -77,31 +77,37 @@ def _middle(positions):
 
 
 def _wall(value, bounds):
-    snapped = round(value / GRID_CM) * GRID_CM
-    return min(bounds[1], max(bounds[0], snapped))
+    """``(snapped, left over)``: ``value`` on the grid and inside ``bounds``, and what
+    the grid step left of it. A part past the wall is not left over."""
+    clamped = min(bounds[1], max(bounds[0], value))
+    snapped = min(bounds[1], max(bounds[0], round(value / GRID_CM) * GRID_CM))
+    return snapped, clamped - snapped
 
 
-def moved(row, before, after):
-    """The row's new ``positionCm`` when the app moved the light from ``before`` to
-    ``after``, or None when it stays: an echo, a move below the grid step, or the
-    monitor strip, which follows the screen."""
-    if on_screen(row):
-        return None
+def _spot(positions):
+    return [(position["x"], position["z"]) for position in positions]
+
+
+def moved(row, before, after, remainder=None):
+    """``(position, remainder)`` for a light the app moved from ``before`` to ``after``.
+
+    ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
+    move below the grid step, or the monitor strip, which follows the screen.
+    ``remainder`` is what the grid step left of the move (centimeters, under half a
+    step on each axis): the next update, measured from ``after``, adds it to its own
+    move. ``remainder`` is the one the previous update returned. The same coordinates
+    twice move nothing, whatever the rounding."""
+    remainder = remainder or {}
+    if on_screen(row) or _spot(before) == _spot(after):
+        return None, remainder
     (old_x, old_height), (new_x, new_height) = _middle(before), _middle(after)
     position = row["positionCm"]
-    result = {"x": _wall(position["x"] + new_x - old_x, WALL_X),
-              "height": _wall(position["height"] + new_height - old_height, WALL_HEIGHT)}
-    return None if result == position else result
-
-
-def advanced(positions, dx, dheight):
-    """``positions`` moved by ``dx`` and ``dheight`` centimeters on the wall, inside the
-    Hue area: the baseline of an app that is told only the part of its move applied."""
-    return [{**position,
-             "x": min(1, max(-1, round(position["x"] + 2 * dx / (WALL_X[1] - WALL_X[0]), 6))),
-             "z": min(1, max(-1, round(
-                 position["z"] + 2 * dheight / (WALL_HEIGHT[1] - WALL_HEIGHT[0]), 6)))}
-            for position in positions]
+    x, left_x = _wall(position["x"] + remainder.get("x", 0) + new_x - old_x, WALL_X)
+    height, left_height = _wall(
+        position["height"] + remainder.get("height", 0) + new_height - old_height,
+        WALL_HEIGHT)
+    result = {"x": x, "height": height}
+    return (None if result == position else result), {"x": left_x, "height": left_height}
 
 
 class InvalidPlacement(ValueError):
