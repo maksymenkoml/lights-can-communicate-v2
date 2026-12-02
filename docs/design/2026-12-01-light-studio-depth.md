@@ -71,8 +71,11 @@ How depth affects Sync:
   depth; it stores no depth (builder's call, kept simple).
 - New object: the seat (the owner's eye). `seat: {x, depth, height}`, default
   `x` = screen centre, `depth` 130, `height` 115 (seated eye height). One seat per
-  room, drawn as a chair; dragging the chair moves `x`/`depth`, a height handle sets
-  the eye height. A room without a screen has no seat.
+  room. Owner decision 2026-12-01: Light Studio does not draw the seat (no chair, no
+  floor ring, no eye) and has no way to select or move it. It stays in the layout and
+  Sync projects from it, and it follows the screen: when the display, or the desk
+  carrying it, moves in `x` or depth, the seat moves by the same amount. A room
+  without a screen has no seat.
 - Layout version 9. Older files load with defaults: a light standing on a piece
   stands 20 cm in front of the piece's back edge, clamped to the piece (Play on a
   desk: 20); a floor or table light 30; the monitor strip follows the screen.
@@ -112,13 +115,17 @@ How depth affects Sync:
 - Dimension lines, numbers only:
   - left-right: from the dashed axis through the screen centre to the light, along
     the wall base;
-  - depth: from the wall base to the light's floor mark, as an offset dimension
+  - depth: from the wall base to the light's place on the floor, as an offset dimension
     beside the light with extension lines, never over the light, its base, the
     handle or the selection box;
   - height: only when the light's base is above the floor.
 - The monitor strip follows the screen; selecting it shows "Follows the monitor".
 - Furniture: drag moves `x`/`depth`; width, height and `deep` have handles.
-- The seat: drag moves it on the floor; its height handle sets the eye height.
+- Floor marks: only the selected light shows its dashed ring on the floor (it stays
+  while the light is dragged); the line down from a raised light stays for every
+  light. Owner decision 2026-12-01.
+- The seat is not an object of the editor (see Model): nothing to select, drag or
+  measure; it follows the screen.
 
 ### Sync
 
