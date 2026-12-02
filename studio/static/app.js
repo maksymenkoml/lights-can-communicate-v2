@@ -284,7 +284,11 @@ function depthOf(l){return isPiece(l)?pieceBack(l):l.kind==='box'?boxDepth():l.d
 function setDepth(l,d){if(isPiece(l))l.depth=d;else l.d=d}
 const onGrid=v=>Math.round(v/STEP)*STEP;
 // The display stays in the room and, on a desk, within the desk's depth, on the five-cm grid.
-function clampScreen(s){clampFixture(s);if(environment.desk)s.d=ontoPiece(s.d,deskPiece())}
+// On a desk it also rests on the tabletop: its lower edge is not below it.
+function clampScreen(s){
+ clampFixture(s);
+ if(environment.desk){s.d=ontoPiece(s.d,deskPiece());s.h=Math.max(s.h,Math.ceil((deskTop()+monitorHalfCm())/STEP)*STEP)}
+}
 function clampSeat(s){s.x=clamp(onGrid(s.x),-X_LIMIT,X_LIMIT);s.d=clamp(onGrid(s.d),0,ROOM_DEPTH);s.h=clamp(onGrid(s.h),...SEAT_HEIGHT)}
 // A piece stays in the room: on the grid, its front edge at 300 cm at most.
 function clampPiece(p){p.x=clamp(onGrid(p.x),-X_LIMIT,X_LIMIT);p.depth=clamp(onGrid(p.depth),0,Math.floor((ROOM_DEPTH-(pieceFront(p)-pieceBack(p)))/STEP)*STEP)}
@@ -840,12 +844,13 @@ function handlesSvg(geo){
  }else if(selected==='monitor'){
   // The gap from the tabletop to the display, both at the screen's depth.
   const mx=cx-mw/2,my=cy-mh/2,gap=monitorGap();
-  m.push({axis:'v',x:f.left-12,y1:camera.at(s.x,deskTop(),s.d??0).y,y2:my+mh,text:gap+' cm',edit:'gap',value:gap,leader:mx-4});
+  m.push({axis:'v',x:f.left-12,y1:camera.at(s.x,deskTop(),s.d??0).y,y2:my+mh,text:gap+' cm',edit:'gap',value:gap,leader:mx-12});
   // Its left-right distance from the room axis, which it defines the screen axis against.
   m.push({axis:'h',x1:500,x2:ax,y:758,text:Math.abs(s.x)+' cm',edit:'x',value:Math.abs(s.x)});
   // Its depth from the wall, like a light's: the display has its own height and left-right numbers above.
   add(placeDims({x:s.x,d:s.d??0,h:0,frame:f,axis:ax,mark:camera.floorRadii(10,s.d??0).rx,depthOnly:true}));
-  knobs+=knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
+  // Its height above the desk (the gap): a handle at the bottom-left corner, mirroring the diagonal one.
+  knobs+=knob('mon-h',mx,my+mh,'ns-resize','Height')+knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
  }else if(isCabinet(selected)){
@@ -1673,7 +1678,7 @@ function dragHandle(kind,p){
  if(kind.startsWith('zp-')){const before=snapshot();dragZone(kind,p);if(snapshot()!==before){drag.moved=true;renderScene();renderHistory()}return}
  const s=strip(),c=cabinetOf(selected),before=snapshot();
  // Each handle reads the pointer at the depth of what it moves: a piece's back edge, the screen,
- // a light; a size front to back reads it on the top of its piece.
+ // a light or the display; a size front to back reads it on the top of its piece.
  const halfWidth=(x,d)=>{const o=camera.at(x,0,d);return Math.abs(p.x-o.x)*2/3.3/o.k},heightAt=d=>{const o=camera.at(0,0,d);return (o.y-p.y)/3.3/o.k},onTop=h=>camera.plane(p.x,p.y,h).d;
  if(kind==='cab-w'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.width=clamp(Math.round(halfWidth(c.x,c.depth??0)/STEP)*STEP,...CABINET.width));
  else if(kind==='cab-h'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.height=clamp(Math.round(heightAt(c.depth??0)/STEP)*STEP,...CABINET.height));
@@ -1682,6 +1687,7 @@ function dragHandle(kind,p){
  else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(environment.deskDepth??0)/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
  else if(kind==='desk-deep'&&environment.desk)keepRiders(deskPiece,()=>environment.deskDeep=deepFor(deskPiece(),onTop(environment.height)-(environment.deskDepth??0)));
  else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();clampFixture(s);seatFollow(follow)}
+ else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
  else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
 
  if(snapshot()===before)return;

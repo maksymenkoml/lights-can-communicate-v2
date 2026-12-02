@@ -3564,6 +3564,71 @@ test('the selected display has a depth tape measure and a typed depth',async()=>
  assert.equal(app.stage.querySelectorAll('.handles [data-edit]').length,0);
 });
 
+// The display's height handle: at its bottom-left corner, like a light's height handle in look.
+const knobAt=node=>{const k=node.querySelector('.knob');return {x:+k.getAttribute('cx'),y:+k.getAttribute('cy')}};
+test('the selected display has a height handle that changes the gap above the desk',async()=>{
+ const app=await harness();await app.advance(100);
+ assert.equal(app.stage.querySelector('[data-handle="mon-h"]'),null,'nothing selected: no handle');
+ app.run('select("play-left")');assert.equal(app.stage.querySelector('[data-handle="mon-h"]'),null,'a light selected: no display handle');
+ app.run('select("monitor")');
+ const handle=()=>app.stage.querySelector('[data-handle="mon-h"]'),g=json(app,'sceneGeometry()');
+ assert.ok(handle(),'a handle on the selected display');
+ assert.equal(handle().querySelectorAll('.knob').length,1);
+ assert.equal(handle().getAttribute('aria-label'),'Height');
+ assert.match(handle().getAttribute('style'),/ns-resize/);
+ const k=knobAt(handle()),size=knobAt(app.stage.querySelector('[data-handle="mon-size"]'));
+ assert.ok(Math.abs(k.x-(g.cx-g.mw/2))<.01&&Math.abs(k.y-(g.cy+g.mh/2))<.01,'at the bottom-left corner of the display');
+ assert.ok(Math.hypot(k.x-size.x,k.y-size.y)>g.mw/2,'far from the diagonal handle at the bottom-right');
+ const gapTag=tagBox(app.stage.querySelector('.handles [data-edit="gap"]'));
+ assert.ok(!(k.x>gapTag.left-14&&k.x<gapTag.right+14&&k.y>gapTag.top-14&&k.y<gapTag.bottom+14),'clear of the gap number');
+ const leader=app.stage.querySelector('.handles .dim.leader');
+ assert.ok(pathPoints(leader.getAttribute('d')).every(([x])=>x<k.x-7),'the gap leader stops short of the knob');
+ // Two grid steps up raise the gap by 10 cm and save the screen height.
+ const before=json(app,'({gap:monitorGap(),h:strip().h,seat:environment.seat})'),s=screenAt(app),kk=at(app,s.x,s.h,s.d).k;
+ app.dispatch(handle(),'pointerdown',{clientX:k.x,clientY:k.y});
+ app.dispatch(app.stage,'pointermove',{clientX:k.x,clientY:k.y-10*3.3*kk});
+ assert.equal(app.run('monitorGap()'),before.gap+10);
+ assert.equal(app.stage.querySelector('.handles [data-edit="gap"]').textContent,(before.gap+10)+' cm');
+ app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.equal(app.run('strip().h'),before.h+10);
+ assert.equal(app.posts.length,1,'one save');
+ assert.equal(app.posts.at(-1).body.screen.positionCm.height,before.h+10,'the saved screen height');
+ assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='hue-monitor').positionCm.height,before.h+10,'the strip that wraps it follows');
+ assert.deepEqual(json(app,'environment.seat'),before.seat,'the seat keeps its height and place');
+ assert.equal(app.run('selected'),'monitor');
+ // The keys raise and lower it by 5 cm like a light.
+ await app.press(app.stage.querySelector('[data-select="monitor"]'),'ArrowUp');assert.equal(app.run('strip().h'),before.h+15);
+ await app.press(app.stage.querySelector('[data-select="monitor"]'),'ArrowDown');assert.equal(app.run('strip().h'),before.h+10);
+ app.run('undo()');assert.equal(app.run('strip().h'),before.h+15,'undo steps back one key press at a time');
+});
+
+test('the display height handle stops at the tabletop, at 300 cm and at the floor without a desk',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor")');
+ const pull=async y=>{const k=knobAt(app.stage.querySelector('[data-handle="mon-h"]'));
+  app.dispatch(app.stage.querySelector('[data-handle="mon-h"]'),'pointerdown',{clientX:k.x,clientY:k.y});
+  app.dispatch(app.stage,'pointermove',{clientX:k.x,clientY:y});app.dispatch(app.stage,'pointerup');await app.advance(300)};
+ await pull(-4000);
+ assert.equal(app.run('strip().h'),300,'at most 300 cm');
+ await pull(4000);
+ assert.ok(app.run('monitorGap()')>=0&&app.run('monitorGap()')<5,'down to the tabletop, not into it: '+app.run('monitorGap()'));
+ assert.equal(app.posts.at(-1).body.screen.positionCm.height,app.run('strip().h'));
+ app.run('removeFurniture("desk");select("monitor")');
+ await pull(4000);
+ assert.equal(app.run('strip().h'),app.run('minimumHeight({form:"strip"})'),'on no desk: down to the lowest height above the floor');
+ assert.ok(app.run('strip().h-monitorHalfCm()')>0,'the display stays above the floor');
+});
+
+test('the display diagonal handle still resizes it',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor")');
+ const handle=app.stage.querySelector('[data-handle="mon-size"]'),k=knobAt(handle),before=app.run('environment.inches');
+ app.dispatch(handle,'pointerdown',{clientX:k.x,clientY:k.y});
+ app.dispatch(app.stage,'pointermove',{clientX:k.x+80,clientY:k.y+45});app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.ok(app.run('environment.inches')>before,'a larger display: '+before+' to '+app.run('environment.inches'));
+ assert.equal(app.posts.at(-1).body.screen.inches,app.run('environment.inches'));
+});
+
 test('the monitor gap is measured at the screen depth',async()=>{
  const app=await harness();await app.advance(100);
  app.run('select("monitor")');

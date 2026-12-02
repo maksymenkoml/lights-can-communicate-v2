@@ -124,7 +124,10 @@ How depth affects Sync:
   the desk's footprint (the desk's depth to its depth plus `deep`) and it keeps riding
   the desk; without a desk it ranges over the room depth (0..300). Its depth shows as
   a numbers-only tape measure like a light's (typed edits work) beside its own height
-  and left-right numbers. Owner decision 2026-12-01.
+  and left-right numbers. A height handle at its bottom-left corner (mirroring the
+  diagonal handle at the bottom-right) and Up/Down raise or lower it on 5 cm steps; the
+  height is the gap above the desk, never below the tabletop, at most 300 cm, and the
+  seat keeps its height. Owner decision 2026-12-01.
 - The monitor strip follows the screen; selecting it shows "Follows the monitor".
 - Furniture: drag moves `x`/`depth`; width, height and `deep` have handles.
 - Floor marks: only the selected light shows its dashed ring on the floor and, when
