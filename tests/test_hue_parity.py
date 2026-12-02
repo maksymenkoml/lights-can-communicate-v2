@@ -644,7 +644,8 @@ class ResourceIntegrityTests(unittest.TestCase):
     def moves(self, name, files, shifts, studio=None):
         """Read the area, let Light Studio move play-left to ``studio``, send each
         ``(dx, dy, dz)`` of ``shifts`` (in Hue units, from the read, without a new read),
-        read again: ``(rows, last read)``."""
+        read again: ``(rows, last read)``. A shift that is a dict is a Light Studio move
+        of play-left to that place, between two updates."""
         sys.path.insert(0, str(ROOT / "bridge"))
         rows = {row["id"]: row for row in files["desk-layout.json"]["devices"]}
         get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
@@ -660,9 +661,11 @@ class ResourceIntegrityTests(unittest.TestCase):
                                 "body": self.placement_body(sent)}}
 
         moved_in_studio = [{"studio": {"play-left": studio}}] if studio else []
-        steps = self.flow(f"{name}-moves", [get] + moved_in_studio
-                          + [put(*shift) for shift in shifts] + [get], files)
-        self.assertEqual([step["status"] for step in steps[1:-1]], [200] * len(shifts))
+        steps = self.flow(f"{name}-moves", [get] + moved_in_studio + [
+            {"studio": {"play-left": shift}} if isinstance(shift, dict) else put(*shift)
+            for shift in shifts] + [get], files)
+        answers = [step["status"] for step in steps[1:-1] if "status" in step]
+        self.assertEqual(answers, [200] * len([s for s in shifts if not isinstance(s, dict)]))
         return rows, steps[-1]["body"]["data"][0]["locations"]["service_locations"]
 
     def play_left(self, locations):
@@ -691,6 +694,27 @@ class ResourceIntegrityTests(unittest.TestCase):
                 for after in (once, again):
                     self.assertAlmostEqual(
                         self.play_left(after)[self.AXES[name]], start + 20, delta=0.01)
+
+    def test_a_light_that_left_and_came_back_owes_the_app_no_remainder(self):
+        # A 2 cm move leaves 2 cm of the grid step; Light Studio moves the light away
+        # and back between two updates, then the app moves 2 cm more (4 from the
+        # read). The light has been edited since, so only these 2 cm count: no step.
+        from desk_layout import validate_layout
+        from test_desk_layout import version_seven
+
+        for name, span in (("x", 300), ("height", 150), ("depth", -150)):
+            with self.subTest(axis=name):
+                shifts = [[0, 0, 0], [0, 0, 0]]
+                for shift, centimeters in zip(shifts, (2, 4)):
+                    shift[self.SHIFT_AXES[name]] = centimeters / span
+                files = {"desk-layout.json": validate_layout(version_seven())}
+                start = next(row for row in files["desk-layout.json"]["devices"]
+                             if row["id"] == "play-left")["positionCm"]
+                away = {**start, name: start[name] + 50}
+                _, after = self.moves(f"away-{name}", files,
+                                      [shifts[0], away, dict(start), shifts[1]])
+                self.assertAlmostEqual(self.play_left(after)[self.AXES[name]],
+                                       start[name], delta=0.01)
 
     def test_a_move_the_wall_blocks_does_not_cancel_the_move_back(self):
         # The app read the light 10 cm from the wall; Light Studio moved it to 10 cm

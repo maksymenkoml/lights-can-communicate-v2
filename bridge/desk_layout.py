@@ -546,6 +546,15 @@ class LayoutStore:
     def revision(self):
         return self.digest(self.snapshot())
 
+    def generation(self):
+        """Changes with every save of the file, also one that writes the same content
+        (a light moved away and back), or None without a file."""
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
     def response(self):
         data = self.snapshot()
         return {"layout": data, "revision": self.digest(data)}
