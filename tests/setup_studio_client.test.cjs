@@ -3486,6 +3486,31 @@ test('a merge keeps a display on the desk it stands on and the seat with the dis
  assert.equal(merged.screen.positionCm.depth,0);
 });
 
+test('a merge of unrelated edits leaves a display and its seat where they were saved, even off the desk',async()=>{
+ const app=await harness();await app.advance(100);
+ const merge=(base,local,remote)=>json(app,'mergeLayouts('+JSON.stringify(base)+','+JSON.stringify(local)+','+JSON.stringify(remote)+')');
+ const base=json(app,'pack()'),desk=base.furniture[0],row=(l,id)=>l.devices.find(d=>d.id===id);
+ // The desk was narrowed to 80 cm under a display at 70 cm from its middle, and the display is
+ // 30 cm in front of the desk's front edge: the server accepts that, and so does Studio.
+ Object.assign(desk,{x:100,width:80,depth:10,deep:80});
+ Object.assign(base.screen.positionCm,{x:170,depth:120});Object.assign(row(base,'hue-monitor').positionCm,{x:170,depth:120});
+ base.seat={x:170,depth:200,height:115};
+ const local=structuredClone(base),remote=structuredClone(base);
+ row(local,'play-left').scale=60;row(remote,'play-right').scale=40;
+ let merged=merge(base,local,remote);
+ assert.deepEqual(merged.screen.positionCm,base.screen.positionCm,'the display keeps its saved place');
+ assert.deepEqual(merged.seat,base.seat,'and so does the seat');
+ assert.deepEqual(row(merged,'hue-monitor').positionCm,row(base,'hue-monitor').positionCm);
+ assert.equal(row(merged,'play-left').scale,60);assert.equal(row(merged,'play-right').scale,40);
+ for(const id of ['play-left','play-center','play-right','govee-left'])assert.deepEqual(row(merged,id).positionCm,row(base,id).positionCm,id+' stays where it was saved');
+ // A move of the desk along x there still brings the display along; its depth, which nobody
+ // changed, stays where it was saved.
+ remote.furniture[0].x=desk.x+20;remote.screen.positionCm.x=170+20;remote.seat.x=190;row(remote,'hue-monitor').positionCm.x=190;
+ merged=merge(base,local,remote);
+ assert.deepEqual([merged.screen.positionCm.x,merged.screen.positionCm.depth],[190,120]);
+ assert.deepEqual([merged.seat.x,merged.seat.depth],[190,200]);
+});
+
 test('a desk added under a display seats the display on it, depth included',async()=>{
  const app=await harness();await app.advance(100);
  app.run('removeFurniture("desk");strip().d=0;render()');
@@ -3779,6 +3804,30 @@ test('enlarging the display near the tabletop keeps its bottom above the desk',a
  assert.ok(app.run('monitorGap()')>=0,'its lower edge is not below the tabletop: gap '+app.run('monitorGap()'));
  assert.equal(app.posts.at(-1).body.screen.positionCm.height,app.run('strip().h'));
  assert.ok(app.run('strip().h')>110,'it rose with its size');
+});
+
+test('the diagonal handle measures from the display centre of the press, even when the tabletop lifts it',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor")');
+ const handle=app.stage.querySelector('[data-handle="mon-size"]'),k=knobAt(handle),g=json(app,'sceneGeometry()');
+ assert.equal(app.run('environment.inches'),32);assert.equal(app.run('strip().h'),110);
+ // The corner of a 42 inch display about the centre it has now.
+ const w=42*2.54*16/Math.hypot(16,9)*3.3*g.k,corner={x:g.cx+w/2,y:g.cy+w*9/16/2};
+ app.dispatch(handle,'pointerdown',{clientX:k.x,clientY:k.y});
+ app.dispatch(app.stage,'pointermove',{clientX:corner.x,clientY:corner.y});
+ assert.equal(app.run('environment.inches'),42);
+ assert.equal(app.run('strip().h'),115,'the tabletop lifted the centre to clear it');
+ // The pointer stays level and moves slightly in: the size does not creep up from the lifted centre.
+ app.dispatch(app.stage,'pointermove',{clientX:corner.x-3,clientY:corner.y});
+ assert.equal(app.run('environment.inches'),42);
+ app.dispatch(app.stage,'pointermove',{clientX:corner.x-6,clientY:corner.y});
+ assert.equal(app.run('environment.inches'),42);
+ // Back to a smaller size: the centre is not left lifted.
+ app.dispatch(app.stage,'pointermove',{clientX:g.cx+10,clientY:g.cy+10});
+ assert.equal(app.run('environment.inches'),19);
+ assert.equal(app.run('strip().h'),110,'the lift follows the size');
+ app.dispatch(app.stage,'pointerup');await app.advance(300);
+ assert.ok(app.run('monitorGap()')>=0);
 });
 
 test('the monitor gap is measured at the screen depth',async()=>{

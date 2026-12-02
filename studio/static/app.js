@@ -1700,7 +1700,9 @@ function dragHandle(kind,p){
  else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(halfWidth(environment.deskX??0,pieceFront(deskPiece()))/5)*5,80,240));
  else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(pieceFront(deskPiece()))/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
  else if(kind==='desk-deep'&&environment.desk)keepRiders(deskPiece,()=>environment.deskDeep=deepFor(deskPiece(),onTop(environment.height)-(environment.deskDepth??0)));
- else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();clampScreen(s);seatFollow(follow)}
+ else if(kind==='mon-size'){
+  // The size is read from the display centre of the press: clearing the tabletop lifts the centre, which must not feed back (the lift is worked out again from that centre at every step).
+  const g=drag.size??=(({cx,cy,k})=>({cx,cy,k,h:s.h}))(sceneGeometry()),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();s.h=g.h;clampScreen(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
  else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
 
@@ -2651,6 +2653,23 @@ function ridesPiece(p,row){
  const form=rowForm(row),{x,height,depth}=row.positionCm;
  return form==='table'?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
 }
+// The merged place (x and depth) of something that rides a piece, from the merged piece, the
+// piece in the base, here and there, and its position in the same three layouts. Its place
+// relative to the piece merges like a field: the side that changed it wins. On an axis the
+// side that supplies the offset kept the piece's geometry as merged, its offset is carried over
+// as saved; otherwise the place is cut to the merged piece (its reach, its footprint).
+function ridingPlace(piece,pieces,places){
+ const along=(axis,at,fit,still,limits)=>{
+  const offsets=places.map((position,i)=>position[axis]-at(pieces[i])),from=offsets[0]===offsets[1]?2:1;
+  const value=at(piece)+offsets[from];
+  return still(pieces[from])?clamp(value,...limits):fit(value);
+ };
+ const reach=Math.floor(piece.width/2/STEP)*STEP,alike=(q,keys)=>keys.every(key=>q[key]===piece[key]);
+ return {
+  x:along('x',q=>q.x,v=>clamp(piece.x+clamp(v-piece.x,-reach,reach),DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT),q=>alike(q,['x','width']),[DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT]),
+  depth:along('depth',pieceBack,v=>ontoPiece(v,piece),q=>alike(q,['depth','deep']),[0,ROOM_DEPTH])
+ };
+}
 function mergeLayouts(base,local,remote){
  // Older files read as version 8, so an older baseline is no local change by itself.
  const result=currentLayout(remote),theirs=clone(result),equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -2705,10 +2724,8 @@ function mergeLayouts(base,local,remote){
   const id=result.screen.on,piece=result.furniture.find(p=>p.id===id),layouts=[base,local,theirs];
   const pieces=layouts.map(l=>l.furniture.find(q=>q.id===id));
   if(piece&&pieces.every(q=>q&&Number.isFinite(q.depth))&&layouts.every(l=>l.screen?.on===id&&Number.isFinite(l.screen.positionCm?.depth))&&Number.isFinite(piece.depth)){
-   const pos=result.screen.positionCm,was={x:pos.x,depth:pos.depth},reach=Math.floor(piece.width/2/STEP)*STEP;
-   const offset=(axis,at)=>{const [b,l,r]=layouts.map((layout,i)=>layout.screen.positionCm[axis]-at(pieces[i]));return b===l?r:l};
-   pos.x=clamp(piece.x+clamp(offset('x',q=>q.x),-reach,reach),DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);
-   pos.depth=ontoPiece(piece.depth+offset('depth',pieceBack),piece);
+   const pos=result.screen.positionCm,was={x:pos.x,depth:pos.depth};
+   Object.assign(pos,ridingPlace(piece,pieces,layouts.map(l=>l.screen.positionCm)));
    const dx=pos.x-was.x,dd=pos.depth-was.depth;
    if(result.seat){result.seat.x=clamp(result.seat.x+dx,DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);result.seat.depth=clamp(result.seat.depth+dd,0,ROOM_DEPTH)}
    const row=result.devices.find(d=>d.id===MONITOR)?.positionCm;
@@ -2720,14 +2737,11 @@ function mergeLayouts(base,local,remote){
  // edit here and a piece move there do not leave the light behind.
  for(const p of result.furniture){
   const pieces=[base,local,theirs].map(l=>l.furniture.find(q=>q.id===p.id));if(pieces.some(q=>!q))continue;
-  const reach=Math.floor(p.width/2/STEP)*STEP;
   for(const target of result.devices){
    const rows=[base,local,theirs].map(l=>l.devices.find(d=>d.id===target.id));
    if(rows.some(r=>!r)||!rows.every((r,i)=>ridesPiece(pieces[i],r)))continue;
-   const offset=(axis,at)=>{const [b,l,r]=rows.map((row,i)=>row.positionCm[axis]-at(pieces[i]));return b===l?r:l};
    const pos=target.positionCm;
-   pos.x=clamp(p.x+clamp(offset('x',q=>q.x),-reach,reach),DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);
-   pos.depth=ontoPiece(p.depth+offset('depth',pieceBack),p);
+   Object.assign(pos,ridingPlace(p,pieces,rows.map(r=>r.positionCm)));
    if(rowForm(target)==='table')pos.height=p.height;
   }
  }
