@@ -165,6 +165,7 @@ class GradientStreamTests(unittest.TestCase):
             "hue_placement": hue_placement,
             "desk_placement_lock": threading.Lock(),
             "desk_updates": {},
+            "desk_rids": {slot: "service-" + slot for slot in stream.SLOT_CHANNELS},
             "original_area_api": lambda area: {},
             "desk_place": lambda slot: [{"x": 0, "y": 0, "z": 0}],
             # Outside a Hue app request.

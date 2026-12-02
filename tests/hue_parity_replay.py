@@ -118,18 +118,43 @@ def replay(g):
                 received["location"] = response.headers["Location"]
         return received
 
+    class WatchedLock:
+        """The placement lock, watched: ``blocked`` is set when the update thread tries
+        to take it while another thread holds it, and ``taken`` records whether the
+        read had collected its places by the time the update got it."""
+
+        def __init__(self, lock):
+            self.lock = lock
+            self.blocked = threading.Event()
+            self.collected = threading.Event()
+            self.taken = []
+
+        def __enter__(self):
+            watched = threading.current_thread().name == "update"
+            if watched and self.lock.locked():
+                self.blocked.set()
+            self.lock.acquire()
+            if watched:
+                self.taken.append(self.collected.is_set())
+
+        def __exit__(self, *error):
+            self.lock.release()
+
     def during(sent, other):
         """``(answer to sent, answer to other)``: ``other`` is sent in the middle of
         ``sent``, on its own thread: once the desk area is serialized (the default), or
         (``"at": "positions"``) as soon as the first place of a desk light is read, so
-        it meets the read in the middle of collecting the places. It is accepted before
+        it meets the read in the middle of collecting the places: the update is then
+        held back until they and the update count are collected. It is accepted before
         the read's answer is finished either way."""
         answers = []
         area_class = g["EntertainmentConfiguration"].EntertainmentConfiguration
         original_area = area_class.getV2Api
-        original_place, original_locations = g["desk_place"], g["desk_locations"]
+        original = {name: g[name] for name in
+                    ("desk_place", "desk_locations", "desk_snapshot", "desk_placement_lock")}
+        lock = WatchedLock(original["desk_placement_lock"])
         worker = threading.Thread(
-            target=lambda: answers.__setitem__(0, exchange(other["request"])))
+            target=lambda: answers.__setitem__(0, exchange(other["request"])), name="update")
 
         def start():
             if not answers:
@@ -140,32 +165,43 @@ def replay(g):
             result = original_area(area)
             if area.id_v2 == g["GROUP_ID"]:
                 start()
-                # The update is accepted before the answer is sent.
                 worker.join(timeout=30)
             return result
 
         def place(*arguments):
-            result = original_place(*arguments)
-            if other.get("at") == "positions":
+            result = original["desk_place"](*arguments)
+            if not answers:
                 start()
+                # The update thread must be waiting for the lock this read holds (checked
+                # at the end: an error here would only make the answer a 500).
+                lock.blocked.wait(timeout=10)
+            return result
+
+        def snapshot(*arguments):
+            result = original["desk_snapshot"](*arguments)
+            lock.collected.set()
             return result
 
         def locations(*arguments):
             # The places are collected: the update, held at the lock until now, runs.
-            if worker.is_alive():
-                worker.join(timeout=30)
-            return original_locations(*arguments)
+            worker.join(timeout=30)
+            return original["desk_locations"](*arguments)
 
         if other.get("at") == "positions":
-            g["desk_place"], g["desk_locations"] = place, locations
+            g.update(desk_place=place, desk_locations=locations, desk_snapshot=snapshot,
+                     desk_placement_lock=lock)
         else:
             area_class.getV2Api = serialize
         try:
             answer = exchange(sent)
         finally:
             area_class.getV2Api = original_area
-            g["desk_place"], g["desk_locations"] = original_place, original_locations
+            g.update(original)
         worker.join(timeout=30)
+        if other.get("at") == "positions":
+            assert lock.blocked.is_set(), "The update did not wait for the lock"
+            assert lock.taken and lock.taken[0], (
+                "The update took the lock before the read collected its places")
         return answer, answers[0]
 
     for step in fixture["steps"]:

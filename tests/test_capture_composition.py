@@ -75,6 +75,8 @@ class CaptureCompositionTests(unittest.TestCase):
               'CAPTURE_POSITIONS':CAPTURE_POSITIONS,'SLOT_CHANNELS':SLOT_CHANNELS,
               'config':{'lights':lights}, 'hue_placement':hue_placement,
               'desk_placement_lock':threading.Lock(), 'desk_updates':{},
+              'desk_rids':{slot:str(uuid.uuid5(uuid.NAMESPACE_URL, light.id_v2 + 'entertainment'))
+                           for slot, light in lights.items()},
               'layout_store':SimpleNamespace(snapshot=lambda:(_ for _ in ()).throw(
                   AssertionError('Capture read physical geometry')))}
         exec(bootstrap_functions('desk_service','desk_locations','desk_snapshot',

@@ -688,6 +688,37 @@ class ResourceIntegrityTests(unittest.TestCase):
                 self.assertEqual(final[right_id],
                                  [to_hue(right["x"] + 30, right["height"], right["depth"])])
 
+    def test_a_retry_of_an_accepted_update_moves_nothing_whatever_reads_overlapped_it(self):
+        # The app read play-left at its place; Light Studio moved it 30 cm on; the app
+        # sends a move of 30 cm while a second read is in flight: the update adds them
+        # (60 cm from the first place), so what is saved differs from what was sent.
+        # The read that finishes after it shows the saved place and is what the app
+        # knows, but the same update sent again is a retry and moves nothing.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in validate_layout(version_seven())["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("retry-read", [get], files)[0])
+        left = rows["play-left"]["positionCm"]
+        studio = {**left, "x": left["x"] + 30}
+        sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+        for position in sent["<entertainment:/lights/4>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        for at in ("serialized", "positions"):
+            with self.subTest(at=at):
+                steps = self.flow(f"retry-{at}", [
+                    get, {"studio": {"play-left": studio}},
+                    {**get, "during": {**put, "at": at}}, put, put, get], files)
+                self.assertEqual([step["status"] for step in steps[1:5]], [200] * 4)
+                self.assertEqual(self.shown_locations(steps[5])["<entertainment:/lights/4>"],
+                                 [to_hue(left["x"] + 60, left["height"], left["depth"])])
+
     def test_a_placement_that_cannot_be_saved_moves_no_light(self):
         sys.path.insert(0, str(ROOT / "bridge"))
         from test_desk_layout import version_seven
