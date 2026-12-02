@@ -298,6 +298,9 @@ desk_placement = {}
 # The app sends every light: a light counts as moved only if it changed against what
 # that app knows, so an app that read before a Light Studio move does not undo it.
 desk_seen = {}
+# The number of placement updates each Hue app key has had accepted: a read made while
+# one was saved must not replace what the app knows after it (see keep_desk_read).
+desk_updates = {}
 # One placement update at a time saves every update accepted before it.
 desk_placement_lock = threading.Lock()
 
@@ -426,7 +429,7 @@ if include_entertainment:
             result["locations"] = {"service_locations": locations}
             if seen is not None:
                 # Kept only if the answer sent holds the desk area (see keep_desk_read).
-                g.desk_read = (reader, seen, result["id"])
+                g.desk_read = (reader, seen, result["id"], desk_updates.get(reader, 0))
         return result
 
     EntertainmentConfiguration.EntertainmentConfiguration.getV2Api = desk_area_api
@@ -1250,11 +1253,12 @@ def desk_moves(placement, seen):
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position
-    # A light this update leaves out keeps its pending remainder, if no one else has
-    # saved its room since: the save of this update would otherwise end it.
-    for slot, (baseline, remainder, generation) in seen.items():
-        if slot not in placement and remainder and generation == desk_generation(slot):
-            known[slot] = (baseline, remainder)
+    # When this update saves a room, a light it leaves out keeps its pending remainder
+    # if no one else has saved that room since: the save would otherwise end it.
+    if changes:
+        for slot, (baseline, remainder, generation) in seen.items():
+            if slot not in placement and remainder and generation == desk_generation(slot):
+                known[slot] = (baseline, remainder)
     return changes, known
 
 
@@ -1281,7 +1285,11 @@ def keep_desk_read(response):
     data = answer.get("data") if isinstance(answer, dict) else None
     if isinstance(data, list) and any(
             isinstance(item, dict) and item.get("id") == read[2] for item in data):
-        desk_seen[read[0]] = read[1]
+        reader, seen, _, updates = read
+        with desk_placement_lock:
+            # An update accepted since the area was serialized has made this read stale.
+            if desk_updates.get(reader, 0) == updates:
+                desk_seen[reader] = seen
     return response
 
 
@@ -1319,6 +1327,7 @@ def apply_desk_placement(placement, reader, response):
                       file=sys.stderr)
         return placement_answer("The light placement could not be saved; try again", 503)
     desk_placement.update(placement)
+    desk_updates[reader] = desk_updates.get(reader, 0) + 1
     # A remainder carries the generation after this update's own save: a later one is
     # someone else's.
     desk_seen[reader] = {**desk_seen.get(reader, {}),

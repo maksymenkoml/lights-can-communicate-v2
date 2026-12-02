@@ -54,14 +54,10 @@ def from_hue(position):
             (1 - position["y"]) * (ROOM_DEPTH / 2))
 
 
-def on_screen(row):
-    return geometry_for(row)["kind"] == "screen"
-
-
 def follows_screen(row, screen):
     """True for the monitor strip of a room with a screen: it shows along the screen.
     Without a screen it stands at its own place like any light."""
-    return on_screen(row) and screen is not None
+    return geometry_for(row)["kind"] == "screen" and screen is not None
 
 
 def _places(row, screen, gradient, zones):

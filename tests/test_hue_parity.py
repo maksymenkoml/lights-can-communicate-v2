@@ -624,6 +624,31 @@ class ResourceIntegrityTests(unittest.TestCase):
         self.assertEqual(self.shown_locations(steps[4])[left_id],
                          [to_hue(left["x"] + 5, left["height"], left["depth"])])
 
+    def test_a_read_that_overlaps_an_update_does_not_make_a_retry_move_twice(self):
+        # The app reads the area again while it sends a move: the bridge serializes
+        # the area before the move is saved and finishes the read after it. That read
+        # must not put the old positions back as what the app knows, or the same update
+        # sent again (a retry) would move the light a second time.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in validate_layout(version_seven())["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("overlap-read", [get], files)[0])
+        sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+        for position in sent["<entertainment:/lights/4>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        steps = self.flow("overlap-moves", [get, {**get, "during": put}, put, get], files)
+        self.assertEqual([step["status"] for step in steps[1:4]], [200, 200, 200])
+        left = rows["play-left"]["positionCm"]
+        self.assertEqual(self.shown_locations(steps[4])["<entertainment:/lights/4>"],
+                         [to_hue(left["x"] + 30, left["height"], left["depth"])])
+
     def test_a_placement_that_cannot_be_saved_moves_no_light(self):
         sys.path.insert(0, str(ROOT / "bridge"))
         from test_desk_layout import version_seven

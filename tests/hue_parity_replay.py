@@ -85,25 +85,8 @@ def replay(g):
         normalizer.bind(placeholder, {"probe": probe, "invalid": INVALID_KEY}[binding])
     marks = {}
     results = []
-    for step in fixture["steps"]:
-        if "studio" in step:
-            # A Light Studio save: each named row moves to its new place.
-            rooms = g["layout_store"]
-            with rooms.editing:
-                for light, position in step["studio"].items():
-                    room = rooms.room_of(light)
-                    layout = rooms.store(room).snapshot()
-                    for row in layout["devices"]:
-                        if row["id"] == light:
-                            row["positionCm"] = position
-                    rooms.save(room, layout)
-            results.append({"studio": step["studio"]})
-            continue
-        if "mark" in step:
-            marks[step["mark"]] = g["event_journal"].position()
-            results.append({"mark": step["mark"]})
-            continue
-        sent = step["request"]
+
+    def exchange(sent):
         path = normalizer.resolve(sent["path"])
         # The probe token opens the pairing window like the bridge's link button.
         headers = {key: g["token"] if value == "<probe-token>"
@@ -133,6 +116,58 @@ def replay(g):
             # A client follows a redirect by its header, not by the page body.
             if "Location" in response.headers:
                 received["location"] = response.headers["Location"]
+        return received
+
+    def during(sent, other):
+        """``(answer to sent, answer to other)``: ``other`` is sent in the middle of
+        ``sent``, on its own thread, once the desk area has been serialized."""
+        area_class = g["EntertainmentConfiguration"].EntertainmentConfiguration
+        original, answers = area_class.getV2Api, []
+
+        def serialize(area):
+            result = original(area)
+            if not answers and area.id_v2 == g["GROUP_ID"]:
+                answers.append(None)
+                worker = threading.Thread(
+                    target=lambda: answers.__setitem__(0, exchange(other["request"])))
+                worker.start()
+                worker.join(timeout=30)
+            return result
+
+        area_class.getV2Api = serialize
+        try:
+            return exchange(sent), answers[0]
+        finally:
+            area_class.getV2Api = original
+
+    for step in fixture["steps"]:
+        if "studio" in step:
+            # A Light Studio save: each named row moves to its new place.
+            rooms = g["layout_store"]
+            with rooms.editing:
+                for light, position in step["studio"].items():
+                    room = rooms.room_of(light)
+                    layout = rooms.store(room).snapshot()
+                    for row in layout["devices"]:
+                        if row["id"] == light:
+                            row["positionCm"] = position
+                    rooms.save(room, layout)
+            results.append({"studio": step["studio"]})
+            continue
+        if "mark" in step:
+            marks[step["mark"]] = g["event_journal"].position()
+            results.append({"mark": step["mark"]})
+            continue
+        sent = step["request"]
+        if "during" in step:
+            # A second request arrives while this one's answer is being made: it runs
+            # after the desk area is serialized and before the answer is sent.
+            received = during(sent, step["during"])
+            results.append({"request": step["during"]["request"],
+                            "response": normalizer.normalize(received[1])})
+            received = received[0]
+        else:
+            received = exchange(sent)
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         normalizer.add_private(user.name for user in config["apiUsers"].values())
