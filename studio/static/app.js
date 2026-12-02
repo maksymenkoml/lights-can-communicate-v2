@@ -1465,7 +1465,7 @@ function zoomKey(e){
 // A press on empty space pans once the pointer moves more than 4 px; a shorter move is a click.
 function startPan(e,deselects){
  press.empty=true;viewRun=null;pan={id:e.pointerId,x:e.clientX,y:e.clientY,from:{...stageView},unit:stageUnit(),moved:false,deselects};
- stage.setPointerCapture?.(e.pointerId);stage.focus({preventScroll:true});
+ stage.setPointerCapture?.(e.pointerId);stage.classList.add('pointer-focus');stage.focus({preventScroll:true});
 }
 function movePan(e){
  const dx=e.clientX-pan.x,dy=e.clientY-pan.y;
@@ -2901,6 +2901,8 @@ function queueTooltip(node,immediate=false){
 
 // ---------------------------------------------------------------- events --
 const stage=$('#stage');
+// A script focus after a press would draw the keyboard frame round the room; Tab brings it back.
+window.addEventListener('keydown',e=>{if(e.key==='Tab')stage.classList.remove('pointer-focus')},true);
 // A light is pressed on its drawing or on its X-ray ghost.
 const LAMP_NODES='[data-lamp],[data-ghost]';
 function lampIdOf(target){const n=target?.closest?.(LAMP_NODES);return n?n.dataset.lamp||n.dataset.ghost:undefined}

@@ -3962,3 +3962,15 @@ test('a light at depth 0 shows exactly today\'s rays',async()=>{
   [[69,105,211],[69,211,211],[69,211,105],[77,211,69],[140,211,69],[203,211,69],[211,176,69],[211,69,69],[211,69,176]],
   [[69,178,211]]],'the preview colours of today');
 });
+
+test('a press on the empty room shows no focus frame; Tab brings it back',async()=>{
+ const app=await harness({layout:flat()});
+ const css=fs.readFileSync(path.join(STATIC,'style.css'),'utf8');
+ assert.match(css,/\.stage\.pointer-focus:focus-visible\{outline:none\}/,'a pointer-focused room draws no frame');
+ app.dispatch(app.stage,'pointerdown',{clientX:20,clientY:20});app.dispatch(app.stage,'pointerup');await app.settle();
+ assert.ok(app.stage.classList.contains('pointer-focus'),'a press marks the room as focused by the pointer');
+ await app.press(app.stage,'+');
+ assert.ok(app.stage.classList.contains('pointer-focus'),'a zoom key keeps the frame hidden');
+ await app.press(app.stage,'Tab');
+ assert.ok(!app.stage.classList.contains('pointer-focus'),'Tab shows the keyboard frame again');
+});

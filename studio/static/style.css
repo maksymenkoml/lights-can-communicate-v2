@@ -59,7 +59,7 @@ h1,h2,p{margin:0}
 .zoom button{height:32px;width:32px;display:grid;place-items:center;color:var(--muted)}
 .zoom button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
 .zoom svg{width:18px;height:18px}
-.stage:focus:not(:focus-visible){outline:none}
+.stage:focus:not(:focus-visible){outline:none}.stage.pointer-focus:focus-visible{outline:none}
 .app.panning,.app.panning .stage{cursor:grabbing}
 .toast{position:absolute;bottom:95px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--line);padding:11px 16px;box-shadow:var(--shadow);z-index:12;opacity:0;pointer-events:none;transition:opacity .15s}
 .toast.show{opacity:1}
