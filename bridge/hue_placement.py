@@ -29,6 +29,8 @@ AXES = ("x", "y", "z")
 # Light Studio wall (cm): x from -200 to 400, height from 0 to 300.
 WALL_X, WALL_HEIGHT = (-200, 400), (0, 300)
 GRID_CM = 5
+# A move of an axis below this (centimeters) is the same number sent again.
+SAME_CM = 0.05
 
 
 def _area(value):
@@ -86,10 +88,10 @@ AXIS_RANGES = (("x", WALL_X), ("height", WALL_HEIGHT), ("depth", (0, ROOM_DEPTH)
 
 
 def _wall(value, bounds):
-    """``(snapped, left over)``: ``value`` on the grid and inside ``bounds``, and what
-    the grid step left of it. A part past the wall is not left over."""
+    """``(snapped, left over)``: ``value`` inside ``bounds`` (both on the grid), on the
+    grid, and what the grid step left of it. A part past the wall is not left over."""
     clamped = min(bounds[1], max(bounds[0], value))
-    snapped = min(bounds[1], max(bounds[0], round(value / GRID_CM) * GRID_CM))
+    snapped = round(clamped / GRID_CM) * GRID_CM
     return snapped, clamped - snapped
 
 
@@ -98,20 +100,23 @@ def moved(row, before, after, remainder=None):
 
     ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
     move below the grid step, or the monitor strip, which follows the screen.
-    ``remainder`` is what the grid step left of the move on each axis (centimeters,
-    at most half a step): the next update, measured from ``after``, adds it to its own
-    move. ``remainder`` is the one the previous update returned. The same coordinates
-    twice move nothing, whatever the rounding."""
-    remainder = remainder or {}
-    if on_screen(row) or before == after:
+    ``remainder`` is what the grid step left of the move on each axis (centimeters, at
+    most half a step): the next update, measured from ``after``, adds it to its own
+    move. ``remainder`` is the one the previous update returned. Each axis is its own:
+    one the app did not move (by less than ``SAME_CM``, so resent numbers cannot
+    matter) keeps the row's place, which Light Studio may have changed, and its
+    remainder waits."""
+    remainder = dict(remainder or {})
+    if on_screen(row):
         return None, remainder
-    shifts = [new - old for old, new in zip(_middle(before), _middle(after))]
     position = row["positionCm"]
-    result, left = {}, {}
+    result = dict(position)
+    shifts = [new - old for old, new in zip(_middle(before), _middle(after))]
     for (axis, bounds), shift in zip(AXIS_RANGES, shifts):
-        result[axis], left[axis] = _wall(
-            position[axis] + remainder.get(axis, 0) + shift, bounds)
-    return (None if result == position else result), left
+        if abs(shift) >= SAME_CM:
+            result[axis], remainder[axis] = _wall(
+                position[axis] + remainder.get(axis, 0) + shift, bounds)
+    return (None if result == position else result), remainder
 
 
 class InvalidPlacement(ValueError):

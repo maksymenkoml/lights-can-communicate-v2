@@ -299,5 +299,56 @@ class RemainderTests(unittest.TestCase):
                 self.assertEqual(position, {**row["positionCm"], name: limit - 5})
 
 
+class AxesAreIndependentTests(unittest.TestCase):
+    """An axis the app did not move keeps Light Studio's place and its remainder."""
+
+    START = {"x": 100, "height": 100, "depth": 100}
+    # One axis: its move in Hue units for 17.6 cm and for 10 cm (depth is Hue y, which
+    # falls as the light moves away from the front wall).
+    MOVES = {"x": lambda cm: dict(dx=cm / 300), "height": lambda cm: dict(dz=cm / 150),
+             "depth": lambda cm: dict(dy=-cm / 150)}
+
+    def check(self, first, second):
+        """The app moves the axis ``first`` by 17.6 cm (the grid applies 20 and leaves
+        -2.4); Light Studio then puts the light 25 cm along on the other axes; the app
+        moves only the axis ``second`` by 10 cm."""
+        row = {**PLAY, "positionCm": dict(self.START)}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        sent = moved_by(shown, **self.MOVES[first](17.6))
+        position, remainder = hue_placement.moved(row, shown, sent, {})
+        self.assertEqual(position, {**self.START, first: 120})
+        studio = {axis: 125 for axis in self.START if axis != first} | {first: 120}
+        again = moved_by(sent, **self.MOVES[second](10))
+        result, kept = hue_placement.moved({**row, "positionCm": studio}, sent, again,
+                                           remainder)
+        self.assertEqual(result, {**studio, second: studio[second] + 10})
+        # The remainder of the axis the app did not move waits for its next move.
+        self.assertAlmostEqual(kept[first], remainder[first])
+
+    def test_an_update_of_one_axis_keeps_a_studio_edit_of_the_others(self):
+        for first, second in (("x", "height"), ("height", "x"), ("depth", "x"),
+                              ("x", "depth"), ("height", "depth"), ("depth", "height")):
+            with self.subTest(first=first, second=second):
+                self.check(first, second)
+
+    def test_a_depth_update_keeps_a_studio_edit_of_x_and_height(self):
+        row = {**PLAY, "positionCm": dict(self.START)}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        first = moved_by(shown, dx=17.5 / 300)
+        position, remainder = hue_placement.moved(row, shown, first, {})
+        self.assertEqual(position["x"], 120)
+        studio = {"x": 125, "height": 110, "depth": 100}
+        result, _ = hue_placement.moved({**row, "positionCm": studio}, first,
+                                        moved_by(first, dy=-10 / 150), remainder)
+        self.assertEqual(result, {"x": 125, "height": 110, "depth": 110})
+
+    def test_a_resent_number_that_differs_by_noise_moves_nothing(self):
+        row = {**PLAY, "positionCm": dict(self.START)}
+        shown = hue_placement.shown(row, SCREEN, False, 1)
+        noisy = moved_by(shown, dx=1e-9, dy=1e-9, dz=-1e-9)
+        left = {"x": 2.5, "height": -2.5, "depth": 1}
+        self.assertEqual(hue_placement.moved(row, shown, noisy, left), (None, left))
+
+
 if __name__ == "__main__":
     unittest.main()

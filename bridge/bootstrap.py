@@ -1220,9 +1220,9 @@ def desk_moves(placement, seen):
     the monitor strip, has no remainder."""
     changes, known = {}, {}
     for slot, positions in placement.items():
-        known[slot] = (positions, {})
         found = desk_row(slot)
         if found is None:
+            known[slot] = (positions, {})
             continue
         before, remainder = seen.get(slot) or (desk_place(slot, found), {})
         position, remainder = hue_placement.moved(found[0], before, positions, remainder)
