@@ -1216,7 +1216,8 @@ def desk_moves(placement, seen):
     light the Hue app moved: changed against ``seen``, what the app knows, else against
     what the bridge shows now (see hue_placement.moved). The move applies to the row's
     current place. ``known`` is ``{light: (positions, remainder)}``, what the app knows
-    next: the positions it sent, and the part of its moves the grid step left, which the
+    next: the positions its next update is measured from (the ones it sent, except for
+    an axis it barely moved), and the part of its moves the grid step left, which the
     next update adds to its own. ``seen`` has the same form. A light without a row, or on
     the monitor strip, has no remainder."""
     changes, known = {}, {}
@@ -1226,8 +1227,9 @@ def desk_moves(placement, seen):
             known[slot] = (positions, {})
             continue
         before, remainder = seen.get(slot) or (desk_place(slot, found), {})
-        position, remainder = hue_placement.moved(found[0], before, positions, remainder)
-        known[slot] = (positions, remainder)
+        position, remainder, baseline = hue_placement.moved(
+            found[0], before, positions, remainder)
+        known[slot] = (baseline, remainder)
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position

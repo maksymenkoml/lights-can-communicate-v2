@@ -192,8 +192,8 @@ class RemainderTests(unittest.TestCase):
 
     def send(self, row, shown, remainder, dx=0, dz=0):
         after = moved_by(shown, dx, dz)
-        position, remainder = hue_placement.moved(row, shown, after, remainder)
-        return position, remainder, after
+        position, remainder, baseline = hue_placement.moved(row, shown, after, remainder)
+        return position, remainder, baseline
 
     def test_the_same_coordinates_again_never_move_a_light(self):
         # 17.5 cm snaps from x=100 to 120: the remainder is -2.5. The Hue baseline at
@@ -203,7 +203,7 @@ class RemainderTests(unittest.TestCase):
         position, remainder, sent = self.send(row, shown, {}, dx=17.5 / 300)
         self.assertEqual(position, {"x": 120, "height": 100})
         row = {**row, "positionCm": position}
-        again, kept = hue_placement.moved(row, sent, sent, remainder)
+        again, kept, _ = hue_placement.moved(row, sent, sent, remainder)
         self.assertIsNone(again)
         self.assertAlmostEqual(kept["x"], -2.5)
 
@@ -255,11 +255,12 @@ class AxesAreIndependentTests(unittest.TestCase):
         row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
         shown = hue_placement.shown(row, SCREEN, False, 1)
         sent = moved_by(shown, **first)
-        position, remainder = hue_placement.moved(row, shown, sent, {})
+        position, remainder, baseline = hue_placement.moved(row, shown, sent, {})
         self.assertEqual(position["x"], 120 if "dx" in first else 100)
         edited = {**row, "positionCm": studio}
-        again = moved_by(sent, **second)
-        return hue_placement.moved(edited, sent, again, remainder), remainder
+        again = moved_by(baseline, **second)
+        result = hue_placement.moved(edited, baseline, again, remainder)
+        return result[:2], remainder
 
     def test_a_height_update_keeps_a_studio_edit_of_x(self):
         # x moves 17.5 cm (to 120, remainder -2.5); Light Studio puts the light at
@@ -279,8 +280,28 @@ class AxesAreIndependentTests(unittest.TestCase):
         row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
         shown = hue_placement.shown(row, SCREEN, False, 1)
         noisy = moved_by(shown, dx=1e-9, dz=-1e-9)
-        self.assertEqual(hue_placement.moved(row, shown, noisy, {"x": 2.5, "height": -2.5}),
-                         (None, {"x": 2.5, "height": -2.5}))
+        left = {"x": 2.5, "height": -2.5}
+        self.assertEqual(hue_placement.moved(row, shown, noisy, left), (None, left, shown))
+
+    def test_many_moves_below_the_threshold_add_up_per_axis(self):
+        # 100 updates, each 0.03 cm further than the one before and none after a read:
+        # 3 cm together, one grid step.
+        for name, move, expected in (
+                ("x", lambda cm: dict(dx=cm / 300), {"x": 105, "height": 100}),
+                ("height", lambda cm: dict(dz=cm / 150), {"x": 100, "height": 105})):
+            with self.subTest(axis=name):
+                row = {**PLAY, "positionCm": {"x": 100, "height": 100}}
+                read = hue_placement.shown(row, SCREEN, False, 1)
+                baseline, remainder = read, {}
+                for count in range(1, 101):
+                    sent = moved_by(read, **move(0.03 * count))
+                    position, remainder, baseline = hue_placement.moved(
+                        row, baseline, sent, remainder)
+                    if position is not None:
+                        row = {**row, "positionCm": position}
+                self.assertEqual(row["positionCm"], expected)
+                # Sending the last update again moves nothing.
+                self.assertIsNone(hue_placement.moved(row, baseline, sent, remainder)[0])
 
 
 if __name__ == "__main__":
