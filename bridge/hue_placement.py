@@ -102,24 +102,29 @@ def moved(row, before, after, remainder=None):
     move below the grid step, or the monitor strip, which follows the screen.
     ``remainder`` is what the grid step left of the move on each axis, ``{axis: (at,
     left)}``: ``left`` centimeters (at most half a step), which the next update adds to
-    its own move while the row still holds the coordinate ``at`` on that axis. Light
-    Studio moving the light there ends it. ``remainder`` is the one the previous update
-    returned. The returned ``baseline`` is what the next update is measured from:
-    ``after``, except for an axis the app moved by less than ``SAME_CM`` (so resent
-    numbers cannot matter): that one keeps its ``before`` value and its remainder, and
-    the row's place on it, which Light Studio may have changed. Small moves of such an
-    axis add up against that value until they pass ``SAME_CM``. A baseline holds the
-    middle of the positions, so a change of their number alone moves nothing."""
+    its own move while the row still holds the coordinate ``at`` on that axis. An update
+    that sees another coordinate there, moved or not, ends it. ``remainder`` is the one
+    the previous update returned. The returned ``baseline`` is what the next update is
+    measured from: ``after``, except for an axis the app moved by less than ``SAME_CM``
+    (so resent numbers cannot matter): that one keeps its ``before`` value and its
+    remainder, and the row's place on it, which Light Studio may have changed. Small
+    moves of such an axis add up against that value until they pass ``SAME_CM``. A
+    baseline holds the middle of the positions, so a change of their number alone moves
+    nothing."""
     if on_screen(row):
         return None, dict(remainder or {}), baseline(after)
     remainder, kept = dict(remainder or {}), dict(before)
     position = row["positionCm"]
     result = dict(position)
-    for (axis, bounds), new in zip(AXIS_RANGES, baseline(after).values()):
+    for (axis, bounds), new in zip(AXIS_RANGES, _middle(after)):
+        at, owed = remainder.get(axis, (None, 0))
+        if at != position[axis]:
+            # Light Studio moved the light here: whatever the grid step left is gone,
+            # whether or not the app moves this axis now.
+            remainder.pop(axis, None)
+            owed = 0
         shift = new - before[axis]
         if abs(shift) >= SAME_CM:
-            at, left = remainder.get(axis, (None, 0))
-            owed = left if at == position[axis] else 0
             snapped, left = _wall(position[axis] + owed + shift, bounds)
             result[axis], remainder[axis] = snapped, (snapped, left)
             kept[axis] = new

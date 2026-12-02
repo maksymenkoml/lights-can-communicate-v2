@@ -257,7 +257,14 @@ class RemainderTests(unittest.TestCase):
 
 
 class AxesAreIndependentTests(unittest.TestCase):
-    """An axis the app did not move keeps Light Studio's place and its remainder."""
+    """An axis the app did not move keeps Light Studio's place; its remainder waits."""
+
+    def test_the_remainder_of_an_axis_the_app_did_not_move_waits_for_its_next_move(self):
+        app = App(desk_light())
+        app.send(dx=2 / 300)
+        app.send(dz=10 / 150)
+        self.assertEqual(app.remainder["x"], (100, 2))
+        self.assertEqual(app.send(dx=3 / 300), {"x": 105, "height": 110})
 
     def test_a_height_update_keeps_a_studio_edit_of_x(self):
         # x moves 17.5 cm (to 120, remainder -2.5); Light Studio puts the light at
@@ -265,17 +272,15 @@ class AxesAreIndependentTests(unittest.TestCase):
         app = App(desk_light())
         app.send(dx=17.5 / 300)
         app.studio(x=125)
-        remainder = app.remainder["x"]
         self.assertEqual(app.send(dz=10 / 150), {"x": 125, "height": 110})
-        self.assertEqual(app.remainder["x"], remainder)
+        self.assertNotIn("x", app.remainder)
 
     def test_an_x_update_keeps_a_studio_edit_of_the_height(self):
         app = App(desk_light())
         app.send(dz=17.6 / 150)
         app.studio(height=125)
-        remainder = app.remainder["height"]
         self.assertEqual(app.send(dx=10 / 300), {"x": 110, "height": 125})
-        self.assertEqual(app.remainder["height"], remainder)
+        self.assertNotIn("height", app.remainder)
 
     def test_a_resent_number_that_differs_by_noise_moves_nothing(self):
         app = App(desk_light())
@@ -303,16 +308,31 @@ class StudioMoveTests(unittest.TestCase):
     """A light Light Studio moved owes the app nothing of the grid step."""
 
     def test_a_remainder_ends_when_light_studio_moves_the_light_on_that_axis(self):
-        # 17.5 cm snaps x to 120 and leaves -2.5; Light Studio moves the light to 200;
-        # the app's next 10 cm are 10 cm from there, not 7.5 (which would snap to 205).
-        for name, move, first, studio in (
-                ("x", lambda cm: dict(dx=cm / 300), 17.5, {"x": 200}),
-                ("height", lambda cm: dict(dz=cm / 150), 17.6, {"height": 200})):
+        # A 2 cm move leaves 2 cm; Light Studio moves the light to 200; the next 2 cm
+        # leave the light there (a stale remainder would make 4 cm and snap it to 205).
+        for name, move in (("x", lambda cm: dict(dx=cm / 300)),
+                           ("height", lambda cm: dict(dz=cm / 150))):
             with self.subTest(axis=name):
                 app = App(desk_light())
-                self.assertEqual(app.send(**move(first))[name], 120)
-                app.studio(**studio)
-                self.assertEqual(app.send(**move(10))[name], 210)
+                self.assertIsNone(app.send(**move(2)))
+                app.studio(**{name: 200})
+                self.assertIsNone(app.send(**move(2)))
+                self.assertEqual(app.row["positionCm"][name], 200)
+
+    def test_an_update_that_sees_another_place_ends_the_remainder_of_an_axis_it_did_not_move(self):
+        # The row leaves x=100 and a height-only update sees it at 150; it is back at
+        # 100 for the next 2 cm of x, which are the only ones that count.
+        for name, other, move, still in (
+                ("x", "height", lambda cm: dict(dx=cm / 300), lambda cm: dict(dz=cm / 150)),
+                ("height", "x", lambda cm: dict(dz=cm / 150), lambda cm: dict(dx=cm / 300))):
+            with self.subTest(axis=name):
+                app = App(desk_light())
+                self.assertIsNone(app.send(**move(2)))
+                app.studio(**{name: 150})
+                app.send(**still(10))
+                app.studio(**{name: 100, other: 100})
+                self.assertIsNone(app.send(**move(2)))
+                self.assertEqual(app.row["positionCm"][name], 100)
 
     def test_a_remainder_stays_while_the_light_is_where_the_grid_put_it(self):
         app = App(desk_light())
