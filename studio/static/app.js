@@ -2921,7 +2921,7 @@ function tooltipLabelText(node){
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
  if(node.id==='list-toggle')return 'All objects';
  if(node.closest('#bridge-card'))return '';
- if(node.id==='bridge-toggle')return bridgeOpen?'':bridgeLeft()?'Pairing is open':'Pair the Hue app or a Sync Box';
+ if(node.id==='bridge-toggle')return bridgeOpen?'':bridgeLeft()?'Link button pressed':'Press the link button for the Hue app or a Sync Box';
  if(node.dataset.lamp)return '';
  if(node.closest('#stage')&&(['zone','desk','monitor','box'].includes(node.dataset.select)||isCabinet(node.dataset.select)))return '';
  return node.dataset.originalTitle||node.getAttribute('aria-label')||node.textContent.trim().replace(/\s+/g,' ');
@@ -3354,7 +3354,7 @@ document.addEventListener('visibilitychange',()=>{++boxGeneration;clearTimeout(b
 // or a Sync Box. The server keeps the window; the page counts down on its own clock from
 // the seconds left when the answer arrived, so a different clock on the server does not matter.
 const BRIDGE_TICK_MS=250;
-const bridgeErrors={token:"Light Studio has no access to the bridge's pairing button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
+const bridgeErrors={token:"Light Studio has no access to the bridge's link button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
 let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='';
 async function bridgeCall(route,body){
  try{
@@ -3376,7 +3376,7 @@ async function refreshBridge(){
  else{bridge=null;bridgeEnd=null;bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable}
  paintBridge();
 }
-async function allowPairing(){
+async function pressLinkButton(){
  if(bridgeBusy)return;
  bridgeBusy=true;bridgeError='';paintBridge();
  const r=await bridgeCall('/pairing',{});
@@ -3397,25 +3397,25 @@ function paintBridge(){
  if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
  else{
   const html='<div class="box-info">'+boxSvg('bridge')+'<div><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div></div>'
-   +'<p class="bridge-copy">Pair the Hue app or a Sync Box with this bridge.</p>'
+   +'<p class="bridge-copy">Press it when the Hue app or Sync Box asks you to press the button on the bridge.</p>'
    +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
-   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="allow"></button></div>';
+   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="press"></button></div>';
   // The words change every second; the rest of the card is replaced only when it changes.
   if(html!==bridgeKeyHtml){bridgeKeyHtml=html;card.innerHTML=html}
-  const allow=card.querySelector('[data-bridge="allow"]');
-  allow.textContent=left?'Pairing open · '+bridgeClock(left):'Allow pairing';
-  allow.disabled=bridgeBusy;
+  const press=card.querySelector('[data-bridge="press"]');
+  press.textContent=left?'Link button pressed · '+bridgeClock(left):'Press link button';
+  press.disabled=bridgeBusy;
  }
  if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
 }
 function openBridgeCard(){
  bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();
  const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
- card.querySelector('[data-bridge="allow"]')?.focus();
+ card.querySelector('[data-bridge="press"]')?.focus();
 }
 function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;paintBridge()}
 $('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
-$('#bridge-card').addEventListener('click',e=>{if(e.target.closest('[data-bridge="allow"]'))allowPairing()});
+$('#bridge-card').addEventListener('click',e=>{if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
 document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
 refreshBridge();

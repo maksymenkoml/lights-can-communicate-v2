@@ -20,18 +20,22 @@ Light Studio now has a control for it.
 ## Behaviour
 
 - Click the button to open a small card above it, anchored to its right edge. The card
-  shows the bridge name and its LAN address, one line of copy ("Pair the Hue app or a
-  Sync Box with this bridge.") and the primary button **Allow pairing**.
-- Allow pairing opens the 30-second window. While it is open, the Bridge button shows
-  the countdown (`0:27`) and is highlighted, and the card button reads
-  `Pairing open · 0:27`. Pressing it again extends the window to a fresh 30 s. When the
-  countdown ends the card button returns to "Allow pairing" and the Bridge button to
-  its word.
+  shows the bridge name and its LAN address, one line of copy ("Press it when the Hue
+  app or Sync Box asks you to press the button on the bridge.") and the primary button
+  **Press link button**.
+- The copy follows what the Hue and Hue Sync apps ask for: they show a waiting screen,
+  "Press the button on the bridge", keep polling and close it on their own once the
+  link button is pressed, so the owner has no other step.
+- Press link button opens the 30-second window. While it is open, the Bridge button
+  shows the countdown (`0:27`) and is highlighted, and the card button reads
+  `Link button pressed · 0:27`. Pressing it again extends the window to a fresh 30 s.
+  When the countdown ends the card button returns to "Press link button" and the Bridge
+  button to its word.
 - The card closes on Esc (focus returns to the button), on an outside click and on a
   second click of the Bridge button. Closing the card does not close the window.
 - Errors show in the card, in its own words: the gateway does not answer ("The bridge
   did not answer. Try again in a moment."), the token is missing or refused ("Light
-  Studio has no access to the bridge's pairing button. Restart the core and try again.").
+  Studio has no access to the bridge's link button. Restart the core and try again.").
 - A reload inside the window shows the countdown at once: the page reads the state
   when it loads and again when the card opens.
 - The countdown runs on the page's own clock from the seconds left in the answer, so a

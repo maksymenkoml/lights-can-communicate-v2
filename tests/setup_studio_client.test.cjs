@@ -4475,9 +4475,9 @@ async function bridgeApp(options){
  return {app,fake};
 }
 const bridgeToggle=app=>app.$('#bridge-toggle');
-// What the button shows: the countdown while pairing is open, otherwise its word.
+// What the button shows: the countdown while the window is open, otherwise its word.
 const toggleText=app=>{const time=app.$('#bridge-toggle .bridge-time');return (time.hidden?app.$('#bridge-toggle .bridge-word'):time).textContent.trim()};
-const allowButton=app=>app.$('#bridge-card [data-bridge="allow"]');
+const pressButton=app=>app.$('#bridge-card [data-bridge="press"]');
 const cardText=app=>app.$('#bridge-card').textContent.replace(/\s+/g,' ').trim();
 
 test('the Bridge button sits beside undo and redo and keeps its card closed until clicked',async()=>{
@@ -4494,17 +4494,18 @@ test('the Bridge button sits beside undo and redo and keeps its card closed unti
  assert.match(css,/@media\(max-width:550px\)\{[^@]*\.bridge-control\{[^}]*right:88px/,'and on a phone');
 });
 
-test('the card names the bridge, its address and the pairing it opens',async()=>{
+test('the card names the bridge, its address and the link button it presses',async()=>{
  const {app,fake}=await bridgeApp();
  await app.click(bridgeToggle(app));
  assert.equal(app.$('#bridge-card').hidden,false);
  assert.equal(bridgeToggle(app).getAttribute('aria-expanded'),'true');
  assert.equal(app.$('#bridge-card .box-info b').textContent,'Lights can communicate');
  assert.equal(app.$('#bridge-card .box-info span').textContent,'192.168.1.40');
- assert.match(cardText(app),/Pair the Hue app or a Sync Box with this bridge\./);
- assert.equal(allowButton(app).textContent.trim(),'Allow pairing');
- assert.ok(allowButton(app).classList.contains('primary'));
- assert.equal(app.document.activeElement,allowButton(app),'focus moves into the card');
+ assert.match(cardText(app),/Press it when the Hue app or Sync Box asks you to press the button on the bridge\./);
+ assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ assert.equal(app.$('#bridge-card').getAttribute('aria-label'),'Bridge link button');
+ assert.ok(pressButton(app).classList.contains('primary'));
+ assert.equal(app.document.activeElement,pressButton(app),'focus moves into the card');
  assert.ok(fake.calls.filter(c=>c.url==='/api/bridge').length>=2,'read on load and again when the card opens');
  assert.equal(fake.calls.some(c=>c.url==='/api/bridge/pairing'),false,'opening the card presses nothing');
 });
@@ -4515,34 +4516,34 @@ test('names from the bridge are escaped',async()=>{
  assert.equal(app.$('#bridge-card img'),null);assert.equal(app.$('#bridge-card .box-info b').textContent,'<img src=x>');
 });
 
-test('Allow pairing opens a 30 s window that counts down on the button and in the card',async()=>{
+test('Press link button opens a 30 s window that counts down on the button and in the card',async()=>{
  const {app,fake}=await bridgeApp();
- await app.click(bridgeToggle(app));await app.click(allowButton(app));
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
  assert.deepEqual(fake.calls.filter(c=>c.url==='/api/bridge/pairing').map(c=>c.body),[{}]);
- assert.equal(allowButton(app).textContent.trim(),'Pairing open · 0:30');
+ assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:30');
  assert.equal(toggleText(app),'0:30');assert.equal(bridgeToggle(app).dataset.pairing,'open','highlighted');
  await app.advance(3000);
- assert.equal(allowButton(app).textContent.trim(),'Pairing open · 0:27');assert.equal(toggleText(app),'0:27');
+ assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:27');assert.equal(toggleText(app),'0:27');
  await app.advance(26000);assert.equal(toggleText(app),'0:01');
  await app.advance(1000);
- assert.equal(allowButton(app).textContent.trim(),'Allow pairing');assert.equal(toggleText(app),'Bridge');
+ assert.equal(pressButton(app).textContent.trim(),'Press link button');assert.equal(toggleText(app),'Bridge');
  assert.equal(bridgeToggle(app).dataset.pairing,undefined);
  assert.equal(app.$('#bridge-card').hidden,false,'the card stays open');
 });
 
 test('the countdown keeps the focus on the button',async()=>{
  const {app}=await bridgeApp();
- await app.click(bridgeToggle(app));await app.click(allowButton(app));
- allowButton(app).focus();await app.advance(2000);
- assert.equal(app.document.activeElement,allowButton(app));
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
+ pressButton(app).focus();await app.advance(2000);
+ assert.equal(app.document.activeElement,pressButton(app));
 });
 
 test('pressing again while the window is open gives a fresh 30 s',async()=>{
  const {app,fake}=await bridgeApp();
- await app.click(bridgeToggle(app));await app.click(allowButton(app));
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
  await app.advance(20000);assert.equal(toggleText(app),'0:10');
- assert.equal(allowButton(app).disabled,false,'the button stays usable');
- await app.click(allowButton(app));
+ assert.equal(pressButton(app).disabled,false,'the button stays usable');
+ await app.click(pressButton(app));
  assert.equal(toggleText(app),'0:30');assert.equal(fake.calls.filter(c=>c.url==='/api/bridge/pairing').length,2);
  await app.advance(29000);assert.equal(toggleText(app),'0:01');
 });
@@ -4553,7 +4554,7 @@ test('a reload inside the window shows the countdown without opening the card',a
  assert.equal(app.$('#bridge-card').hidden,true);
  await app.advance(4000);assert.equal(toggleText(app),'0:08');
  await app.advance(8000);assert.equal(toggleText(app),'Bridge');
- await app.click(bridgeToggle(app));assert.equal(allowButton(app).textContent.trim(),'Allow pairing');
+ await app.click(bridgeToggle(app));assert.equal(pressButton(app).textContent.trim(),'Press link button');
 });
 
 test('the countdown follows the server clock, not the page clock',async()=>{
@@ -4565,8 +4566,8 @@ test('the countdown follows the server clock, not the page clock',async()=>{
 test('the card closes on Escape, on an outside click and on a second click; the window stays open',async()=>{
  const {app}=await bridgeApp();
  const open=async()=>{await app.click(bridgeToggle(app));assert.equal(app.$('#bridge-card').hidden,false)};
- await open();await app.click(allowButton(app));
- await app.press(allowButton(app),'Escape');
+ await open();await app.click(pressButton(app));
+ await app.press(pressButton(app),'Escape');
  assert.equal(app.$('#bridge-card').hidden,true);assert.equal(bridgeToggle(app).getAttribute('aria-expanded'),'false');
  assert.equal(app.document.activeElement,bridgeToggle(app),'focus returns to the button');
  assert.equal(bridgeToggle(app).dataset.pairing,'open','closing does not close the window');
@@ -4576,26 +4577,26 @@ test('the card closes on Escape, on an outside click and on a second click; the 
  assert.equal(app.$('#bridge-card').hidden,false,'a click inside the card keeps it');
  await app.click(bridgeToggle(app));assert.equal(app.$('#bridge-card').hidden,true);
  await app.advance(5000);assert.equal(toggleText(app),'0:25');
- await open();assert.equal(allowButton(app).textContent.trim(),'Pairing open · 0:25','the open window shows when the card returns');
+ await open();assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:25','the open window shows when the card returns');
 });
 
 test('a bridge that does not answer is explained in the card and opens no window',async()=>{
  const {app,fake}=await bridgeApp({fail:'unavailable'});
- await app.click(bridgeToggle(app));await app.click(allowButton(app));
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
  const note=app.$('#bridge-card .note.bad');
  assert.ok(note&&note.getAttribute('role')==='alert');
  assert.match(note.textContent,/The bridge did not answer\. Try again in a moment\./);
- assert.equal(toggleText(app),'Bridge');assert.equal(allowButton(app).textContent.trim(),'Allow pairing');
- assert.equal(allowButton(app).disabled,false,'it can be tried again');
- fake.fail=null;await app.click(allowButton(app));
+ assert.equal(toggleText(app),'Bridge');assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ assert.equal(pressButton(app).disabled,false,'it can be tried again');
+ fake.fail=null;await app.click(pressButton(app));
  assert.equal(app.$('#bridge-card .note.bad'),null,'the message goes with the next success');
  assert.equal(toggleText(app),'0:30');
 });
 
 test('a missing or refused token is reported in its own words',async()=>{
  const {app}=await bridgeApp({fail:'token'});
- await app.click(bridgeToggle(app));await app.click(allowButton(app));
- assert.match(app.$('#bridge-card .note.bad').textContent,/Light Studio has no access to the bridge's pairing button\. Restart the core and try again\./);
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
+ assert.match(app.$('#bridge-card .note.bad').textContent,/Light Studio has no access to the bridge's link button\. Restart the core and try again\./);
  assert.doesNotMatch(app.$('#bridge-card').innerHTML,/token/i);
 });
 
@@ -4604,13 +4605,13 @@ test('an older server without the bridge route still opens the card with a clear
  assert.equal(toggleText(app),'Bridge');
  await app.click(bridgeToggle(app));
  assert.match(cardText(app),/The bridge did not answer/);
- assert.equal(allowButton(app).textContent.trim(),'Allow pairing');
+ assert.equal(pressButton(app).textContent.trim(),'Press link button');
 });
 
 test('the Bridge button has a tooltip that adds to its label and none inside the card',async()=>{
  const {app}=await bridgeApp();
  app.run('annotateTooltips()');
- assert.equal(bridgeToggle(app).dataset.tooltip,'Pair the Hue app or a Sync Box');
+ assert.equal(bridgeToggle(app).dataset.tooltip,'Press the link button for the Hue app or a Sync Box');
  await app.click(bridgeToggle(app));app.run('annotateTooltips()');
  assert.equal(bridgeToggle(app).dataset.tooltip,undefined);
  assert.deepEqual(app.$('#bridge-card').querySelectorAll('[data-tooltip]').map(n=>n.dataset.tooltip),[]);

@@ -424,10 +424,10 @@ while hidden.
 
 The Hue app and the Hue Sync app ask the owner to press the link button on the
 virtual Hue bridge. The Bridge button at the bottom right, left of undo and redo,
-presses it: its card names the bridge and its LAN address, and Allow pairing opens
+presses it: its card names the bridge and its LAN address, and Press link button opens
 the gateway's 30-second window (`POST /probe/link`). While the window is open the
 button shows the countdown (for example `0:27`) and the card reads
-`Pairing open · 0:27`; pressing again gives a fresh 30 s. Closing the card (Esc,
+`Link button pressed · 0:27`; pressing again gives a fresh 30 s. Closing the card (Esc,
 an outside click, the button again) leaves the window open. The server keeps the
 window, so a reloaded page still counts down.
 
