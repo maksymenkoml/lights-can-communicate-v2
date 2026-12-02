@@ -129,7 +129,13 @@ How depth affects Sync:
   height is the gap above the desk, never below the tabletop, at most 300 cm, and the
   seat keeps its height. Owner decision 2026-12-01.
 - The monitor strip follows the screen; selecting it shows "Follows the monitor".
-- Furniture: drag moves `x`/`depth`; width, height and `deep` have handles.
+- Furniture: drag moves `x`/`depth`; width, height and `deep` have handles. The tapes
+  of a piece are anchored at its front: the height tape stands left of the front-left
+  corner, from the floor point at the front edge to the top there (dotted connectors
+  to both); the width tape runs just in front of the front edge; their handles sit on
+  the tape ends. A piece away from the wall also shows its depth from the wall to its
+  back edge (typed edits work), and a nightstand its left-right tape on the floor at
+  its front edge, like a light's.
 - Floor marks: only the selected light shows its dashed ring on the floor and, when
   raised, its line down to it (both stay while it is dragged). Unselected lights draw
   neither. Owner decision 2026-12-01.

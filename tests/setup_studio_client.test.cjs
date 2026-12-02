@@ -2675,9 +2675,9 @@ test('a nightstand is added beside the desk, resized and moved like the desk, an
  app.run('lamps.push({id:"govee-test-table",name:"Table",model:"H6022",shape:"table",form:"table",zones:1,x:'+(piece.x-100)+',h:55,d:0,scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:"sync",unbound:true});render()');
  const lampH=()=>json(app,'lamps.find(l=>l.id==="govee-test-table").h');
  assert.equal(lampH(),55);
- app.run('drag={handle:"cab-h",before:snapshot(),moved:false};dragHandle("cab-h",{x:0,y:740-80*3.3});drag=null;render()');
+ app.run('drag={handle:"cab-h",before:snapshot(),moved:false};dragHandle("cab-h",{x:0,y:camera.at(0,80,pieceFront(cabinetOf(selected))).y});drag=null;render()');
  assert.equal(json(app,'cabinetOf(selected).height'),80);assert.equal(lampH(),80);
- app.run('drag={handle:"cab-w",before:snapshot(),moved:false};dragHandle("cab-w",{x:500+(cabinetOf(selected).x+60)*3.3,y:0});drag=null;render()');
+ app.run('drag={handle:"cab-w",before:snapshot(),moved:false};dragHandle("cab-w",{x:camera.at(cabinetOf(selected).x+60,0,pieceFront(cabinetOf(selected))).x,y:0});drag=null;render()');
  assert.equal(json(app,'cabinetOf(selected).width'),120);
  app.run('changeField("width",13)');assert.equal(json(app,'cabinetOf(selected).width'),20,'at least 20 cm');
  app.run('changeField("height",400)');assert.equal(json(app,'cabinetOf(selected).height'),150,'at most 150 cm');
@@ -3627,6 +3627,91 @@ test('the display diagonal handle still resizes it',async()=>{
  app.dispatch(app.stage,'pointermove',{clientX:k.x+80,clientY:k.y+45});app.dispatch(app.stage,'pointerup');await app.advance(300);
  assert.ok(app.run('environment.inches')>before,'a larger display: '+before+' to '+app.run('environment.inches'));
  assert.equal(app.posts.at(-1).body.screen.inches,app.run('environment.inches'));
+});
+
+// The tapes of a piece are anchored at its front: the height tape stands at the front-left
+// corner, from the floor point at the front edge up to the tabletop there; the width tape runs
+// along the front edge; their handles ride with them.
+const frontOf=(app,x,h,d)=>at(app,x,h,d);
+function pieceTapes(app,id){
+ const p=json(app,'(p=>({x:p.x,width:p.width,height:p.height,back:pieceBack(p),front:pieceFront(p)}))('+(id==='desk'?'deskPiece()':'cabinetOf("'+id+'")')+')');
+ return {p,x0:p.x-p.width/2,x1:p.x+p.width/2,T0:at(app,p.x-p.width/2,p.height,p.front),T1:at(app,p.x+p.width/2,p.height,p.front),F0:at(app,p.x-p.width/2,0,p.front)};
+}
+const dimPoints=(app,key)=>pathPoints(app.stage.querySelector('.handles [data-dim="'+key+'"]').getAttribute('d'));
+for(const [name,make,id] of [['the desk',()=>canonical(saved()),'desk'],['a nightstand',()=>{const l=canonical(saved());l.furniture.push({id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:10,deep:40});return l},'piece-0000abcd']]){
+ test(name+' has its height and width tapes anchored at its front edge',async()=>{
+  const app=await harness({layout:make()});await app.advance(100);
+  app.run('select("'+id+'")');
+  const t=pieceTapes(app,id),k=t.T0.k;
+  assert.ok(t.p.front>t.p.back,'it has depth');
+  // Height: from the floor point at the front edge to the tabletop there, left of the front-left corner.
+  const hp=dimPoints(app,'height'),ys=hp.map(q=>q[1]),xs=hp.map(q=>q[0]);
+  assert.ok(Math.abs(Math.max(...ys)-t.F0.y)<.5,'the bottom end is the floor at the front edge: '+Math.max(...ys)+' vs '+t.F0.y);
+  assert.ok(Math.abs(Math.min(...ys)-t.T0.y)<.5,'the top end is the tabletop at the front edge: '+Math.min(...ys)+' vs '+t.T0.y);
+  const hx=xs.at(-1);assert.ok(hx<t.T0.x,'it stands left of the corner');
+  // Dotted connectors join both ends to the corner.
+  const leader=app.stage.querySelector('.handles .dim.leader'),lp=pathPoints(leader.getAttribute('d'));
+  assert.ok(lp.some(([x,y])=>Math.abs(x-t.T0.x)<.5&&Math.abs(y-t.T0.y)<.5)&&lp.some(([x,y])=>Math.abs(x-t.F0.x)<.5&&Math.abs(y-t.F0.y)<.5),'connectors end on the corner and its floor point');
+  // Width: along the front edge, just in front of the tabletop.
+  const wp=dimPoints(app,'width'),wx=wp.map(q=>q[0]),wy=wp.map(q=>q[1]);
+  assert.ok(Math.abs(Math.min(...wx)-t.T0.x)<.5&&Math.abs(Math.max(...wx)-t.T1.x)<.5,'it spans the front edge');
+  assert.ok(wy.every(y=>y>t.T0.y),'below the tabletop front edge, not across the tabletop');
+  assert.ok(wy.every(y=>y<t.T0.y+60*k),'and close to it');
+  // Handles ride with the tapes.
+  const kn=h=>[...app.stage.querySelectorAll('[data-handle="'+h+'"]')].map(knobAt);
+  const [hk]=kn(id==='desk'?'desk-h':'cab-h'),ws=kn(id==='desk'?'desk-w':'cab-w');
+  assert.ok(Math.abs(hk.x-hx)<.5&&Math.abs(hk.y-t.T0.y)<.5,'the height handle is at the top of its tape');
+  assert.equal(ws.length,2);
+  assert.ok(Math.abs(ws[0].x-t.T0.x)<.5&&Math.abs(ws[1].x-t.T1.x)<.5&&ws.every(q=>Math.abs(q.y-(Math.min(...wy)+Math.max(...wy))/2)<.5),'the width handles are on the ends of the width tape');
+  const deep=knobAt(app.stage.querySelector('[data-handle="'+(id==='desk'?'desk-deep':'cab-deep')+'"]'));
+  assert.ok(ws.every(q=>Math.hypot(q.x-deep.x,q.y-deep.y)>=20),'clear of the depth handle at the front-right corner');
+ });
+ test(name+' resizes by the handles at its front',async()=>{
+  const app=await harness({layout:make()});await app.advance(100);
+  app.run('select("'+id+'")');
+  const t=pieceTapes(app,id),k=t.T0.k,hName=id==='desk'?'desk-h':'cab-h',wName=id==='desk'?'desk-w':'cab-w';
+  const drag=(node,from,to)=>{app.dispatch(node,'pointerdown',{clientX:from.x,clientY:from.y});app.dispatch(app.stage,'pointermove',{clientX:to.x,clientY:to.y});app.dispatch(app.stage,'pointerup')};
+  const read=()=>json(app,'(p=>({w:p.width,h:p.height}))('+(id==='desk'?'deskPiece()':'cabinetOf("'+id+'")')+')');
+  const h0=read().h,w0=read().w;
+  const hh=app.stage.querySelector('[data-handle="'+hName+'"]'),hk=knobAt(hh);
+  drag(hh,hk,{x:hk.x,y:hk.y-10*3.3*k});await app.advance(300);
+  assert.equal(read().h,h0+10,'two steps up raise the top by 10 cm at the front edge');
+  const t2=pieceTapes(app,id),right=[...app.stage.querySelectorAll('[data-handle="'+wName+'"]')][1],rk=knobAt(right);
+  drag(right,rk,{x:rk.x+10*3.3*t2.T0.k,y:rk.y});await app.advance(300);
+  assert.equal(read().w,w0+20,'10 cm out of the right corner widens it by 20 cm about its middle');
+ });
+}
+
+test('a piece away from the wall shows its depth from the wall to its back edge, editable',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("desk")');
+ assert.equal(app.stage.querySelector('.handles [data-edit="depth"]'),null,'at the wall: no depth tape');
+ app.run('environment.deskDepth=20;render()');
+ const tag=app.stage.querySelector('.handles [data-edit="depth"]');
+ assert.ok(tag,'a depth number');assert.equal(tag.textContent,'20 cm');
+ const line=dimPoints(app,'d'),back=at(app,0,0,20);
+ assert.ok(Math.abs(Math.max(...line.map(q=>q[1]))-back.y)<1.5,'it ends at the floor row of the back edge');
+  const box=json(app,'(p=>({left:Math.min(...[-1,1].map(s=>camera.at(p.x+s*p.width/2,0,pieceFront(p)).x)),right:Math.max(...[-1,1].map(s=>camera.at(p.x+s*p.width/2,0,pieceFront(p)).x))}))(deskPiece())');
+ assert.ok(line.every(([x])=>x>box.right||x<box.left),'the depth line stays outside the desk, front legs included');
+ app.run('applyLabelEdit("depth",40)');
+ assert.equal(app.run('environment.deskDepth'),40);
+ assert.equal(app.run('strip().d'),40,'the display on it is kept on the desk');
+ app.run('applyLabelEdit("depth",900)');
+ assert.equal(app.run('environment.deskDepth'),230,'the front edge stays in the room');
+});
+
+test('a nightstand shows its left-right tape on the floor at its front, ending on its floor point',async()=>{
+ const layout=canonical(saved());layout.furniture.push({id:'piece-0000abcd',kind:'cabinet',x:300,width:60,height:50,depth:10,deep:40});
+ const app=await harness({layout});await app.advance(100);
+ app.run('select("piece-0000abcd")');
+ const c=json(app,'cabinetOf("piece-0000abcd")'),front=50,foot=at(app,c.x,0,front),axis=at(app,app.run('strip().x'),0,front);
+ const xs=dimPoints(app,'x').map(q=>q[0]);
+ assert.ok(xs.some(x=>Math.abs(x-foot.x)<.5),'it ends under the middle of the front edge');
+ assert.ok(xs.some(x=>Math.abs(x-axis.x)<.5),'and starts at the screen axis at that depth');
+ assert.ok(Math.max(...dimPoints(app,'x').map(q=>q[1]))>foot.y,'on the floor row of the front edge, a little below it');
+ assert.equal(app.stage.querySelector('.handles [data-edit="x"]').textContent,Math.abs(c.x-app.run('strip().x'))+' cm');
+ app.run('applyLabelEdit("depth",30)');
+ assert.equal(app.run('cabinetOf("piece-0000abcd").depth'),30);
 });
 
 test('the monitor gap is measured at the screen depth',async()=>{

@@ -766,32 +766,37 @@ const pt=(x,y)=>num(x)+' '+num(y);
 // its selection box (a short one has its number past its near end); and the height above the
 // floor, only when it is raised. The height handle sits on the side toward the axis. Gaps
 // are in screen pixels, like the labels.
+// The left-right tape of an object lies in the floor plane at its depth, from the screen axis
+// there to its floor point (the foot of a light's drop line), a little below it like at the
+// wall. Away from the wall the screen axis is carried onto the floor as far as that depth.
+function leftRightDims(x,dx,d){
+ const s=strip(),W0=camera.at(s.x,0,0),A=camera.at(s.x,0,d),F=camera.at(x,0,d),rowY=F.y+18;
+ let lines=hDim(A.x,F.x,rowY,'x');
+ if(d>0&&Math.hypot(A.x-W0.x,A.y-W0.y)>=2)lines+='<path class="axis" data-dim="axis-floor" d="M'+pt(W0.x,W0.y)+'L'+pt(A.x,A.y)+'"/>';
+ return {lines,labels:tagSvg((A.x+F.x)/2,rowY+13,Math.abs(dx)+' cm','x',Math.abs(dx))};
+}
 function placeDims(o){
- const u=labelUnit,s=strip(),dx=o.x-s.x,outer=dx>=0?1:-1,f=o.frame,box={left:f.left-6*u,right:f.right+6*u,top:f.top-6*u,bottom:f.bottom+6*u},edge=outer>0?box.right:box.left;
+ const u=labelUnit,s=strip(),outer=o.x-s.x>=0?1:-1,f=o.frame,box={left:f.left-6*u,right:f.right+6*u,top:f.top-6*u,bottom:f.bottom+6*u},edge=outer>0?box.right:box.left;
  const W=camera.at(o.x,0,0),F=camera.at(o.x,0,o.d),G=22*u;
- // The left-right tape lies in the floor plane at the object's depth, from the screen axis there
- // to the object's floor point (the foot of its drop line), a little below it like at the wall.
- const W0=camera.at(s.x,0,0),A=camera.at(s.x,0,o.d),rowY=F.y+18;
  const del=Math.max(0,(G-outer*(W.x-edge))/CAMERA_SCALE,(G-outer*(F.x-edge))/(CAMERA_SCALE*F.k));
  const W2=camera.at(o.x+outer*del,0,0),F2=camera.at(o.x+outer*del,0,o.d);
  const inBox=y=>y>=box.top&&y<=box.bottom,from=(P,gap)=>outer>0?Math.max(P.x+gap,inBox(P.y)?box.right+4*u:-Infinity):Math.min(P.x-gap,inBox(P.y)?box.left-4*u:Infinity);
- let lines=o.depthOnly?'':hDim(A.x,F.x,rowY,'x');
- // Away from the wall the screen axis is carried onto the floor as far as that depth.
- if(!o.depthOnly&&o.d>0&&Math.hypot(A.x-W0.x,A.y-W0.y)>=2)lines+='<path class="axis" data-dim="axis-floor" d="M'+pt(W0.x,W0.y)+'L'+pt(A.x,A.y)+'"/>';
+ const across=o.depthOnly?{lines:'',labels:''}:leftRightDims(o.x,o.x-s.x,o.d);
+ let lines=across.lines;
  lines+='<path class="dim ext" data-dim="d-ext" d="M'+pt(from(W,3*u),W.y)+'H'+num(W2.x+outer*6*u)+'"/><path class="dim ext" data-dim="d-ext" d="M'+pt(from(F,o.mark+2*u),F.y)+'H'+num(F2.x+outer*6*u)+'"/>';
  const len=Math.hypot(F2.x-W2.x,F2.y-W2.y);
  if(len>=2){
   const nx=-(F2.y-W2.y)/len*5*u,ny=(F2.x-W2.x)/len*5*u;
   lines+='<path class="dim" data-dim="d" d="M'+pt(W2.x,W2.y)+'L'+pt(F2.x,F2.y)+'"/><path class="dim" data-dim="d-tick" d="M'+pt(W2.x-nx,W2.y-ny)+'L'+pt(W2.x+nx,W2.y+ny)+'M'+pt(F2.x-nx,F2.y-ny)+'L'+pt(F2.x+nx,F2.y+ny)+'"/>';
  }
- let labels=o.depthOnly?'':tagSvg((A.x+F.x)/2,rowY+13,Math.abs(dx)+' cm','x',Math.abs(dx));
+ let labels=across.labels;
  const depthText=o.d+' cm';
- if(F2.y-W2.y>=34*u)labels+=tagSvg((W2.x+F2.x)/2+outer*9*u,(W2.y+F2.y)/2,depthText,'d',o.d,outer>0?'start':'end');
+ if(F2.y-W2.y>=34*u)labels+=tagSvg((W2.x+F2.x)/2+outer*9*u,(W2.y+F2.y)/2,depthText,o.editKey??'d',o.d,outer>0?'start':'end');
  else{
   // Past the near end; moved clear of the selection box when it would touch it.
   const half=(depthText.length*6.3+8)/2+3,y=F2.y+20*u;let x=F2.x;
   if(outer*(x-outer*half*u-edge)<4*u&&y-10*u<box.bottom)x=edge+outer*(half+4)*u;
-  labels+=tagSvg(x,y,depthText,'d',o.d);
+  labels+=tagSvg(x,y,depthText,o.editKey??'d',o.d);
  }
  const rulerX=f.x-outer*Math.max(34*u,(f.right-f.left)/2+22*u);
  if(o.h>0&&!o.depthOnly){
@@ -810,6 +815,23 @@ function frameOf({cx,cy,mw,mh,w,left,top}){
  const c=cabinetOf(selected);if(c){const a=camera.at(c.x-c.width/2,c.height,c.depth??0),cw=c.width*3.3*a.k;return {left:a.x,right:a.x+cw,top:a.y-8,bottom:camera.at(c.x,0,c.depth??0).y,x:a.x+cw/2}}
  if(selected==='monitor'){const mx=cx-mw/2,my=cy-mh/2;return {left:mx-24,right:mx+mw+24,top:my-24,bottom:my+mh+6,x:cx}}
  const l=lamps.find(l=>l.id===selected&&l.enabled!==false);return l?lampFrame(l):null;
+}
+// The tapes of a piece (the desk or a nightstand) are anchored at its front: the height tape
+// stands left of the front-left corner, from the floor point at the front edge up to the top
+// there, with dotted connectors to both; the width tape runs just in front of the front edge,
+// and the handles sit on the ends of the tapes (the width ones clear of the depth handle at the
+// front-right corner). Its depth from the wall is measured to its back edge, on the
+// outer side of a frame that includes the front legs.
+function pieceTapes(p,edgeCm,{heightKey,widthKey,heightHandle,widthHandle}){
+ const d=pieceFront(p),x0=p.x-p.width/2,x1=p.x+p.width/2,T0=camera.at(x0,p.height,d),T1=camera.at(x1,p.height,d),F0=camera.at(x0,0,d);
+ const hx=deskHeightX(T0.x,T0.y),wy=T0.y+edgeCm*T0.k+14;
+ const lines=vDim(hx,F0.y,T0.y,heightKey)+'<path class="dim leader" d="M'+pt(hx,F0.y)+'H'+num(F0.x)+'M'+pt(hx,T0.y)+'H'+num(T0.x)+'"/>'
+  +hDim(T0.x,T1.x,wy,widthKey)+'<path class="dim ext" d="M'+pt(T0.x,T0.y+edgeCm*T0.k)+'V'+num(wy+4)+'M'+pt(T1.x,T1.y+edgeCm*T1.k)+'V'+num(wy+4)+'"/>';
+ const labels=tagSvg(hx-4,Math.abs(F0.y-T0.y)<2?T0.y-9:(F0.y+T0.y)/2,p.height+' cm',heightKey,p.height,'end')+tagSvg((T0.x+T1.x)/2,wy+13,p.width+' cm',widthKey,p.width);
+ const knobs=knob(heightHandle,hx,T0.y,'ns-resize','Height')+knob(widthHandle,T0.x,wy,'ew-resize','Width')+knob(widthHandle,T1.x,wy,'ew-resize','Width');
+ const back=camera.at(x0,p.height,pieceBack(p)),frame={left:T0.x,right:T1.x,top:back.y-8,bottom:F0.y,x:(T0.x+T1.x)/2};
+ const depth=pieceBack(p)>0?placeDims({x:p.x,d:pieceBack(p),h:0,frame,mark:0,depthOnly:true,editKey:'depth'}):{lines:'',labels:'',knob:''};
+ return {lines:lines+depth.lines,labels:labels+depth.labels,knobs:knobs};
 }
 function deskHeightX(left,top){
  let x=left-14;const frames=activeLamps().map(lampFrame).filter(f=>f.bottom>top&&f.top<740);
@@ -836,9 +858,8 @@ function handlesSvg(geo){
  const m=[];let knobs='',extra='',chip='',diag=null;
  const add=part=>{extra+=part.lines+part.labels;knobs+=part.knob};
  if(selected==='desk'){
-  m.push({axis:'h',x1:left,x2:left+w,y:top+44,text:environment.width+' cm',edit:'width',value:environment.width});
-  const hx=deskHeightX(left,top);m.push({axis:'v',x:hx,y1:camera.at(0,0,environment.deskDepth??0).y,y2:top,text:environment.height+' cm',edit:'height',value:environment.height});
-  knobs+=knob('desk-w',left,top+8,'ew-resize','Desk width')+knob('desk-w',left+w,top+8,'ew-resize','Desk width')+knob('desk-h',hx,top,'ns-resize','Tabletop height');
+  const t=pieceTapes(deskPiece(),16,{heightKey:'height',widthKey:'width',heightHandle:'desk-h',widthHandle:'desk-w'});
+  extra+=t.lines+t.labels;knobs+=t.knobs;
   add(deepDim(deskPiece(),'desk-deep'));
   chip=chipSvg(left+w/2,top-12,'Desk','',[{id:'more',label:'Desk'+' settings'}]);
  }else if(selected==='monitor'){
@@ -848,23 +869,21 @@ function handlesSvg(geo){
   // Its left-right distance from the room axis, which it defines the screen axis against.
   m.push({axis:'h',x1:500,x2:ax,y:758,text:Math.abs(s.x)+' cm',edit:'x',value:Math.abs(s.x)});
   // Its depth from the wall, like a light's: the display has its own height and left-right numbers above.
-  add(placeDims({x:s.x,d:s.d??0,h:0,frame:f,axis:ax,mark:camera.floorRadii(10,s.d??0).rx,depthOnly:true}));
+  add(placeDims({x:s.x,d:s.d??0,h:0,frame:f,mark:camera.floorRadii(10,s.d??0).rx,depthOnly:true}));
   // Its height above the desk (the gap): a handle at the bottom-left corner, mirroring the diagonal one.
   knobs+=knob('mon-h',mx,my+mh,'ns-resize','Height')+knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
  }else if(isCabinet(selected)){
-  const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,hx=deskHeightX(f.left,ct);
-  m.push({axis:'h',x1:ax,x2:f.x,y:758,text:Math.abs(c.x-s.x)+' cm',edit:'x',value:Math.abs(c.x-s.x)});
-  m.push({axis:'h',x1:f.left,x2:f.right,y:786,text:c.width+' cm',edit:'width',value:c.width});
-  m.push({axis:'v',x:hx,y1:f.bottom,y2:ct,text:c.height+' cm',edit:'height',value:c.height});
-  knobs+=knob('cab-w',f.left,ct+8,'ew-resize','Width')+knob('cab-w',f.right,ct+8,'ew-resize','Width')+knob('cab-h',hx,ct,'ns-resize','Height');
+  const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,t=pieceTapes(c,14,{heightKey:'height',widthKey:'width',heightHandle:'cab-h',widthHandle:'cab-w'});
+  const across=leftRightDims(c.x,c.x-s.x,pieceFront(c));
+  extra+=t.lines+t.labels+across.lines+across.labels;knobs+=t.knobs;
   add(deepDim(c,'cab-deep'));
   chip=chipSvg(f.x,ct-12,CABINET.name,'',[{id:'more',label:CABINET.name+' settings'}]);
  }else if(l){
   // The strip that wraps the monitor follows it: no measures and no handle.
   if(l.form==='strip')extra+=tagSvg(f.right+8*labelUnit,f.top+14*labelUnit,'Follows the monitor','',0,'start');
-  else{const d=l.d??0;add(placeDims({x:l.x,d,h:l.h,ky:lampOrigin(l).base,frame:f,axis:ax,mark:camera.floorRadii(lightRadius(l),d).rx,handle:'lamp-h',label:'Height'}))}
+  else{const d=l.d??0;add(placeDims({x:l.x,d,h:l.h,ky:lampOrigin(l).base,frame:f,mark:camera.floorRadii(lightRadius(l),d).rx,handle:'lamp-h',label:'Height'}))}
   const actions=[{id:'more',label:'Lamp settings'}];
   chip=chipSvg(f.x,f.top-6,l.name,chipStatus(l),actions);
  }
@@ -1661,7 +1680,7 @@ function changeField(key,value){
  const before=snapshot(),l=movableFixture();
  if(selected==='desk'){
   const previous=environment.height;
-  keepRiders(deskPiece,()=>{if(key==='deep')environment.deskDeep=deepFor(deskPiece(),value);else environment[key]=clamp(onGrid(value),key==='width'?80:50,key==='width'?240:120)});
+  keepRiders(deskPiece,()=>{if(key==='deep')environment.deskDeep=deepFor(deskPiece(),value);else if(key==='depth'){const desk=deskMover();desk.depth=value;clampPiece(desk)}else environment[key]=clamp(onGrid(value),key==='width'?80:50,key==='width'?240:120)});
   // The display on the desk rides on the tabletop.
   if(key==='height'&&environment.display){strip().h+=environment.height-previous;clampFixture(strip())}
  }else if(selected==='monitor'){
@@ -1670,21 +1689,21 @@ function changeField(key,value){
   if(key==='inches')environment.inches=clamp(Math.round(value),...DISPLAY_INCHES);else strip()[key]=key==='x'?(strip().x<0?-1:1)*Math.abs(value):value;
   clampScreen(strip());seatFollow(follow);
  }else if(l?.kind==='cabinet'){
-  keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
+  keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else if(key==='depth'){l.depth=value;clampPiece(l)}else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
  }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
  recordChange(before);renderScene();renderHistory();
 }
 function dragHandle(kind,p){
  if(kind.startsWith('zp-')){const before=snapshot();dragZone(kind,p);if(snapshot()!==before){drag.moved=true;renderScene();renderHistory()}return}
  const s=strip(),c=cabinetOf(selected),before=snapshot();
- // Each handle reads the pointer at the depth of what it moves: a piece's back edge, the screen,
+ // Each handle reads the pointer at the depth of what it moves: a piece's front edge, the screen,
  // a light or the display; a size front to back reads it on the top of its piece.
  const halfWidth=(x,d)=>{const o=camera.at(x,0,d);return Math.abs(p.x-o.x)*2/3.3/o.k},heightAt=d=>{const o=camera.at(0,0,d);return (o.y-p.y)/3.3/o.k},onTop=h=>camera.plane(p.x,p.y,h).d;
- if(kind==='cab-w'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.width=clamp(Math.round(halfWidth(c.x,c.depth??0)/STEP)*STEP,...CABINET.width));
- else if(kind==='cab-h'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.height=clamp(Math.round(heightAt(c.depth??0)/STEP)*STEP,...CABINET.height));
+ if(kind==='cab-w'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.width=clamp(Math.round(halfWidth(c.x,pieceFront(c))/STEP)*STEP,...CABINET.width));
+ else if(kind==='cab-h'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.height=clamp(Math.round(heightAt(pieceFront(c))/STEP)*STEP,...CABINET.height));
  else if(kind==='cab-deep'&&c)keepRiders(()=>cabinetOf(c.id),()=>c.deep=deepFor(c,onTop(c.height)-pieceBack(c)));
- else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(halfWidth(environment.deskX??0,environment.deskDepth??0)/5)*5,80,240));
- else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(environment.deskDepth??0)/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
+ else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(halfWidth(environment.deskX??0,pieceFront(deskPiece()))/5)*5,80,240));
+ else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(pieceFront(deskPiece()))/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
  else if(kind==='desk-deep'&&environment.desk)keepRiders(deskPiece,()=>environment.deskDeep=deepFor(deskPiece(),onTop(environment.height)-(environment.deskDepth??0)));
  else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();clampFixture(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
