@@ -42,16 +42,17 @@ OFF_CODES = ("owner_off", "native_off")
 def stream_state_of(live):
     """Return the stream state the guard judges, from Light Studio's live status.
 
-    Light Studio's "waiting" turns into "blocked" when every light that takes part
-    in Sync is off (the owner's Off or the light's own): no frame can show on any of
-    them, so waiting for frames is not a stall. A light with an unknown state counts
+    Light Studio's "waiting" and "off" (the two stall states, in both of which the
+    status lists the light blockers) turn into "blocked" when every light that takes
+    part in Sync is off (the owner's Off or the light's own): no frame can show on any
+    of them, so waiting for frames is not a stall. A light with an unknown state counts
     as able, so a real stall is never hidden.
     """
     sync = live.get("sync") if isinstance(live, dict) else None
     if not isinstance(sync, dict):
         return None
     state = sync.get("state")
-    if state != "waiting":
+    if state not in STALLED:
         return state
     lamps = live.get("lamps")
     lamps = lamps if isinstance(lamps, dict) else {}
