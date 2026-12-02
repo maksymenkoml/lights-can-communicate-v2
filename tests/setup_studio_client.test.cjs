@@ -3830,6 +3830,23 @@ test('the diagonal handle measures from the display centre of the press, even wh
  assert.ok(app.run('monitorGap()')>=0);
 });
 
+test('the diagonal handle grows a display that is already larger than 55 inches',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor");changeField("inches",65)');
+ assert.equal(app.run('environment.inches'),65);
+ const handle=app.stage.querySelector('[data-handle="mon-size"]'),k=knobAt(handle),centre=json(app,'(({cx,cy})=>({cx,cy}))(sceneGeometry())');
+ // Outward by a little: it grows from 65 and does not drop to 55.
+ app.dispatch(handle,'pointerdown',{clientX:k.x,clientY:k.y});
+ app.dispatch(app.stage,'pointermove',{clientX:k.x+30,clientY:k.y+17});
+ assert.ok(app.run('environment.inches')>65,'it grew: '+app.run('environment.inches'));
+ // Far out: the range of the size field, not 55.
+ app.dispatch(app.stage,'pointermove',{clientX:k.x+4000,clientY:k.y+2250});
+ assert.equal(app.run('environment.inches'),app.run('DISPLAY_INCHES[1]'),'up to the largest size');
+ app.dispatch(app.stage,'pointermove',{clientX:centre.cx,clientY:centre.cy});
+ assert.equal(app.run('environment.inches'),app.run('DISPLAY_INCHES[0]'),'down to the smallest');
+ app.dispatch(app.stage,'pointerup');
+});
+
 test('the monitor gap is measured at the screen depth',async()=>{
  const app=await harness();await app.advance(100);
  app.run('select("monitor")');

@@ -1702,7 +1702,7 @@ function dragHandle(kind,p){
  else if(kind==='desk-deep'&&environment.desk)keepRiders(deskPiece,()=>environment.deskDeep=deepFor(deskPiece(),onTop(environment.height)-(environment.deskDepth??0)));
  else if(kind==='mon-size'){
   // The size is read from the display centre of the press: clearing the tabletop lifts the centre, which must not feed back (the lift is worked out again from that centre at every step).
-  const g=drag.size??=(({cx,cy,k})=>({cx,cy,k,h:s.h}))(sceneGeometry()),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();s.h=g.h;clampScreen(s);seatFollow(follow)}
+  const g=drag.size??=Object.assign(sceneGeometry(),{h:s.h}),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),...DISPLAY_INCHES);const follow=seatStart();s.h=g.h;clampScreen(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
  else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
 
