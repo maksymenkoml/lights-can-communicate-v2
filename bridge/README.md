@@ -225,10 +225,16 @@ reference. Its answers, read on 2026-12-01, set what the gateway returns:
   `content_configuration` with a set `order` and `orientation`.
 - An Entertainment area places a gradient light by its start and end (two
   positions) and any other light at one position. With one position the app says
-  "One or more of your gradient lights aren't set up yet" on Done. diyHue does not
-  keep the positions of an area update; `hue_placement.py` keeps what the app last
-  sent in `state/hue-placement.json`. The positions are only shown: the stream
-  channels and their positions stay as the desk layout fixes them.
+  "One or more of your gradient lights aren't set up yet" on Done.
+- The Hue app and Light Studio share one placement
+  (`docs/design/2026-12-01-hue-placement-sync.md`). The app shows a light where its
+  Light Studio row places it; a light moved in the app moves its row, and Sync
+  follows. The area's `x` spans the Light Studio wall from -200 to 400 cm and `z`
+  0 to 300 cm; the depth `y` is the one the app last set, kept in
+  `state/hue-placement.json` (diyHue does not keep the positions of an area
+  update). The monitor strip follows the screen. Light Studio and the gateway edit
+  the room files under the rooms edit lock (`state/.rooms.lock`). The stream
+  channels and their positions stay fixed.
 - Every listed resource answers a `GET` by its id.
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role

@@ -1,6 +1,8 @@
 """Room management in Light Studio (#78 stage 4)."""
 
+import fcntl
 import json
+import os
 import sys
 import threading
 import unittest
@@ -13,7 +15,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import validate_layout  # noqa: E402
-from rooms import FIRST_ROOM  # noqa: E402
+from rooms import EDIT_LOCK_FILE, FIRST_ROOM  # noqa: E402
 from test_desk_layout import layout  # noqa: E402
 from test_light_registry import sample  # noqa: E402
 from test_setup_live_status import status  # noqa: E402
@@ -93,6 +95,22 @@ class StudioRoomTests(unittest.TestCase):
         body = self.request("/api/rooms/move", {"light": "govee-left", "room": room})[1]
         self.assertEqual((body["assigned"], body["placed"]["govee-left"]),
                          ({"govee-left": room}, room))
+
+    def test_a_layout_save_waits_for_an_edit_of_another_process(self):
+        # The gateway moves a row when the Hue app moves a light (hue_placement).
+        answer = self.request("/api/layout")[1]
+        handle = os.open(self.state / EDIT_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, handle)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(self.request(
+            "/api/layout", answer["layout"], **{"If-Match": answer["revision"]})))
+        worker.start()
+        worker.join(0.5)
+        self.assertEqual(result, [])
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        worker.join(5)
+        self.assertEqual(result[0][0], 200)
 
     def test_a_new_room_has_its_own_layout(self):
         status_, body = self.request("/api/rooms/create", {"name": "Bedroom"})

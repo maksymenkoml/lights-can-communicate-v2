@@ -830,7 +830,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         if hue is None:
             # An unreadable registry cannot tell whether the area must follow.
             return 503, {"accepted": False, "reason": "unavailable"}
-        with rooms.lock:
+        with rooms.editing:
             before = rooms.state()
             try:
                 if action == "create":
@@ -994,7 +994,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 if not 0 < size <= 16384:
                     return self.respond(413, {"error": "layout payload too large"})
                 data = json.loads(self.rfile.read(size))
-                with rooms.lock:
+                with rooms.editing:
                     store = self.room_store()
                     if store is None:
                         return self.respond(404, {"error": "unknown room"})
@@ -1104,7 +1104,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(400, {"error": "invalid light request"})
             if "room" not in data:
                 return self.respond(*change_lights(route, data["id"]))
-            with rooms.lock:
+            with rooms.editing:
                 before = rooms.state()
                 try:
                     # The adapter reads the light's room to decide its area membership.

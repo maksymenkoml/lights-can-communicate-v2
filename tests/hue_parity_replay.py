@@ -2,6 +2,9 @@
 
 Usage: python3 hue_parity_replay.py <state dir> <bootstrap.py> <fixture.json> <result.json>
 
+A synthetic flow may also hold ``{"studio": {row id: positionCm}}`` steps: a Light
+Studio save that moves those rows.
+
 The bootstrap runs with the six-light desk and the Entertainment area, its main loop
 replaced by the replay. Each request of the fixture is sent through the Flask test
 client with the placeholders resolved to this bridge's ids; each response and the
@@ -83,6 +86,19 @@ def replay(g):
     marks = {}
     results = []
     for step in fixture["steps"]:
+        if "studio" in step:
+            # A Light Studio save: each named row moves to its new place.
+            rooms = g["layout_store"]
+            with rooms.editing:
+                for light, position in step["studio"].items():
+                    room = rooms.room_of(light)
+                    layout = rooms.store(room).snapshot()
+                    for row in layout["devices"]:
+                        if row["id"] == light:
+                            row["positionCm"] = position
+                    rooms.save(room, layout)
+            results.append({"studio": step["studio"]})
+            continue
         if "mark" in step:
             marks[step["mark"]] = g["event_journal"].position()
             results.append({"mark": step["mark"]})
