@@ -1211,25 +1211,30 @@ def check_desk_placement():
 
 
 def desk_moves(placement, seen):
-    """``(changes, carried)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
+    """``(changes, baselines)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
     light the Hue app moved: changed against ``seen``, what the app knows, else against
     what the bridge shows now (see hue_placement.moved). The move applies to the row's
-    current place. ``carried`` is ``{light: positions}``, the baseline of each light the
-    app changed but whose move was below the grid step: the app's next update is
-    measured against it, so small moves add up."""
-    changes, carried = {}, {}
+    current place. ``baselines`` is ``{light: positions}``, where the app's next update
+    is measured from: what it knew, moved by the part of the move that applied. A
+    remainder below the grid step stays in the next update's measure, so small moves
+    add up. A light without a row, or on the monitor strip, knows what it sent."""
+    changes, baselines = {}, {}
     for slot, positions in placement.items():
         found = desk_row(slot)
         if found is None:
             continue
         before = seen.get(slot) or desk_place(slot, found)
         position = hue_placement.moved(found[0], before, positions)
+        if hue_placement.on_screen(found[0]):
+            continue
+        applied = position or found[0]["positionCm"]
+        baselines[slot] = hue_placement.advanced(
+            before, applied["x"] - found[0]["positionCm"]["x"],
+            applied["height"] - found[0]["positionCm"]["height"])
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position
-        elif before != positions and not hue_placement.on_screen(found[0]):
-            carried[slot] = before
-    return changes, carried
+    return changes, baselines
 
 
 def move_desk_rows(changes):
@@ -1261,7 +1266,7 @@ def apply_desk_placement(placement, reader, response):
     """Save a placement the app sent; the caller holds both locks."""
     rooms_before = None
     try:
-        changes, carried = desk_moves(placement, desk_seen.get(reader, {}))
+        changes, baselines = desk_moves(placement, desk_seen.get(reader, {}))
         if changes:
             rooms_before = layout_store.state()
             move_desk_rows(changes)
@@ -1278,7 +1283,7 @@ def apply_desk_placement(placement, reader, response):
     desk_placement.update(placement)
     # The app now knows what it sent, except for the part of a move that did not reach
     # the grid.
-    desk_seen[reader] = {**desk_seen.get(reader, {}), **placement, **carried}
+    desk_seen[reader] = {**desk_seen.get(reader, {}), **placement, **baselines}
     area = config["groups"].get("90")
     for slot in placement:
         area.locations[config["lights"][slot]] = desk_place(slot)

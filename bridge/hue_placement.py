@@ -94,6 +94,16 @@ def moved(row, before, after):
     return None if result == position else result
 
 
+def advanced(positions, dx, dheight):
+    """``positions`` moved by ``dx`` and ``dheight`` centimeters on the wall, inside the
+    Hue area: the baseline of an app that is told only the part of its move applied."""
+    return [{**position,
+             "x": min(1, max(-1, round(position["x"] + 2 * dx / (WALL_X[1] - WALL_X[0]), 6))),
+             "z": min(1, max(-1, round(
+                 position["z"] + 2 * dheight / (WALL_HEIGHT[1] - WALL_HEIGHT[0]), 6)))}
+            for position in positions]
+
+
 class InvalidPlacement(ValueError):
     """A placement the Hue app would not send."""
 

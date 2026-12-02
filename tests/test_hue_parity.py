@@ -572,6 +572,33 @@ class ResourceIntegrityTests(unittest.TestCase):
         self.assertEqual(self.shown_locations(after)["<entertainment:/lights/4>"],
                          [to_hue((left["x"] + 5, left["height"]), 0.8)])
 
+    def test_the_remainder_of_a_partly_applied_move_carries_to_the_next_update(self):
+        # The app moves a light 7 cm: the grid applies 5 and 2 are left over. It then
+        # sends 2 cm more (9 cm from the read) without a read: the 4 cm since the last
+        # applied step make the second step. Sending the last update again moves
+        # nothing.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in version_seven()["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("remainder-read", [get], files)[0])
+
+        def put(centimeters):
+            sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+            for position in sent["<entertainment:/lights/4>"]:
+                position.update(x=position["x"] + centimeters / 300)
+            return {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                                "body": self.placement_body(sent)}}
+
+        steps = self.flow("remainder-moves", [get, put(7), put(9), put(9), get], files)
+        self.assertEqual([step["status"] for step in steps[1:4]], [200, 200, 200])
+        left = rows["play-left"]["positionCm"]
+        self.assertEqual(self.shown_locations(steps[4])["<entertainment:/lights/4>"],
+                         [to_hue((left["x"] + 10, left["height"]), 0.8)])
+
     def test_a_placement_whose_room_lock_cannot_be_taken_answers_503(self):
         sys.path.insert(0, str(ROOT / "bridge"))
         from rooms import EDIT_LOCK_FILE
