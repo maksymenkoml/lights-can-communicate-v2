@@ -641,6 +641,81 @@ class ResourceIntegrityTests(unittest.TestCase):
         self.assertEqual(self.shown_locations(steps[4])["<entertainment:/lights/4>"],
                          [to_hue(left["x"], left["height"], left["depth"] + 10)])
 
+    def moves(self, name, files, shifts, studio=None):
+        """Read the area, let Light Studio move play-left to ``studio``, send each
+        ``(dx, dy, dz)`` of ``shifts`` (in Hue units, from the read, without a new read),
+        read again: ``(rows, last read)``."""
+        sys.path.insert(0, str(ROOT / "bridge"))
+        rows = {row["id"]: row for row in files["desk-layout.json"]["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow(f"{name}-read", [get], files)[0])
+
+        def put(dx, dy, dz):
+            sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+            for position in sent["<entertainment:/lights/4>"]:
+                # The app keeps a position inside its area.
+                position.update(**{axis: max(-1, min(1, position[axis] + shift))
+                                   for axis, shift in (("x", dx), ("y", dy), ("z", dz))})
+            return {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                                "body": self.placement_body(sent)}}
+
+        moved_in_studio = [{"studio": {"play-left": studio}}] if studio else []
+        steps = self.flow(f"{name}-moves", [get] + moved_in_studio
+                          + [put(*shift) for shift in shifts] + [get], files)
+        self.assertEqual([step["status"] for step in steps[1:-1]], [200] * len(shifts))
+        return rows, steps[-1]["body"]["data"][0]["locations"]["service_locations"]
+
+    def play_left(self, locations):
+        from hue_placement import from_hue
+        row = next(row for row in locations
+                   if row["service"]["rid"] == "<entertainment:/lights/4>")
+        return from_hue(row["positions"][0])
+
+    # Where an axis is in a shift (dx, dy, dz) and in a place (x, height, depth).
+    SHIFT_AXES = {"x": 0, "depth": 1, "height": 2}
+    AXES = {"x": 0, "height": 1, "depth": 2}
+
+    def test_the_same_update_again_never_moves_a_light(self):
+        # 17.5 cm snaps the light 20 cm on; the identical update, sent again without a
+        # read, leaves it there (it once snapped back 5 cm).
+        from desk_layout import validate_layout
+        from test_desk_layout import version_seven
+
+        for name, shift in (("x", (17.5 / 300, 0, 0)), ("height", (0, 0, 17.5 / 150)),
+                            ("depth", (0, -17.5 / 150, 0))):
+            with self.subTest(axis=name):
+                files = {"desk-layout.json": validate_layout(version_seven())}
+                rows, once = self.moves(f"repeat-{name}", files, [shift])
+                _, again = self.moves(f"repeat-{name}", files, [shift, shift])
+                start = rows["play-left"]["positionCm"][name]
+                for after in (once, again):
+                    self.assertAlmostEqual(
+                        self.play_left(after)[self.AXES[name]], start + 20, delta=0.01)
+
+    def test_a_move_the_wall_blocks_does_not_cancel_the_move_back(self):
+        # The app read the light 10 cm from the wall; Light Studio moved it to 10 cm
+        # from the wall on the other side of where it read. The app then asks for 30
+        # cm on (the wall stops it) and, from the same read, for 5 cm back of that:
+        # the light moves back at once.
+        from desk_layout import validate_layout
+        from test_desk_layout import version_seven
+
+        for name, read, studio, limit, sign, span in (
+                ("x", 350, 390, 400, 1, 300), ("height", 250, 290, 300, 1, 150),
+                ("depth", 250, 290, 300, -1, 150)):
+            with self.subTest(axis=name):
+                files = {"desk-layout.json": validate_layout(version_seven())}
+                row = next(row for row in files["desk-layout.json"]["devices"]
+                           if row["id"] == "play-left")
+                row["positionCm"][name] = read
+                shifts = [[0, 0, 0], [0, 0, 0]]
+                for shift, centimeters in zip(shifts, (30, 25)):
+                    shift[self.SHIFT_AXES[name]] = sign * centimeters / span
+                _, after = self.moves(f"wall-{name}", files, shifts,
+                                      studio={**row["positionCm"], name: studio})
+                self.assertAlmostEqual(
+                    self.play_left(after)[self.AXES[name]], limit - 5, delta=0.01)
+
     def test_a_placement_whose_room_lock_cannot_be_taken_answers_503(self):
         sys.path.insert(0, str(ROOT / "bridge"))
         from rooms import EDIT_LOCK_FILE

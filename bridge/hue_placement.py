@@ -81,37 +81,37 @@ def _middle(positions):
     return tuple(sum(axis) / len(places) for axis in zip(*places))
 
 
-def _grid(value, bounds):
-    snapped = round(value / GRID_CM) * GRID_CM
-    return min(bounds[1], max(bounds[0], snapped))
+# Each axis of a row's ``positionCm`` with the range it moves in.
+AXIS_RANGES = (("x", WALL_X), ("height", WALL_HEIGHT), ("depth", (0, ROOM_DEPTH)))
 
 
-def moved(row, before, after):
-    """The row's new ``positionCm`` when the app moved the light from ``before`` to
-    ``after``, or None when it stays: an echo, a move below the grid step, or the
-    monitor strip, which follows the screen."""
-    if on_screen(row):
-        return None
-    shift = [new - old for old, new in zip(_middle(before), _middle(after))]
+def _wall(value, bounds):
+    """``(snapped, left over)``: ``value`` on the grid and inside ``bounds``, and what
+    the grid step left of it. A part past the wall is not left over."""
+    clamped = min(bounds[1], max(bounds[0], value))
+    snapped = min(bounds[1], max(bounds[0], round(value / GRID_CM) * GRID_CM))
+    return snapped, clamped - snapped
+
+
+def moved(row, before, after, remainder=None):
+    """``(position, remainder)`` for a light the app moved from ``before`` to ``after``.
+
+    ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
+    move below the grid step, or the monitor strip, which follows the screen.
+    ``remainder`` is what the grid step left of the move on each axis (centimeters,
+    at most half a step): the next update, measured from ``after``, adds it to its own
+    move. ``remainder`` is the one the previous update returned. The same coordinates
+    twice move nothing, whatever the rounding."""
+    remainder = remainder or {}
+    if on_screen(row) or before == after:
+        return None, remainder
+    shifts = [new - old for old, new in zip(_middle(before), _middle(after))]
     position = row["positionCm"]
-    result = {"x": _grid(position["x"] + shift[0], WALL_X),
-              "height": _grid(position["height"] + shift[1], WALL_HEIGHT),
-              "depth": _grid(position["depth"] + shift[2], (0, ROOM_DEPTH))}
-    return None if result == position else result
-
-
-def advanced(positions, dx, dheight, ddepth=0):
-    """``positions`` moved by ``dx``, ``dheight`` and ``ddepth`` centimeters (left-right,
-    height and depth from the front wall), inside the Hue area: the baseline of an app
-    that is told only the part of its move applied."""
-    def shifted(value, delta):
-        return min(1, max(-1, round(value + delta, 6)))
-
-    return [{**position,
-             "x": shifted(position["x"], 2 * dx / (WALL_X[1] - WALL_X[0])),
-             "y": shifted(position["y"], -ddepth / (ROOM_DEPTH / 2)),
-             "z": shifted(position["z"], 2 * dheight / (WALL_HEIGHT[1] - WALL_HEIGHT[0]))}
-            for position in positions]
+    result, left = {}, {}
+    for (axis, bounds), shift in zip(AXIS_RANGES, shifts):
+        result[axis], left[axis] = _wall(
+            position[axis] + remainder.get(axis, 0) + shift, bounds)
+    return (None if result == position else result), left
 
 
 class InvalidPlacement(ValueError):
