@@ -291,10 +291,10 @@ GRADIENT_MODELS = ("LCX002", "915005987201", "LCX004", "LCX006")
 # Hue app keeps for each of its lights (see hue_placement).
 desk_services = {}
 desk_placement = {}
-# What each Hue app key last read or sent ({key: {slot: (positions, remainder)}}): the
-# placement and the part of its moves the grid step left (see desk_moves). The app
-# sends every light: a light counts as moved only if it changed against what that app
-# knows, so an app that read before a Light Studio move does not undo it.
+# What each Hue app key last read or sent ({key: {slot: (baseline, remainder)}}): where
+# it puts each light and the part of its moves the grid step left (see desk_moves).
+# The app sends every light: a light counts as moved only if it changed against what
+# that app knows, so an app that read before a Light Studio move does not undo it.
 desk_seen = {}
 # One placement update at a time saves every update accepted before it.
 desk_placement_lock = threading.Lock()
@@ -396,7 +396,7 @@ if include_entertainment:
                 # The place the Hue app shows; the channels below stay fixed.
                 place = desk_place(slot)
                 if seen is not None:
-                    seen[slot] = ([dict(position) for position in place], {})
+                    seen[slot] = (hue_placement.baseline(place), {})
                 locations.append(
                     {
                         "service": dict(service),
@@ -1215,18 +1215,19 @@ def desk_moves(placement, seen):
     """``(changes, known)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
     light the Hue app moved: changed against ``seen``, what the app knows, else against
     what the bridge shows now (see hue_placement.moved). The move applies to the row's
-    current place. ``known`` is ``{light: (positions, remainder)}``, what the app knows
-    next: the positions its next update is measured from (the ones it sent, except for
-    an axis it barely moved), and the part of its moves the grid step left, which the
-    next update adds to its own. ``seen`` has the same form. A light without a row, or on
-    the monitor strip, has no remainder."""
+    current place. ``known`` is ``{light: (baseline, remainder)}``, what the app knows
+    next: where it puts the light (see hue_placement.baseline), which its next update is
+    measured from, and the part of its moves the grid step left, which the next update
+    adds to its own. ``seen`` has the same form. A light without a row, or on the monitor
+    strip, has no remainder."""
     changes, known = {}, {}
     for slot, positions in placement.items():
         found = desk_row(slot)
         if found is None:
-            known[slot] = (positions, {})
+            known[slot] = (hue_placement.baseline(positions), {})
             continue
-        before, remainder = seen.get(slot) or (desk_place(slot, found), {})
+        before, remainder = seen.get(slot) or (
+            hue_placement.baseline(desk_place(slot, found)), {})
         position, remainder, baseline = hue_placement.moved(
             found[0], before, positions, remainder)
         known[slot] = (baseline, remainder)
