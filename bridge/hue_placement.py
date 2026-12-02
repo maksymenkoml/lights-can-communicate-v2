@@ -83,8 +83,10 @@ def _middle(positions):
     return tuple(sum(axis) / len(places) for axis in zip(*places))
 
 
-# Each axis of a row's ``positionCm`` with the range it moves in.
-AXIS_RANGES = (("x", WALL_X), ("height", WALL_HEIGHT), ("depth", (0, ROOM_DEPTH)))
+# Each axis of a row's ``positionCm`` with its Hue coordinate and the range it moves in.
+# Depth is Hue y.
+AXIS_RANGES = (("x", "x", WALL_X), ("height", "z", WALL_HEIGHT),
+               ("depth", "y", (0, ROOM_DEPTH)))
 
 
 def _wall(value, bounds):
@@ -96,27 +98,33 @@ def _wall(value, bounds):
 
 
 def moved(row, before, after, remainder=None):
-    """``(position, remainder)`` for a light the app moved from ``before`` to ``after``.
+    """``(position, remainder, baseline)`` for a light the app moved from ``before`` to
+    ``after``.
 
     ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
     move below the grid step, or the monitor strip, which follows the screen.
     ``remainder`` is what the grid step left of the move on each axis (centimeters, at
-    most half a step): the next update, measured from ``after``, adds it to its own
-    move. ``remainder`` is the one the previous update returned. Each axis is its own:
-    one the app did not move (by less than ``SAME_CM``, so resent numbers cannot
-    matter) keeps the row's place, which Light Studio may have changed, and its
-    remainder waits."""
+    most half a step): the next update adds it to its own move. ``remainder`` is the
+    one the previous update returned. ``baseline`` is the positions the next update is
+    measured from: ``after``, but an axis the app moved by less than ``SAME_CM`` (so
+    resent numbers cannot matter) keeps its ``before`` coordinates, the row's place on
+    it, which Light Studio may have changed, and its remainder. Small moves of such an
+    axis add up against that baseline until they pass ``SAME_CM``."""
     remainder = dict(remainder or {})
+    baseline = [dict(position) for position in after]
     if on_screen(row):
-        return None, remainder
+        return None, remainder, baseline
     position = row["positionCm"]
     result = dict(position)
-    shifts = [new - old for old, new in zip(_middle(before), _middle(after))]
-    for (axis, bounds), shift in zip(AXIS_RANGES, shifts):
-        if abs(shift) >= SAME_CM:
+    for (axis, field, bounds), old, new in zip(
+            AXIS_RANGES, _middle(before), _middle(after)):
+        if abs(new - old) >= SAME_CM:
             result[axis], remainder[axis] = _wall(
-                position[axis] + remainder.get(axis, 0) + shift, bounds)
-    return (None if result == position else result), remainder
+                position[axis] + remainder.get(axis, 0) + new - old, bounds)
+        else:
+            for kept, earlier in zip(baseline, before):
+                kept[field] = earlier[field]
+    return (None if result == position else result), remainder, baseline
 
 
 class InvalidPlacement(ValueError):
