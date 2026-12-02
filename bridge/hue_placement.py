@@ -100,15 +100,16 @@ def moved(row, before, after, remainder=None):
 
     ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
     move below the grid step, or the monitor strip, which follows the screen.
-    ``remainder`` is what the grid step left of the move on each axis (centimeters, at
-    most half a step): the next update adds it to its own move. ``remainder`` is the
-    one the previous update returned. The returned ``baseline`` is what the next update
-    is measured from: ``after``, except for an axis the app moved by less than
-    ``SAME_CM`` (so resent numbers cannot matter): that one keeps its ``before`` value
-    and its remainder, and the row's place on it, which Light Studio may have changed.
-    Small moves of such an axis add up against that value until they pass
-    ``SAME_CM``. A baseline holds the middle of the positions, so a change of their
-    number alone moves nothing."""
+    ``remainder`` is what the grid step left of the move on each axis, ``{axis: (at,
+    left)}``: ``left`` centimeters (at most half a step), which the next update adds to
+    its own move while the row still holds the coordinate ``at`` on that axis. Light
+    Studio moving the light there ends it. ``remainder`` is the one the previous update
+    returned. The returned ``baseline`` is what the next update is measured from:
+    ``after``, except for an axis the app moved by less than ``SAME_CM`` (so resent
+    numbers cannot matter): that one keeps its ``before`` value and its remainder, and
+    the row's place on it, which Light Studio may have changed. Small moves of such an
+    axis add up against that value until they pass ``SAME_CM``. A baseline holds the
+    middle of the positions, so a change of their number alone moves nothing."""
     if on_screen(row):
         return None, dict(remainder or {}), baseline(after)
     remainder, kept = dict(remainder or {}), dict(before)
@@ -117,8 +118,10 @@ def moved(row, before, after, remainder=None):
     for (axis, bounds), new in zip(AXIS_RANGES, baseline(after).values()):
         shift = new - before[axis]
         if abs(shift) >= SAME_CM:
-            result[axis], remainder[axis] = _wall(
-                position[axis] + remainder.get(axis, 0) + shift, bounds)
+            at, left = remainder.get(axis, (None, 0))
+            owed = left if at == position[axis] else 0
+            snapped, left = _wall(position[axis] + owed + shift, bounds)
+            result[axis], remainder[axis] = snapped, (snapped, left)
             kept[axis] = new
     return (None if result == position else result), remainder, kept
 

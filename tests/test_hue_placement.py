@@ -227,7 +227,7 @@ class RemainderTests(unittest.TestCase):
         app = App(desk_light())
         self.assertEqual(app.send(dx=17.5 / 300), {"x": 120, "height": 100})
         self.assertIsNone(app.send(app.sent))
-        self.assertAlmostEqual(app.remainder["x"], -2.5)
+        self.assertAlmostEqual(app.remainder["x"][1], -2.5)
 
     def test_the_same_height_again_never_moves_a_light(self):
         app = App(desk_light())
@@ -238,16 +238,16 @@ class RemainderTests(unittest.TestCase):
         # Two 2 cm moves, the second measured from the first, make one 5 cm step.
         app = App(desk_light())
         self.assertIsNone(app.send(dx=2 / 300))
-        self.assertAlmostEqual(app.remainder["x"], 2)
+        self.assertAlmostEqual(app.remainder["x"][1], 2)
         self.assertEqual(app.send(dx=2 / 300), {"x": 105, "height": 100})
-        self.assertAlmostEqual(app.remainder["x"], -1)
+        self.assertAlmostEqual(app.remainder["x"][1], -1)
 
     def test_a_move_the_wall_blocks_is_dropped(self):
         # From x=390 a move of 30 cm stops at the wall (400); moving 5 cm back left
         # then moves the light at once.
         app = App(desk_light(x=390))
         self.assertEqual(app.send(dx=30 / 300), {"x": 400, "height": 100})
-        self.assertAlmostEqual(app.remainder["x"], 0)
+        self.assertAlmostEqual(app.remainder["x"][1], 0)
         self.assertEqual(app.send(dx=-5 / 300), {"x": 395, "height": 100})
 
     def test_a_height_the_wall_blocks_is_dropped(self):
@@ -267,7 +267,7 @@ class AxesAreIndependentTests(unittest.TestCase):
         app.studio(x=125)
         remainder = app.remainder["x"]
         self.assertEqual(app.send(dz=10 / 150), {"x": 125, "height": 110})
-        self.assertAlmostEqual(app.remainder["x"], remainder)
+        self.assertEqual(app.remainder["x"], remainder)
 
     def test_an_x_update_keeps_a_studio_edit_of_the_height(self):
         app = App(desk_light())
@@ -275,15 +275,14 @@ class AxesAreIndependentTests(unittest.TestCase):
         app.studio(height=125)
         remainder = app.remainder["height"]
         self.assertEqual(app.send(dx=10 / 300), {"x": 110, "height": 125})
-        self.assertAlmostEqual(app.remainder["height"], remainder)
+        self.assertEqual(app.remainder["height"], remainder)
 
     def test_a_resent_number_that_differs_by_noise_moves_nothing(self):
         app = App(desk_light())
-        app.remainder = {"x": 2.5, "height": -2.5}
-        before = dict(app.baseline)
+        app.remainder = {"x": (100, 2.5), "height": (100, -2.5)}
+        before, left = dict(app.baseline), dict(app.remainder)
         self.assertIsNone(app.send(dx=1e-9, dz=-1e-9))
-        self.assertEqual((app.remainder, app.baseline),
-                         ({"x": 2.5, "height": -2.5}, before))
+        self.assertEqual((app.remainder, app.baseline), (left, before))
 
     def test_many_moves_below_the_threshold_add_up_per_axis(self):
         # 100 updates, each 0.03 cm further than the one before and none after a read:
@@ -298,6 +297,28 @@ class AxesAreIndependentTests(unittest.TestCase):
                 self.assertEqual(app.row["positionCm"], {"x": 100, "height": 100, name: 105})
                 # Sending the last update again moves nothing.
                 self.assertIsNone(app.send(app.sent))
+
+
+class StudioMoveTests(unittest.TestCase):
+    """A light Light Studio moved owes the app nothing of the grid step."""
+
+    def test_a_remainder_ends_when_light_studio_moves_the_light_on_that_axis(self):
+        # 17.5 cm snaps x to 120 and leaves -2.5; Light Studio moves the light to 200;
+        # the app's next 10 cm are 10 cm from there, not 7.5 (which would snap to 205).
+        for name, move, first, studio in (
+                ("x", lambda cm: dict(dx=cm / 300), 17.5, {"x": 200}),
+                ("height", lambda cm: dict(dz=cm / 150), 17.6, {"height": 200})):
+            with self.subTest(axis=name):
+                app = App(desk_light())
+                self.assertEqual(app.send(**move(first))[name], 120)
+                app.studio(**studio)
+                self.assertEqual(app.send(**move(10))[name], 210)
+
+    def test_a_remainder_stays_while_the_light_is_where_the_grid_put_it(self):
+        app = App(desk_light())
+        app.send(dx=2 / 300)
+        app.studio(x=100)
+        self.assertEqual(app.send(dx=2 / 300), {"x": 105, "height": 100})
 
 
 class PointCountTests(unittest.TestCase):
