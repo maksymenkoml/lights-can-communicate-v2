@@ -769,8 +769,8 @@ const pt=(x,y)=>num(x)+' '+num(y);
 // The left-right tape of an object lies in the floor plane at its depth, from the screen axis
 // there to its floor point (the foot of a light's drop line), a little below it like at the
 // wall. Away from the wall the screen axis is carried onto the floor as far as that depth.
-function leftRightDims(x,dx,d){
- const s=strip(),W0=camera.at(s.x,0,0),A=camera.at(s.x,0,d),F=camera.at(x,0,d),rowY=F.y+18;
+function leftRightDims(x,d){
+ const s=strip(),dx=x-s.x,W0=camera.at(s.x,0,0),A=camera.at(s.x,0,d),F=camera.at(x,0,d),rowY=F.y+18;
  let lines=hDim(A.x,F.x,rowY,'x');
  if(d>0&&Math.hypot(A.x-W0.x,A.y-W0.y)>=2)lines+='<path class="axis" data-dim="axis-floor" d="M'+pt(W0.x,W0.y)+'L'+pt(A.x,A.y)+'"/>';
  return {lines,labels:tagSvg((A.x+F.x)/2,rowY+13,Math.abs(dx)+' cm','x',Math.abs(dx))};
@@ -781,7 +781,7 @@ function placeDims(o){
  const del=Math.max(0,(G-outer*(W.x-edge))/CAMERA_SCALE,(G-outer*(F.x-edge))/(CAMERA_SCALE*F.k));
  const W2=camera.at(o.x+outer*del,0,0),F2=camera.at(o.x+outer*del,0,o.d);
  const inBox=y=>y>=box.top&&y<=box.bottom,from=(P,gap)=>outer>0?Math.max(P.x+gap,inBox(P.y)?box.right+4*u:-Infinity):Math.min(P.x-gap,inBox(P.y)?box.left-4*u:Infinity);
- const across=o.depthOnly?{lines:'',labels:''}:leftRightDims(o.x,o.x-s.x,o.d);
+ const across=o.depthOnly?{lines:'',labels:''}:leftRightDims(o.x,o.d);
  let lines=across.lines;
  lines+='<path class="dim ext" data-dim="d-ext" d="M'+pt(from(W,3*u),W.y)+'H'+num(W2.x+outer*6*u)+'"/><path class="dim ext" data-dim="d-ext" d="M'+pt(from(F,o.mark+2*u),F.y)+'H'+num(F2.x+outer*6*u)+'"/>';
  const len=Math.hypot(F2.x-W2.x,F2.y-W2.y);
@@ -822,12 +822,12 @@ function frameOf({cx,cy,mw,mh,w,left,top}){
 // and the handles sit on the ends of the tapes (the width ones clear of the depth handle at the
 // front-right corner). Its depth from the wall is measured to its back edge, on the
 // outer side of a frame that includes the front legs.
-function pieceTapes(p,edgeCm,{heightKey,widthKey,heightHandle,widthHandle}){
+function pieceTapes(p,edgeCm,{heightHandle,widthHandle}){
  const d=pieceFront(p),x0=p.x-p.width/2,x1=p.x+p.width/2,T0=camera.at(x0,p.height,d),T1=camera.at(x1,p.height,d),F0=camera.at(x0,0,d);
  const hx=deskHeightX(T0.x,T0.y),wy=T0.y+edgeCm*T0.k+14;
- const lines=vDim(hx,F0.y,T0.y,heightKey)+'<path class="dim leader" d="M'+pt(hx,F0.y)+'H'+num(F0.x)+'M'+pt(hx,T0.y)+'H'+num(T0.x)+'"/>'
-  +hDim(T0.x,T1.x,wy,widthKey)+'<path class="dim ext" d="M'+pt(T0.x,T0.y+edgeCm*T0.k)+'V'+num(wy+4)+'M'+pt(T1.x,T1.y+edgeCm*T1.k)+'V'+num(wy+4)+'"/>';
- const labels=tagSvg(hx-4,Math.abs(F0.y-T0.y)<2?T0.y-9:(F0.y+T0.y)/2,p.height+' cm',heightKey,p.height,'end')+tagSvg((T0.x+T1.x)/2,wy+13,p.width+' cm',widthKey,p.width);
+ const lines=vDim(hx,F0.y,T0.y,'height')+'<path class="dim leader" d="M'+pt(hx,F0.y)+'H'+num(F0.x)+'M'+pt(hx,T0.y)+'H'+num(T0.x)+'"/>'
+  +hDim(T0.x,T1.x,wy,'width')+'<path class="dim ext" d="M'+pt(T0.x,T0.y+edgeCm*T0.k)+'V'+num(wy+4)+'M'+pt(T1.x,T1.y+edgeCm*T1.k)+'V'+num(wy+4)+'"/>';
+ const labels=tagSvg(hx-4,Math.abs(F0.y-T0.y)<2?T0.y-9:(F0.y+T0.y)/2,p.height+' cm','height',p.height,'end')+tagSvg((T0.x+T1.x)/2,wy+13,p.width+' cm','width',p.width);
  const knobs=knob(heightHandle,hx,T0.y,'ns-resize','Height')+knob(widthHandle,T0.x,wy,'ew-resize','Width')+knob(widthHandle,T1.x,wy,'ew-resize','Width');
  const back=camera.at(x0,p.height,pieceBack(p)),frame={left:T0.x,right:T1.x,top:back.y-8,bottom:F0.y,x:(T0.x+T1.x)/2};
  const depth=pieceBack(p)>0?placeDims({x:p.x,d:pieceBack(p),h:0,frame,mark:0,depthOnly:true,editKey:'depth'}):{lines:'',labels:'',knob:''};
@@ -858,7 +858,7 @@ function handlesSvg(geo){
  const m=[];let knobs='',extra='',chip='',diag=null;
  const add=part=>{extra+=part.lines+part.labels;knobs+=part.knob};
  if(selected==='desk'){
-  const t=pieceTapes(deskPiece(),16,{heightKey:'height',widthKey:'width',heightHandle:'desk-h',widthHandle:'desk-w'});
+  const t=pieceTapes(deskPiece(),16,{heightHandle:'desk-h',widthHandle:'desk-w'});
   extra+=t.lines+t.labels;knobs+=t.knobs;
   add(deepDim(deskPiece(),'desk-deep'));
   chip=chipSvg(left+w/2,top-12,'Desk','',[{id:'more',label:'Desk'+' settings'}]);
@@ -875,8 +875,8 @@ function handlesSvg(geo){
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
  }else if(isCabinet(selected)){
-  const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,t=pieceTapes(c,14,{heightKey:'height',widthKey:'width',heightHandle:'cab-h',widthHandle:'cab-w'});
-  const across=leftRightDims(c.x,c.x-s.x,pieceFront(c));
+  const c=cabinetOf(selected),ct=camera.at(c.x,c.height,c.depth??0).y,t=pieceTapes(c,14,{heightHandle:'cab-h',widthHandle:'cab-w'});
+  const across=leftRightDims(c.x,pieceFront(c));
   extra+=t.lines+t.labels+across.lines+across.labels;knobs+=t.knobs;
   add(deepDim(c,'cab-deep'));
   chip=chipSvg(f.x,ct-12,CABINET.name,'',[{id:'more',label:CABINET.name+' settings'}]);
@@ -1139,20 +1139,14 @@ function lightMarkSvg(l){
  if(l.h>0){const top=camera.at(l.x,l.h,d);out+='<path class="drop-line" d="M'+top.x+' '+top.y+'V'+foot.y+'"/>'}
  return out;
 }
-function lightMarksSvg(){
- let out='<g id="light-marks" pointer-events="none">';
- for(const l of activeLamps()){
-  if(l.form==='strip')continue;
-  out+='<g class="light-mark" data-mark-for="'+l.id+'">'+(l.id===selected?lightMarkSvg(l):'')+'</g>';
- }
- return out+'</g>';
+// One overlay holds the mark of the selected light, or nothing.
+function lightMarkGroup(){
+ const l=activeLamps().find(l=>l.id===selected&&l.form!=='strip');
+ return l?'<g class="light-mark" data-mark-for="'+l.id+'">'+lightMarkSvg(l)+'</g>':'';
 }
-// A press selects without drawing the scene again: the marks move to the pressed light here.
-function moveLightMark(){
- const stage=$('#stage');stage.querySelectorAll('.floor-mark,.drop-line').forEach(n=>n.remove());
- const l=lamps.find(l=>l.id===selected&&l.enabled!==false&&l.form!=='strip'),mark=l&&stage.querySelector('.light-mark[data-mark-for="'+l.id+'"]');
- if(mark)mark.insertAdjacentHTML('afterbegin',lightMarkSvg(l));
-}
+function lightMarksSvg(){return '<g id="light-marks" pointer-events="none">'+lightMarkGroup()+'</g>'}
+// A press selects without drawing the scene again: the mark moves to the pressed light here.
+function moveLightMark(){const overlay=$('#stage').querySelector('#light-marks');if(overlay)overlay.innerHTML=lightMarkGroup()}
 // X-ray: a light that furniture hides, even partly, is drawn again over that furniture,
 // clipped to its shapes, see-through and outlined in its own colour. What hides a light is
 // read from the drawing: the shapes of the furniture drawn after it (sceneItems) that cover
@@ -1330,7 +1324,7 @@ function sceneGeometry(){
 
 // ------------------------------------------------------------ render --
 let focusState=new Map(),skipClick=false,menuOpen=false;
-function focusKey(n){return n.dataset.lamp||n.dataset.ghost||n.dataset.washFor||n.dataset.markFor||n.dataset.select}
+function focusKey(n){return n.dataset.lamp||n.dataset.ghost||n.dataset.washFor||n.dataset.select}
 function applyFocus(){
  const on=!!selected,keep=new Set([selected]);
  if(cal?.mode==='test')keep.add(cal.reference);
@@ -1339,7 +1333,7 @@ function applyFocus(){
  if(selected==='monitor'&&mode==='sync')lamps.forEach(l=>{if(!l.unbound&&l.enabled!==false&&!lampDark(l)&&syncSummary(l).active)keep.add(l.id)});
  // The strip wraps the monitor, so a chosen strip keeps it.
  if(selected&&selected===wrapOf(lamps)?.id)keep.add('monitor');
- const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.light-mark,.desk-group,.desk-back,.cabinet-group,.monitor-group,.box-group');
+ const next=new Map(),changed=[],nodes=$('#stage').querySelectorAll('.lamp,.desk-group,.desk-back,.cabinet-group,.monitor-group,.box-group');
  nodes.forEach(n=>{
   const key=focusKey(n),want=on&&!keep.has(key)?.22:1,was=focusState.has(key)?focusState.get(key):want;
   next.set(key,want);n.style.transition='none';n.style.opacity=was;if(was!==want)changed.push([n,want]);
@@ -1403,7 +1397,8 @@ const touches=new Map();
 // The whole room: the wall to the ceiling, the floor to the room's front across its width and
 // both side walls, and every object as drawn (a piece can reach past a side wall, its handles
 // with it), with a margin, widened to the stage's shape so that 1x fills the stage. A view never
-// leaves it, so every handle can be panned to. It holds still while something is dragged.
+// leaves it, so every handle can be panned to. It holds still while something is dragged: a
+// press takes it before the first move changes any geometry.
 function sceneCorners(){
  const pts=[];
  for(const p of [deskPiece(),...(environment.cabinets??[])].filter(Boolean))for(const side of [-1,1])for(const d of [pieceBack(p),pieceFront(p)])for(const h of [0,p.height])pts.push(camera.at(p.x+side*p.width/2,h,d));
@@ -1705,7 +1700,7 @@ function dragHandle(kind,p){
  else if(kind==='desk-w')keepRiders(deskPiece,()=>environment.width=clamp(Math.round(halfWidth(environment.deskX??0,pieceFront(deskPiece()))/5)*5,80,240));
  else if(kind==='desk-h'){const prev=environment.height;keepRiders(deskPiece,()=>environment.height=clamp(Math.round(heightAt(pieceFront(deskPiece()))/5)*5,50,120));if(environment.height!==prev&&environment.display){s.h+=environment.height-prev;clampFixture(s)}}
  else if(kind==='desk-deep'&&environment.desk)keepRiders(deskPiece,()=>environment.deskDeep=deepFor(deskPiece(),onTop(environment.height)-(environment.deskDepth??0)));
- else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();clampFixture(s);seatFollow(follow)}
+ else if(kind==='mon-size'){const g=sceneGeometry(),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),19,55);const follow=seatStart();clampScreen(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
  else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
 
@@ -2703,6 +2698,23 @@ function mergeLayouts(base,local,remote){
   field(target,'syncRole',previous.syncRole!=='sync'?previous.syncRole:undefined,current.syncRole!=='sync'?current.syncRole:undefined);
   for(const key of ['x','height','depth'])field(target.positionCm,key,previous.positionCm[key],current.positionCm[key]);
  }
+ // A display that stands on the same piece in the base and on both sides moves with it like a
+ // light that rides one: its place relative to the piece merges like a field, it stays on the
+ // merged piece, and the seat and the strip that wraps it follow the display's resulting move.
+ if(result.screen?.on&&result.screen.positionCm){
+  const id=result.screen.on,piece=result.furniture.find(p=>p.id===id),layouts=[base,local,theirs];
+  const pieces=layouts.map(l=>l.furniture.find(q=>q.id===id));
+  if(piece&&pieces.every(q=>q&&Number.isFinite(q.depth))&&layouts.every(l=>l.screen?.on===id&&Number.isFinite(l.screen.positionCm?.depth))&&Number.isFinite(piece.depth)){
+   const pos=result.screen.positionCm,was={x:pos.x,depth:pos.depth},reach=Math.floor(piece.width/2/STEP)*STEP;
+   const offset=(axis,at)=>{const [b,l,r]=layouts.map((layout,i)=>layout.screen.positionCm[axis]-at(pieces[i]));return b===l?r:l};
+   pos.x=clamp(piece.x+clamp(offset('x',q=>q.x),-reach,reach),DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);
+   pos.depth=ontoPiece(piece.depth+offset('depth',pieceBack),piece);
+   const dx=pos.x-was.x,dd=pos.depth-was.depth;
+   if(result.seat){result.seat.x=clamp(result.seat.x+dx,DESK_CENTER-X_LIMIT,DESK_CENTER+X_LIMIT);result.seat.depth=clamp(result.seat.depth+dd,0,ROOM_DEPTH)}
+   const row=result.devices.find(d=>d.id===MONITOR)?.positionCm;
+   if(row){if(row.x===was.x)row.x=pos.x;if(row.depth===was.depth)row.depth=pos.depth}
+  }
+ }
  // A light that rides a piece in the base and on both sides moves with the piece: its place
  // relative to the piece merges like a field, and it stays on the merged piece. So a piece
  // edit here and a piece move there do not leave the light behind.
@@ -3017,13 +3029,13 @@ stage.addEventListener('pointerdown',e=>{
  // The lamp card stays open until its chip or Esc closes it: a stray click must not lose
  // a setting. Another lamp takes the card over, except during a calibration.
  if(menuOpen&&!grip&&!keepsCard(e)){e.preventDefault();skipClick=true;if(!lampIdOf(e.target)&&!e.target.closest('[data-select]'))startPan(e,false);return}
- if(grip){e.preventDefault();skipClick=true;drag={handle:grip.dataset.handle,before:snapshot(),moved:false};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);return}
+ if(grip){e.preventDefault();skipClick=true;drag={handle:grip.dataset.handle,before:snapshot(),moved:false};roomBox();$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);return}
  const node=e.target.closest(LAMP_NODES)||e.target.closest('[data-select="monitor"],[data-select="box"],[data-select="desk"],.cabinet-group');
  if(!node){if(e.target.closest('[data-select]'))return;startPan(e,true);return}
  const card=boxCard==='info';
- selected=node.dataset.select||pressedLamp(e);
+ selected=node.dataset.select||press.lamp;
  const l=movableFixture();if(!l)return;
- drag={start:point(e),...dragFrame(l),x:l.x,d:depthOf(l),h:l.h,before:snapshot(),moved:false,card};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);renderInspector();renderList();
+ drag={start:point(e),...dragFrame(l),x:l.x,d:depthOf(l),h:l.h,before:snapshot(),moved:false,card};roomBox();$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);renderInspector();renderList();
  stage.querySelectorAll('[data-lamp],[data-ghost],[data-select="monitor"],[data-select="box"],[data-select="desk"],.cabinet-group').forEach(n=>n.classList.toggle('chosen',(n.dataset.lamp||n.dataset.ghost)===selected||n.dataset.select===selected));
  moveLightMark();
 });
