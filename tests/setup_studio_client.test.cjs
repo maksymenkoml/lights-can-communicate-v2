@@ -3511,6 +3511,23 @@ test('a merge of unrelated edits leaves a display and its seat where they were s
  assert.deepEqual([merged.seat.x,merged.seat.depth],[190,200]);
 });
 
+test('changing only the desk width keeps a display and seat that stand off its footprint',async()=>{
+ const app=await harness();await app.advance(100);
+ // Studio and the server accept a display 30 cm in front of a desk that spans 10 to 90 cm.
+ app.run('environment.deskDepth=10;environment.deskDeep=80;strip().d=120;strip().x=70;environment.seat.d=200;environment.seat.x=70;render()');
+ const place=()=>json(app,'[strip().x,strip().d,environment.seat.x,environment.seat.d]');
+ assert.deepEqual(place(),[70,120,70,200]);
+ app.run('select("desk");changeField("width",100)');
+ assert.deepEqual(place(),[70,120,70,200],'a typed width leaves them');
+ const k=app.stage.querySelector('[data-handle="desk-w"]'),kn=knobAt(k);
+ app.dispatch(k,'pointerdown',{clientX:kn.x,clientY:kn.y});
+ app.dispatch(app.stage,'pointermove',{clientX:kn.x-20,clientY:kn.y});app.dispatch(app.stage,'pointerup');
+ assert.deepEqual(place(),[70,120,70,200],'so does the width handle');
+ // Moving the back edge or changing the depth still brings the display onto the desk.
+ app.run('changeField("deep",40)');
+ assert.deepEqual(json(app,'[strip().d,environment.seat.d]'),[50,130],'a shallower desk cuts the display to its front, the seat follows');
+});
+
 test('a desk added under a display seats the display on it, depth included',async()=>{
  const app=await harness();await app.advance(100);
  app.run('removeFurniture("desk");strip().d=0;render()');

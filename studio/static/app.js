@@ -149,10 +149,7 @@ const rowShape=row=>['govee-left','govee-right'].includes(row.id)?'floor':['play
 // other light is 30 cm from the wall.
 function defaultRowDepth(row,furniture,screenDepth){
  if(row.id===MONITOR&&screenDepth!==undefined)return screenDepth;
- const shape=rowShape(row);
- if(shape==='bar'||shape==='table')for(const piece of furniture)
-  if(Math.abs(row.positionCm.x-piece.x)<=piece.width/2&&(shape==='bar'||row.positionCm.height===piece.height))return clampToPiece(piece.depth+DEPTH_DEFAULTS.onPiece,piece);
- return DEPTH_DEFAULTS.free;
+ return placedDepth(rowShape(row),{x:row.positionCm.x,h:row.positionCm.height},furniture);
 }
 // A layout of any version as version 9. An older one gets the depths the server would give it.
 function currentLayout(data){
@@ -317,7 +314,7 @@ function surfaceBelow(x,d,h){return Math.max(0,...[deskPiece(),...(environment.c
 function ridersOf(get){
  const p0=get();if(!p0)return {list:[]};
  const on=l=>l.form==='table'?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
- return {x0:p0.x,d0:pieceBack(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:l.form==='table'})),
+ return {x0:p0.x,d0:pieceBack(p0),front0:pieceFront(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:l.form==='table'})),
   screen:desk&&environment.display?{x:strip().x,d:strip().d??0}:null,box:desk&&environment.box?{x:environment.box.x}:null,follow:desk?seatStart():null};
 }
 // The seat keeps its place relative to the screen: where the screen and the seat stood when an
@@ -330,12 +327,15 @@ function seatFollow(start){
 }
 function seatRiders(get,start){
  const p=get(),dx=p?p.x-start.x0:0,dd=p?pieceBack(p)-start.d0:0;
+ // A depth is brought onto the piece only when its back edge or its front edge moved: a
+ // width or height edit leaves a rider that stands off the footprint where it was saved.
+ const along=p&&(dd!==0||pieceFront(p)!==start.front0),onto=d=>along?ontoPiece(d+dd,p):d;
  for(const r of start.list){
   const l=lamps.find(l=>l.id===r.id);if(!l)continue;
-  l.x=r.x+dx;clampX(l);l.d=p?ontoPiece(r.d+dd,p):r.d;
+  l.x=r.x+dx;clampX(l);l.d=p?onto(r.d):r.d;
   if(r.table)l.h=covers(p,l.x,l.d)?p.height:surfaceBelow(l.x,l.d,r.h);
  }
- if(p&&start.screen){const s=strip();s.x=start.screen.x+dx;s.d=ontoPiece(start.screen.d+dd,p);clampFixture(s)}
+ if(p&&start.screen){const s=strip();s.x=start.screen.x+dx;s.d=onto(start.screen.d);clampFixture(s)}
  if(p&&start.box&&environment.box)environment.box.x=clampBoxX(start.box.x+dx);
  if(p&&start.screen)seatFollow(start.follow);
 }
@@ -1041,9 +1041,9 @@ function sceneItems(){
  if(environment.display)items.push({key:drawDepth(s.x,s.d??0,s.h),d:s.d??0,svg:()=>displaySvg(g)+(mode==='sync'?syncScreenSvg(g):sceneScreenSvg(g)),cover:()=>displayCover(g)});
  if(syncHere())items.push({key:drawDepth(boxX(),boxDepth(),deskTop()),d:boxDepth(),svg:syncBoxSvg,cover:boxCover});
  for(const l of activeLamps())items.push({key:drawDepth(l.x,l.d||0,l.h),d:l.d||0,lamp:l.id,svg:()=>lampSvg(l)});
- return items.map((item,i)=>({...item,i})).sort((a,b)=>a.key-b.key||!!b.piece-!!a.piece||a.d-b.d||a.i-b.i);
+ // The sort is stable: items of the same key, piece priority and depth keep their order.
+ return items.sort((a,b)=>a.key-b.key||!!b.piece-!!a.piece||a.d-b.d);
 }
-function sceneObjectsSvg(items=sceneItems()){return items.map(item=>item.svg()).join('')}
 // Screen shapes for the X-ray: a wall-units rectangle drawn at depth d (as camera.depth moves
 // it) and a polygon of room places.
 function wallCover(d,{x,y,w,h}){const k=camera.scale(d),p=(px,py)=>[num(k*px+CAMERA_X*(1-k)),num(k*py+HORIZON_Y*(1-k))];return [p(x,y),p(x+w,y),p(x+w,y+h),p(x,y+h)]}
@@ -1176,7 +1176,7 @@ function occlusion(l,items=sceneItems()){
 // The ghost is the light's own drawing without its wall light, glow and ids (the gradients stay
 // with the light, so live colours reach both), and it is pressed and dragged like the light.
 // It sits over the objects, under the marks and labels.
-function layerGhosts(items=sceneItems()){
+function layerGhosts(items){
  const stage=$('#stage'),NS='http://www.w3.org/2000/svg';
  stage.querySelector('#xray')?.remove();
  const layer=document.createElementNS(NS,'g');layer.id='xray';
@@ -1359,7 +1359,7 @@ function renderBaseScene(){
  out+=roomWallSvg()+'<path class="desk-axis" d="M500 120V740"/>';if(selected&&Math.abs(g.ax-500)>1)out+='<path class="axis" d="M'+g.ax+' 170V740"/>';
  // One drawing order for the objects and their X-ray ghosts.
  const items=sceneItems();
- out+=syncVisibilitySvg()+roomFloorSvg()+sceneObjectsSvg(items)+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
+ out+=syncVisibilitySvg()+roomFloorSvg()+items.map(item=>item.svg()).join('')+lightMarksSvg()+(mode==='sync'?syncLinksSvg(g):'')+handlesSvg(g);
  $('#stage').innerHTML=out;layerGhosts(items);applyFocus();
 }
 const RAY_MS=280;
@@ -1453,7 +1453,7 @@ function releaseView(){viewKept=false;viewRun=null}
 // A new view is drawn at once; labels are drawn again at their type size on the next frame
 // (within 0.1 %, so a zoom never leaves them a little off).
 function setView(v,now=false){
- viewKept=true;stageView=clampView(v);updateStageViewport();
+ viewKept=true;stageView=v;updateStageViewport();
  const relabel=()=>{viewFrame=0;rescaleLabels(.001);placeOpenMenu()};
  if(now)relabel();else if(!viewFrame)viewFrame=requestAnimationFrame(relabel);
 }
@@ -1567,7 +1567,8 @@ function layerWashes(){
  const glows=document.createElementNS(NS,'g');glows.id='lens-glow';glows.setAttribute('pointer-events','none');floor.after(glows);
  stage.querySelectorAll('.lamp[data-lamp]').forEach(n=>{
   const lit=n.querySelector('[data-beam]'),wash=lit?.querySelector(':scope > g[data-sync-power]'),l=lamps.find(l=>l.id===n.dataset.lamp);if(!wash||!l)return;
-  const tint=g=>{g.style.setProperty('--beam',lit.style.getPropertyValue('--beam'));g.style.setProperty('--wash-boost',lit.style.getPropertyValue('--wash-boost'));g.style.opacity=n.style.opacity};
+  // The colours come from paintWash; a copy starts with its light's opacity only.
+  const tint=g=>{g.style.opacity=n.style.opacity};
   const w=document.createElementNS(NS,'g');w.setAttribute('class','lamp lamp-wash');w.dataset.washFor=n.dataset.lamp;tint(w);
   wash.removeAttribute('data-sync-power');w.append(wash);
   const lens=lit.querySelector(':scope > g[data-sync-power]'),blooms=lens?[...lens.querySelectorAll('.render-bloom')]:[];
@@ -2592,9 +2593,11 @@ function paintPlacementGhost(position){
 }
 // A newly placed light gets the depth the server gives a migrated one: a bar over a piece or
 // a table lamp on its top stands 20 cm in front of the piece's back edge, else 30 cm from the wall.
-function placedDepth(shape,position,env=environment){
+// The depth a light gets without one: on a piece it stands on (a Play at any height, a table
+// light on its top), 20 cm in front of the piece's back edge; otherwise 30 cm.
+function placedDepth(shape,position,furniture=[deskPiece(),...(environment.cabinets??[])].filter(Boolean)){
  if(shape==='bar'||shape==='table'){
-  const piece=[deskPiece(env),...(env.cabinets??[])].find(p=>p&&Math.abs(position.x-p.x)<=p.width/2&&(shape==='bar'||position.h===p.height));
+  const piece=furniture.find(p=>Math.abs(position.x-p.x)<=p.width/2&&(shape==='bar'||position.h===p.height));
   if(piece)return clampToPiece(piece.depth+DEPTH_DEFAULTS.onPiece,piece);
  }
  return DEPTH_DEFAULTS.free;
