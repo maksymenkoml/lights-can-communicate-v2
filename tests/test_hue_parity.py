@@ -68,6 +68,7 @@ def replay(fixture, capture=None, enforce=None, files=None):
             if data is FOLDER:
                 (state / name).mkdir()
             else:
+                (state / name).parent.mkdir(parents=True, exist_ok=True)
                 (state / name).write_text(json.dumps(data))
         result = Path(directory) / "result.json"
         process = subprocess.run(
@@ -535,6 +536,93 @@ class ResourceIntegrityTests(unittest.TestCase):
                          [to_hue(studio["x"], studio["height"], studio["depth"])])
         self.assertEqual(shown["<entertainment:/lights/6>"],
                          [to_hue(right["x"] + 30, right["height"], right["depth"] + 15)])
+
+    def test_a_failed_lookup_does_not_reset_what_the_app_knows(self):
+        # The app read the area, Light Studio moved play-left, the app looked up an
+        # area that does not exist (the bridge answers from its typed listing, which
+        # serializes the desk area without returning it), and the app then sends a move
+        # of play-right with play-left where it read it: Studio's move stays.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in validate_layout(version_seven())["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        missing = {"request": {"method": "GET", "headers": self.KEY, "path": (
+            "/clip/v2/resource/entertainment_configuration/"
+            "00000000-0000-4000-8000-000000000000")}}
+        read = self.shown_locations(self.flow("lookup-read", [get], files)[0])
+        left = rows["play-left"]["positionCm"]
+        studio = {**left, "x": left["x"] - 20}
+        sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+        for position in sent["<entertainment:/lights/6>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        _, lookup, kept, after = self.flow("lookup-failed", [
+            get, {"studio": {"play-left": studio}}, missing, put, get], files)
+        self.assertNotIn("<entertainment:/lights/4>", json.dumps(lookup["body"]))
+        self.assertEqual(kept["status"], 200)
+        self.assertEqual(self.shown_locations(after)["<entertainment:/lights/4>"],
+                         [to_hue(studio["x"], studio["height"], studio["depth"])])
+
+    def test_the_monitor_strip_in_a_room_without_a_screen_moves_with_the_app(self):
+        # A room without a screen keeps the strip at its own place, and the app shows
+        # it there: a move in the app is a move of its row.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
+        from rooms import FIRST_ROOM, ROOMS_VERSION
+        from test_desk_layout import version_seven
+
+        layout = validate_layout(version_seven())
+        layout.pop("screen")
+        layout.pop("seat")
+        files = {"rooms.json": {"version": ROOMS_VERSION, "rooms": [FIRST_ROOM],
+                                "lights": {}, "sync": None, "default": FIRST_ROOM},
+                 f"rooms/{FIRST_ROOM}.json": layout}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        strip = "<entertainment:/lights/3>"
+        read = self.shown_locations(self.flow("strip-read", [get], files)[0])
+        sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+        for position in sent[strip]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        kept, after = self.flow("strip-moves", [get, put, get], files)[1:]
+        self.assertEqual(kept["status"], 200)
+        for old, new in zip(read[strip], self.shown_locations(after)[strip]):
+            self.assertAlmostEqual(new["x"], old["x"] + 0.1, places=5)
+
+    def test_a_partial_update_keeps_the_pending_movement_of_another_light(self):
+        # The app moves play-left 2 cm (below the grid step: nothing saved), then
+        # sends only play-right, which saves the room, then moves play-left 2 cm more:
+        # the 4 cm in all make one step.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from desk_layout import validate_layout
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in validate_layout(version_seven())["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("partial-read", [get], files)[0])
+        left_id, right_id = "<entertainment:/lights/4>", "<entertainment:/lights/6>"
+
+        def put(shifts):
+            sent = {rid: [dict(p, x=p["x"] + dx) for p in read[rid]]
+                    for rid, dx in shifts.items()}
+            return {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                                "body": self.placement_body(sent)}}
+
+        steps = self.flow("partial-moves", [
+            get, put({left_id: 2 / 300}), put({right_id: 30 / 300}),
+            put({left_id: 4 / 300}), get], files)
+        self.assertEqual([step["status"] for step in steps[1:4]], [200, 200, 200])
+        left = rows["play-left"]["positionCm"]
+        self.assertEqual(self.shown_locations(steps[4])[left_id],
+                         [to_hue(left["x"] + 5, left["height"], left["depth"])])
 
     def test_a_placement_that_cannot_be_saved_moves_no_light(self):
         sys.path.insert(0, str(ROOT / "bridge"))

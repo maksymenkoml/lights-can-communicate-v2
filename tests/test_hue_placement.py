@@ -159,7 +159,7 @@ class ShownTests(unittest.TestCase):
         self.assertEqual(hue_placement.shown(PLAY, None, False, 1),
                          [hue_placement.to_hue(60, 100, 20)])
         before = hue_placement.shown(PLAY, None, False, 1)
-        self.assertEqual(hue_placement.moved(PLAY, hue_placement.baseline(before),
+        self.assertEqual(hue_placement.moved(PLAY, None, hue_placement.baseline(before),
                                            moved_by(before, dy=-0.1))[0],
                          {"x": 60, "height": 100, "depth": 35})
 
@@ -189,7 +189,7 @@ class MovedTests(unittest.TestCase):
     def check(self, row, gradient, zones, screen=SCREEN, **move):
         shown = hue_placement.shown(row, screen, gradient=gradient, zones=zones)
         return hue_placement.moved(
-            row, hue_placement.baseline(shown), moved_by(shown, **move))[0]
+            row, screen, hue_placement.baseline(shown), moved_by(shown, **move))[0]
 
     def test_an_echo_of_the_shown_placement_moves_nothing(self):
         self.assertIsNone(self.check(PLAY, False, 1))
@@ -228,12 +228,17 @@ class MovedTests(unittest.TestCase):
         top = {**GOVEE, "positionCm": {"x": 400, "height": 300, "depth": 30}}
         shown = hue_placement.shown(top, SCREEN, gradient=True, zones=3)
         read = hue_placement.baseline(shown)
-        self.assertIsNone(hue_placement.moved(top, read, shown)[0])
-        self.assertEqual(hue_placement.moved(top, read, moved_by(shown, dx=-0.1, dz=-0.2))[0],
+        self.assertIsNone(hue_placement.moved(top, SCREEN, read, shown)[0])
+        down = moved_by(shown, dx=-0.1, dz=-0.2)
+        self.assertEqual(hue_placement.moved(top, SCREEN, read, down)[0],
                          {"x": 370, "height": 270, "depth": 30})
 
     def test_the_monitor_strip_follows_the_screen_not_the_app(self):
         self.assertIsNone(self.check(MONITOR, True, 9, dx=0.3))
+
+    def test_the_strip_of_a_room_without_a_screen_moves_like_any_light(self):
+        self.assertEqual(self.check(MONITOR, True, 9, screen=None, dx=0.1),
+                         {"x": 130, "height": 120, "depth": 45})
 
     def test_the_strip_ignores_a_depth_move(self):
         self.assertIsNone(self.check(MONITOR, True, 9, dy=-0.3))
@@ -253,7 +258,7 @@ class App:
         the row's new place, or None."""
         after = positions or moved_by(self.sent, **move)
         position, self.remainder, self.baseline = hue_placement.moved(
-            self.row, self.baseline, after, self.remainder)
+            self.row, SCREEN, self.baseline, after, self.remainder)
         self.sent = after
         if position is not None:
             self.studio(**position)

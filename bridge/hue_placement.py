@@ -58,11 +58,17 @@ def on_screen(row):
     return geometry_for(row)["kind"] == "screen"
 
 
+def follows_screen(row, screen):
+    """True for the monitor strip of a room with a screen: it shows along the screen.
+    Without a screen it stands at its own place like any light."""
+    return on_screen(row) and screen is not None
+
+
 def _places(row, screen, gradient, zones):
     """The (x, height, depth) places a light shows at: the monitor strip from the
     screen's left to its right edge at its middle and depth, a gradient light by its
     first and last zone, any other light at its zone."""
-    if on_screen(row) and screen is not None:
+    if follows_screen(row, screen):
         center = screen["positionCm"]
         half = screen_size({"screen": screen})[0] / 2
         return [(center["x"] - half, center["height"], center["depth"]),
@@ -101,12 +107,13 @@ def baseline(positions):
     return {axis: middle for (axis, _), middle in zip(AXIS_RANGES, _middle(positions))}
 
 
-def moved(row, before, after, remainder=None):
+def moved(row, screen, before, after, remainder=None):
     """``(position, remainder, baseline)`` for a light the app moved from the
     ``baseline`` ``before`` to the positions ``after``.
 
     ``position`` is the row's new ``positionCm``, or None when it stays: an echo, a
-    move below the grid step, or the monitor strip, which follows the screen.
+    move below the grid step, or the monitor strip of a room with a screen, which
+    follows the screen (``screen`` is the room's, or None).
     ``remainder`` is what the grid step left of the move on each axis, ``{axis: (at,
     left)}``: ``left`` centimeters (at most half a step), which the next update adds to
     its own move while the row still holds the coordinate ``at`` on that axis. An update
@@ -118,7 +125,7 @@ def moved(row, before, after, remainder=None):
     moves of such an axis add up against that value until they pass ``SAME_CM``. A
     baseline holds the middle of the positions, so a change of their number alone moves
     nothing."""
-    if on_screen(row):
+    if follows_screen(row, screen):
         return None, dict(remainder or {}), baseline(after)
     remainder, kept = dict(remainder or {}), dict(before)
     position = row["positionCm"]

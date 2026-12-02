@@ -425,7 +425,8 @@ if include_entertainment:
             result["channels"].sort(key=lambda channel: channel["channel_id"])
             result["locations"] = {"service_locations": locations}
             if seen is not None:
-                desk_seen[reader] = seen
+                # Kept only if the answer sent holds the desk area (see keep_desk_read).
+                g.desk_read = (reader, seen, result["id"])
         return result
 
     EntertainmentConfiguration.EntertainmentConfiguration.getV2Api = desk_area_api
@@ -1227,7 +1228,8 @@ def desk_moves(placement, seen):
     current place. ``known`` is ``{light: (baseline, remainder)}``, what the app knows
     next: where it puts the light (see hue_placement.baseline), which its next update is
     measured from, and the part of its moves the grid step left, which the next update
-    adds to its own. ``seen`` adds the generation of the light's room layout the
+    adds to its own. A light the update leaves out keeps its remainder while it is valid.
+    ``seen`` adds the generation of the light's room layout the
     remainder was left in (see desk_generation), or None without a remainder: the
     remainder, under half a grid step, ends when anyone else has saved that layout
     since, which includes a light moved away and back. A light without a row, or on
@@ -1243,11 +1245,16 @@ def desk_moves(placement, seen):
         if remainder and generation != desk_generation(slot):
             remainder = {}
         position, remainder, baseline = hue_placement.moved(
-            found[0], before, positions, remainder)
+            found[0], found[1], before, positions, remainder)
         known[slot] = (baseline, remainder)
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position
+    # A light this update leaves out keeps its pending remainder, if no one else has
+    # saved its room since: the save of this update would otherwise end it.
+    for slot, (baseline, remainder, generation) in seen.items():
+        if slot not in placement and remainder and generation == desk_generation(slot):
+            known[slot] = (baseline, remainder)
     return changes, known
 
 
@@ -1259,6 +1266,23 @@ def move_desk_rows(changes):
             if row["id"] in rows:
                 row["positionCm"] = rows[row["id"]]
         layout_store.save(room, layout)
+
+
+@app.after_request
+def keep_desk_read(response):
+    """What the app reads is what it knows: kept only when the answer holds the desk
+    area (a lookup of another area is answered from the listing, which serializes it
+    without sending it). Registered before ``find_listed_resource``, so it sees the
+    final answer."""
+    read = g.pop("desk_read", None)
+    if read is None or response.status_code != 200 or response.is_streamed:
+        return response
+    answer = response.get_json(silent=True)
+    data = answer.get("data") if isinstance(answer, dict) else None
+    if isinstance(data, list) and any(
+            isinstance(item, dict) and item.get("id") == read[2] for item in data):
+        desk_seen[read[0]] = read[1]
+    return response
 
 
 @app.after_request
