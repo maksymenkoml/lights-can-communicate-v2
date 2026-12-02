@@ -114,7 +114,7 @@ How depth affects Sync:
 - Height: a vertical handle on the selected light (5 cm steps).
 - Dimension lines, numbers only:
   - left-right: from the dashed axis through the screen centre to the light, along
-    the wall base;
+    the floor at the light's depth;
   - depth: from the wall base to the light's place on the floor, as an offset dimension
     beside the light with extension lines, never over the light, its base, the
     handle or the selection box;
@@ -127,9 +127,13 @@ How depth affects Sync:
   and left-right numbers. Owner decision 2026-12-01.
 - The monitor strip follows the screen; selecting it shows "Follows the monitor".
 - Furniture: drag moves `x`/`depth`; width, height and `deep` have handles.
-- Floor marks: only the selected light shows its dashed ring on the floor (it stays
-  while the light is dragged); the line down from a raised light stays for every
-  light. Owner decision 2026-12-01.
+- Floor marks: only the selected light shows its dashed ring on the floor and, when
+  raised, its line down to it (both stay while it is dragged). Unselected lights draw
+  neither. Owner decision 2026-12-01.
+- Every tape measure of a light is anchored at its floor point, the foot of its drop
+  line: left-right runs on the floor at the light's depth from the screen axis there
+  (a short dashed axis segment carries the axis from the wall base to that depth) to
+  the floor point; depth from the wall base to it; height up from it.
 - The seat is not an object of the editor (see Model): nothing to select, drag or
   measure; it follows the screen.
 

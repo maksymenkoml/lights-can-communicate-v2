@@ -765,17 +765,22 @@ const pt=(x,y)=>num(x)+' '+num(y);
 function placeDims(o){
  const u=labelUnit,s=strip(),dx=o.x-s.x,outer=dx>=0?1:-1,f=o.frame,box={left:f.left-6*u,right:f.right+6*u,top:f.top-6*u,bottom:f.bottom+6*u},edge=outer>0?box.right:box.left;
  const W=camera.at(o.x,0,0),F=camera.at(o.x,0,o.d),G=22*u;
+ // The left-right tape lies in the floor plane at the object's depth, from the screen axis there
+ // to the object's floor point (the foot of its drop line), a little below it like at the wall.
+ const W0=camera.at(s.x,0,0),A=camera.at(s.x,0,o.d),rowY=F.y+18;
  const del=Math.max(0,(G-outer*(W.x-edge))/CAMERA_SCALE,(G-outer*(F.x-edge))/(CAMERA_SCALE*F.k));
  const W2=camera.at(o.x+outer*del,0,0),F2=camera.at(o.x+outer*del,0,o.d);
  const inBox=y=>y>=box.top&&y<=box.bottom,from=(P,gap)=>outer>0?Math.max(P.x+gap,inBox(P.y)?box.right+4*u:-Infinity):Math.min(P.x-gap,inBox(P.y)?box.left-4*u:Infinity);
- let lines=o.depthOnly?'':hDim(o.axis,W.x,758,'x');
+ let lines=o.depthOnly?'':hDim(A.x,F.x,rowY,'x');
+ // Away from the wall the screen axis is carried onto the floor as far as that depth.
+ if(!o.depthOnly&&o.d>0&&Math.hypot(A.x-W0.x,A.y-W0.y)>=2)lines+='<path class="axis" data-dim="axis-floor" d="M'+pt(W0.x,W0.y)+'L'+pt(A.x,A.y)+'"/>';
  lines+='<path class="dim ext" data-dim="d-ext" d="M'+pt(from(W,3*u),W.y)+'H'+num(W2.x+outer*6*u)+'"/><path class="dim ext" data-dim="d-ext" d="M'+pt(from(F,o.mark+2*u),F.y)+'H'+num(F2.x+outer*6*u)+'"/>';
  const len=Math.hypot(F2.x-W2.x,F2.y-W2.y);
  if(len>=2){
   const nx=-(F2.y-W2.y)/len*5*u,ny=(F2.x-W2.x)/len*5*u;
   lines+='<path class="dim" data-dim="d" d="M'+pt(W2.x,W2.y)+'L'+pt(F2.x,F2.y)+'"/><path class="dim" data-dim="d-tick" d="M'+pt(W2.x-nx,W2.y-ny)+'L'+pt(W2.x+nx,W2.y+ny)+'M'+pt(F2.x-nx,F2.y-ny)+'L'+pt(F2.x+nx,F2.y+ny)+'"/>';
  }
- let labels=o.depthOnly?'':tagSvg((o.axis+W.x)/2,771,Math.abs(dx)+' cm','x',Math.abs(dx));
+ let labels=o.depthOnly?'':tagSvg((A.x+F.x)/2,rowY+13,Math.abs(dx)+' cm','x',Math.abs(dx));
  const depthText=o.d+' cm';
  if(F2.y-W2.y>=34*u)labels+=tagSvg((W2.x+F2.x)/2+outer*9*u,(W2.y+F2.y)/2,depthText,'d',o.d,outer>0?'start':'end');
  else{
@@ -1101,29 +1106,28 @@ function syncBoxSvg(){
   +'<rect class="box-led" x="'+(bx-10)+'" y="'+(y+h-3.6)+'" width="20" height="1.6" rx=".8"/>'
   +'<rect class="furniture-select" x="'+(x-4)+'" y="'+(y-4)+'" width="'+(w+8)+'" height="'+(h+8)+'" rx="5"/></g>';
 }
-// What is drawn under each light, over the objects: a line down to the floor for a light above
-// it and, for the selected light only, a dashed ring where it stands on the floor.
+// What is drawn under the selected light, over the objects: its place on the floor (a dashed
+// ring) and, for a light above the floor, a line down to it. Other lights draw neither.
 const lightRadius=l=>l.form==='floor'?12:l.form==='table'?10:14;
-function floorRingSvg(l){
+function lightMarkSvg(l){
  const d=l.d||0,foot=camera.at(l.x,0,d),r=camera.floorRadii(lightRadius(l),d);
- return '<ellipse class="floor-mark" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(r.rx)+'" ry="'+num(r.ry)+'"/>';
+ let out='<ellipse class="floor-mark" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(r.rx)+'" ry="'+num(r.ry)+'"/>';
+ if(l.h>0){const top=camera.at(l.x,l.h,d);out+='<path class="drop-line" d="M'+top.x+' '+top.y+'V'+foot.y+'"/>'}
+ return out;
 }
 function lightMarksSvg(){
  let out='<g id="light-marks" pointer-events="none">';
  for(const l of activeLamps()){
   if(l.form==='strip')continue;
-  const d=l.d||0,foot=camera.at(l.x,0,d);
-  out+='<g class="light-mark" data-mark-for="'+l.id+'">'+(l.id===selected?floorRingSvg(l):'');
-  if(l.h>0){const top=camera.at(l.x,l.h,d);out+='<path class="drop-line" d="M'+top.x+' '+top.y+'V'+foot.y+'"/>'}
-  out+='</g>';
+  out+='<g class="light-mark" data-mark-for="'+l.id+'">'+(l.id===selected?lightMarkSvg(l):'')+'</g>';
  }
  return out+'</g>';
 }
-// A press selects without drawing the scene again: the ring moves to the pressed light here.
-function moveFloorRing(){
- const stage=$('#stage');stage.querySelectorAll('.floor-mark').forEach(n=>n.remove());
+// A press selects without drawing the scene again: the marks move to the pressed light here.
+function moveLightMark(){
+ const stage=$('#stage');stage.querySelectorAll('.floor-mark,.drop-line').forEach(n=>n.remove());
  const l=lamps.find(l=>l.id===selected&&l.enabled!==false&&l.form!=='strip'),mark=l&&stage.querySelector('.light-mark[data-mark-for="'+l.id+'"]');
- if(mark)mark.insertAdjacentHTML('afterbegin',floorRingSvg(l));
+ if(mark)mark.insertAdjacentHTML('afterbegin',lightMarkSvg(l));
 }
 // X-ray: a light that furniture hides, even partly, is drawn again over that furniture,
 // clipped to its shapes, see-through and outlined in its own colour. What hides a light is
@@ -2996,7 +3000,7 @@ stage.addEventListener('pointerdown',e=>{
  const l=movableFixture();if(!l)return;
  drag={start:point(e),...dragFrame(l),x:l.x,d:depthOf(l),h:l.h,before:snapshot(),moved:false,card};$('#app').classList.add('is-dragging');stage.setPointerCapture(e.pointerId);renderInspector();renderList();
  stage.querySelectorAll('[data-lamp],[data-ghost],[data-select="monitor"],[data-select="box"],[data-select="desk"],.cabinet-group').forEach(n=>n.classList.toggle('chosen',(n.dataset.lamp||n.dataset.ghost)===selected||n.dataset.select===selected));
- moveFloorRing();
+ moveLightMark();
 });
 // How a dragged thing follows the pointer. A light and a piece move on the
 // horizontal plane through their base (a light's foot or middle, a piece's top), keeping their height: the base point under the pointer when the drag began stays

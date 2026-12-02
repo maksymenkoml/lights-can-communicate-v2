@@ -2992,49 +2992,58 @@ test('objects are drawn far first',async()=>{
  assert.ok(docIndex(app,app.$('#floor-light'))>docIndex(app,app.$('#room-floor'))&&docIndex(app,app.$('#floor-light'))<desk,'floor light lies on the floor');
 });
 
-test('a light has a drop line always and a floor ring only while it is selected',async()=>{
+test('only the selected light draws a floor ring and a drop line',async()=>{
  const app=await harness();app.run('select("monitor")');
  const lights=json(app,'activeLamps().filter(l=>l.form!=="strip").map(({id,x,h,d})=>({id,x,h,d}))');
+ assert.ok(lights.some(l=>l.h>0),'some light is above the floor');
  for(const l of lights){
   const mark=app.$('.light-mark[data-mark-for="'+l.id+'"]');
-  assert.ok(mark,'a mark for '+l.id);
+  assert.ok(mark,'a mark node for '+l.id);
   assert.ok(docIndex(app,mark)>docIndex(app,app.lamp(l.id))&&docIndex(app,mark)<docIndex(app,app.$('.handles')),'over the objects, under the labels');
   assert.equal(mark.querySelector('.floor-mark'),null,l.id+' is not selected: no ring on the floor');
-  const foot=json(app,'camera.at('+l.x+',0,'+l.d+')'),drop=mark.querySelector('.drop-line');
-  if(l.h>0){const top=json(app,'camera.at('+l.x+','+l.h+','+l.d+')');assert.equal(drop.getAttribute('d'),'M'+top.x+' '+top.y+'V'+foot.y,l.id+' drops to the floor')}
-  else assert.equal(drop,null,l.id+' stands on the floor');
+  assert.equal(mark.querySelector('.drop-line'),null,l.id+' is not selected: no line down to the floor');
  }
- assert.ok(app.$('.light-mark[data-mark-for="play-left"] .drop-line'),'a Play on the desk is above the floor');
- assert.equal(app.stage.querySelectorAll('.floor-mark').length,0,'no ring at all while a light is not selected');
+ assert.equal(app.stage.querySelectorAll('.floor-mark,.drop-line').length,0,'neither while no light is selected');
  for(const l of lights){
   app.run('select("'+l.id+'")');
-  const rings=[...app.stage.querySelectorAll('.floor-mark')];
+  const rings=[...app.stage.querySelectorAll('.floor-mark')],drops=[...app.stage.querySelectorAll('.drop-line')];
   assert.equal(rings.length,1,'one ring while '+l.id+' is selected');
   assert.equal(rings[0].closest('.light-mark').dataset.markFor,l.id,'it is the selected light\'s');
   const foot=json(app,'camera.at('+l.x+',0,'+l.d+')');
   assert.ok(Math.abs(+rings[0].getAttribute('cx')-foot.x)<.01&&Math.abs(+rings[0].getAttribute('cy')-foot.y)<.01,l.id+' marks its place on the floor');
+  if(l.h>0){
+   const top=json(app,'camera.at('+l.x+','+l.h+','+l.d+')');
+   assert.equal(drops.length,1,'one drop line');assert.equal(drops[0].closest('.light-mark').dataset.markFor,l.id);
+   assert.equal(drops[0].getAttribute('d'),'M'+top.x+' '+top.y+'V'+foot.y,l.id+' drops to the floor');
+  }else assert.equal(drops.length,0,l.id+' stands on the floor');
  }
  app.run('deselect()');
- assert.equal(app.stage.querySelectorAll('.floor-mark').length,0,'deselecting takes the ring away');
+ assert.equal(app.stage.querySelectorAll('.floor-mark,.drop-line').length,0,'deselecting takes both away');
 });
 
-test('pressing a light draws its ring at once and keeps it through the drag',async()=>{
+test('pressing a light draws its ring and drop line at once and keeps them through the drag',async()=>{
  const app=await harness({layout:flat()});await app.advance(1000);
  const l=lampAt(app,'play-left'),from=at(app,l.x,l.h,l.d);
  assert.equal(app.stage.querySelectorAll('.floor-mark').length,0);
  app.dispatch(app.lamp('play-left').querySelector('.hit'),'pointerdown',{clientX:from.x,clientY:from.y});
  assert.equal(app.run('selected'),'play-left');
  const ring=()=>[...app.stage.querySelectorAll('.floor-mark')].map(n=>n.closest('.light-mark').dataset.markFor);
+ const drops=()=>[...app.stage.querySelectorAll('.drop-line')].map(n=>n.closest('.light-mark').dataset.markFor);
  assert.deepEqual(ring(),['play-left'],'the press selects it and draws its ring');
+ assert.deepEqual(drops(),['play-left'],'and its line down to the floor');
  const to=at(app,l.x,l.h,l.d+40);
  app.dispatch(app.stage,'pointermove',{clientX:to.x,clientY:to.y});
  assert.deepEqual(ring(),['play-left'],'the ring stays while it is dragged');
+ assert.deepEqual(drops(),['play-left']);
+ const top=json(app,'camera.at(lamps.find(l=>l.id==="play-left").x,40,lamps.find(l=>l.id==="play-left").d)'),root=json(app,'camera.at(lamps.find(l=>l.id==="play-left").x,0,lamps.find(l=>l.id==="play-left").d)');
+ assert.equal(app.stage.querySelector('.drop-line').getAttribute('d'),'M'+top.x+' '+top.y+'V'+root.y,'the line follows the light');
  app.dispatch(app.stage,'pointerup');await app.settle();
  assert.deepEqual(ring(),['play-left']);
  // Pressing another light moves the ring to it.
  const g=lampAt(app,'govee-right'),gp=at(app,g.x,150,g.d);
  app.dispatch(app.lamp('govee-right').querySelector('.hit'),'pointerdown',{clientX:gp.x,clientY:gp.y});
  assert.deepEqual(ring(),['govee-right']);
+ assert.deepEqual(drops(),[],'a floor lamp stands on the floor: no line');
  app.dispatch(app.stage,'pointerup');await app.settle();
 });
 
@@ -3297,6 +3306,41 @@ test('dimension lines: from the screen axis, from the wall as an offset dimensio
   else assert.ok(t.top<f[1]&&t.bottom>w[1],id+': a long line has its number beside it');
  }
 });
+
+// Every tape measure of a light is anchored at its floor point, the foot of its drop line.
+function tickXs(app,key){return pathPoints(app.stage.querySelector('.handles [data-dim="'+key+'"]').getAttribute('d')).map(p=>p[0])}
+for(const [name,make,id,depth] of [['at depth 20',()=>canonical(saved()),'play-right',null],['at depth 0',()=>flat(),'play-right',0]]){
+ test('the left-right tape of a light ends on its drop line '+name,async()=>{
+  const app=await harness({layout:make()});await app.advance(1000);
+  app.run('select("'+id+'")');
+  const l=lampAt(app,id);if(depth!==null)assert.equal(l.d,depth);else assert.ok(l.d>0,'a light in depth');
+  assert.ok(l.h>0,'a raised light');
+  const foot=at(app,l.x,0,l.d),axis=at(app,app.run('strip().x'),0,l.d),wall=at(app,app.run('strip().x'),0,0);
+  const drop=app.stage.querySelector('.drop-line'),dropX=+/^M([-\d.]+) /.exec(drop.getAttribute('d'))[1];
+  assert.ok(Math.abs(dropX-foot.x)<.5,'the drop line stands on the floor point');
+  const xs=tickXs(app,'x');
+  assert.ok(xs.some(x=>Math.abs(x-dropX)<.5),'its end tick is on the drop line: '+xs+' vs '+dropX);
+  assert.ok(xs.some(x=>Math.abs(x-axis.x)<.5),'its other end is the screen axis at the same depth');
+  // The height tape starts at the same floor point.
+  const leader=app.stage.querySelector('.handles .dim.leader'),start=/^M([-\d.]+) ([-\d.]+)/.exec(leader.getAttribute('d'));
+  assert.ok(Math.abs(+start[1]-foot.x)<.5&&Math.abs(+start[2]-foot.y)<.5,'the height connector starts at the floor point');
+  // The depth tape goes from the wall base to the same floor point (none at the wall).
+  const dline=app.stage.querySelector('.handles [data-dim="d"]');
+  if(l.d>0){const pts=pathPoints(dline.getAttribute('d'));assert.ok(Math.abs(pts.at(-1)[1]-foot.y)<.5,'it ends on the floor point row')}else assert.equal(dline,null);
+  // The screen axis is carried onto the floor as a short dashed segment from the wall base to that depth.
+  for(const sx of [0,-40]){
+   app.run('strip().x='+sx+';environment.screen.x='+sx+';render()');
+   const seg=app.stage.querySelector('.handles [data-dim="axis-floor"]');
+   if(l.d>0){
+    assert.ok(seg,'the axis is carried onto the floor');assert.equal(seg.getAttribute('class'),'axis');
+    const a=at(app,sx,0,0),b=at(app,sx,0,l.d);
+    assert.deepEqual(pathPoints(seg.getAttribute('d')).map(p=>p.map(Math.round)),[[a.x,a.y],[b.x,b.y]].map(p=>p.map(Math.round)));
+    assert.ok(tickXs(app,'x').some(x=>Math.abs(x-b.x)<.5),'the left end is the moved axis at that depth');
+   }else assert.equal(seg,null,'at the wall the wall axis is the floor axis');
+   assert.ok(tickXs(app,'x').some(x=>Math.abs(x-dropX)<.5),'the end tick stays on the drop line');
+  }
+ });
+}
 
 test('the monitor strip shows Follows the monitor and has no dimensions',async()=>{
  const app=await harness({layout:flat()});await app.advance(1000);
