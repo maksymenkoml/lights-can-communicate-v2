@@ -293,7 +293,8 @@ desk_services = {}
 desk_placement = {}
 # What each Hue app key last read or sent ({key: {slot: (baseline, remainder,
 # generation)}}): where it puts each light, the part of its moves the grid step left,
-# and the generation of the light's room layout it was left in (see desk_moves).
+# and, with a remainder, the generation of the light's room layout it was left in (see
+# desk_moves).
 # The app sends every light: a light counts as moved only if it changed against what
 # that app knows, so an app that read before a Light Studio move does not undo it.
 desk_seen = {}
@@ -405,7 +406,7 @@ if include_entertainment:
                 # The place the Hue app shows; the channels below stay fixed.
                 place = desk_place(slot)
                 if seen is not None:
-                    seen[slot] = (hue_placement.baseline(place), {}, desk_generation(slot))
+                    seen[slot] = (hue_placement.baseline(place), {}, None)
                 locations.append(
                     {
                         "service": dict(service),
@@ -1228,9 +1229,10 @@ def desk_moves(placement, seen):
     next: where it puts the light (see hue_placement.baseline), which its next update is
     measured from, and the part of its moves the grid step left, which the next update
     adds to its own. ``seen`` adds the generation of the light's room layout the
-    remainder was left in (see desk_generation): the remainder, under half a grid step,
-    ends when anyone else has saved that layout since, which includes a light moved away
-    and back. A light without a row, or on the monitor strip, has no remainder."""
+    remainder was left in (see desk_generation), or None without a remainder: the
+    remainder, under half a grid step, ends when anyone else has saved that layout
+    since, which includes a light moved away and back. A light without a row, or on
+    the monitor strip, has no remainder."""
     changes, known = {}, {}
     for slot, positions in placement.items():
         found = desk_row(slot)
@@ -1239,7 +1241,7 @@ def desk_moves(placement, seen):
             continue
         before, remainder, generation = seen.get(slot) or (
             hue_placement.baseline(desk_place(slot, found)), {}, None)
-        if generation != desk_generation(slot):
+        if remainder and generation != desk_generation(slot):
             remainder = {}
         position, remainder, baseline = hue_placement.moved(
             found[0], before, positions, remainder)
@@ -1294,9 +1296,10 @@ def apply_desk_placement(placement, reader, response):
                       file=sys.stderr)
         return placement_answer("The light placement could not be saved; try again", 503)
     desk_placement.update(placement)
-    # The generation after this update's own save: a later one is someone else's.
+    # A remainder carries the generation after this update's own save: a later one is
+    # someone else's.
     desk_seen[reader] = {**desk_seen.get(reader, {}),
-                         **{slot: (*entry, desk_generation(slot))
+                         **{slot: (*entry, desk_generation(slot) if entry[1] else None)
                             for slot, entry in known.items()}}
     area = config["groups"].get("90")
     for slot in placement:
