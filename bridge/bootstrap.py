@@ -36,6 +36,7 @@ event_journal = install_event_journal()
 
 import hue_identity  # noqa: E402
 import hue_parity  # noqa: E402
+import hue_placement  # noqa: E402
 from hue_refusals import WRITES, Refusals, hue_path, refusal  # noqa: E402
 
 # diyHue cannot start with a config.yaml it cannot load; without it, diyHue starts
@@ -48,6 +49,7 @@ import configManager  # noqa: E402
 import room_groups  # noqa: E402
 import scene_edits  # noqa: E402
 from entertainment_stream import (  # noqa: E402
+    AREA_ID,
     CAPTURE_POSITIONS,
     GRADIENT_MODE,
     GROUP_ID,
@@ -283,6 +285,91 @@ if include_hue_play:
             lamp.state.update({"on": True, "bri": 200, "reachable": True})
             config["lights"][identifier] = lamp
             config["groups"]["0"].add_light(lamp)
+# diyHue shows these models as gradient lights.
+GRADIENT_MODELS = ("LCX002", "915005987201", "LCX004", "LCX006")
+# The desk area's entertainment services ({rid: (slot, gradient)}) and the place the
+# Hue app keeps for each of its lights (see hue_placement).
+desk_services = {}
+desk_rids = {}  # {slot: the slot's entertainment service id}
+desk_placement = {}
+# What each Hue app key last read or sent ({key: {slot: (baseline, remainder,
+# generation)}}): where it puts each light, the part of its moves the grid step left,
+# and, with a remainder, the generation of the light's room layout it was left in (see
+# desk_moves).
+# The app sends every light: a light counts as moved only if it changed against what
+# that app knows, so an app that read before a Light Studio move does not undo it.
+desk_seen = {}
+# The number of placement updates each Hue app key has had accepted: a read made while
+# one was saved must not replace what the app knows after it (see keep_desk_read).
+desk_updates = {}
+# The last placement update each Hue app key had accepted ({key: {slot: positions}}),
+# until that key reads the area again with nothing in between: the same update sent again
+# is a retry, which moves nothing, whatever reads overlapped it (see apply_desk_placement).
+desk_last = {}
+# One placement update at a time saves every update accepted before it.
+desk_placement_lock = threading.Lock()
+
+
+# The Light Studio row of each desk slot: the migrated lights by role, an enrolled
+# light by its registry id.
+desk_rows = {"1": "govee-left", "2": "govee-right", "3": "hue-monitor", "4": "play-left",
+             "5": "play-center", "6": "play-right", **govee_slots, **hue_slots}
+
+
+def desk_generation(slot):
+    """Changes whenever the layout of the slot's room is saved, by anyone: None for a
+    light without a row."""
+    light = desk_rows.get(slot)
+    store = layout_store.store(layout_store.room_of(light)) if light is not None else None
+    return None if store is None else store.generation()
+
+
+def desk_row(slot):
+    """The slot's Light Studio row and its room's screen, or None without a row."""
+    light = desk_rows.get(slot)
+    layout = layout_store.layout_for(light) if light is not None else None
+    row = next((row for row in (layout or {}).get("devices", ()) if row["id"] == light), None)
+    return None if row is None else (row, layout.get("screen"))
+
+
+def desk_place(slot, found=None):
+    """Where the Hue app shows a desk light: where Light Studio places it (wall point
+    and depth), else as the app last placed it, else from the light's capture
+    channels. ``found`` is the slot's ``desk_row`` when the caller has it."""
+    found = desk_row(slot) if found is None else found
+    stored = desk_placement.get(slot)
+    if found is not None:
+        row, screen = found
+        gradient = config["lights"][slot].modelid in GRADIENT_MODELS
+        return hue_placement.shown(row, screen, gradient, len(SLOT_CHANNELS[slot]))
+    if stored is not None:
+        return [dict(position) for position in stored]
+    # A gradient light from its first to its last channel, any other light at its
+    # first channel.
+    channels = SLOT_CHANNELS[slot]
+    gradient = config["lights"][slot].modelid in GRADIENT_MODELS
+    endpoints = (channels[0], channels[-1]) if gradient else (channels[0],)
+    return [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel])) for channel in endpoints]
+
+
+def desk_service(slot):
+    return {"rtype": "entertainment", "rid": desk_rids[slot]}
+
+
+def desk_locations(places):
+    """The ``service_locations`` of the area for ``places``, ``{slot: positions}``."""
+    return [{"service": desk_service(slot), "positions": place, "position": place[0],
+             "equalization_factor": 1}
+            for slot, place in places.items()]
+
+
+def desk_snapshot(reader):
+    """``(places, updates)``: where the app is shown each desk light, and the number of
+    updates ``reader`` has had accepted. The caller holds the placement lock, under
+    which an update is accepted: both come from one state."""
+    return {slot: desk_place(slot) for slot in SLOT_CHANNELS}, desk_updates.get(reader, 0)
+
+
 if include_entertainment:
     if not include_strip or not include_hue_play:
         raise RuntimeError("Desk Entertainment requires all six virtual lights")
@@ -300,38 +387,44 @@ if include_entertainment:
     if area.id_v2 != GROUP_ID:
         raise RuntimeError("Desk Entertainment group ID is occupied")
     area.lights = []
-    for slot, channels in SLOT_CHANNELS.items():
+    for slot in SLOT_CHANNELS:
         lamp = config["lights"][slot]
         area.add_light(lamp)
-        area.locations[lamp] = [
-            dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel])) for channel in channels
-        ]
+        rid = str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment"))
+        desk_services[rid] = (slot, lamp.modelid in GRADIENT_MODELS)
+        desk_rids[slot] = rid
+    desk_placement.update(hue_placement.load(state, desk_services))
+    for slot in SLOT_CHANNELS:
+        area.locations[config["lights"][slot]] = desk_place(slot)
 
     original_area_api = EntertainmentConfiguration.EntertainmentConfiguration.getV2Api
+
+    def desk_reader():
+        """The Hue app key a GET of the area or of the listing answers, or None."""
+        if not has_request_context() or request.method != "GET":
+            return None
+        rule = request.url_rule.rule if request.url_rule is not None else None
+        if rule not in ("/clip/v2/resource", RESOURCE_RULE, SINGLE_RESOURCE_RULE):
+            return None
+        # The listing has no resource; a single resource must be the area's type.
+        resource = (request.view_args or {}).get("resource", "entertainment_configuration")
+        if resource != "entertainment_configuration":
+            return None
+        return request.headers.get("hue-application-key")
 
     def desk_area_api(area):
         result = original_area_api(area)
         if area.id_v2 == GROUP_ID:
+            # What the app reads is what it knows: a read of the area keeps it.
+            reader = desk_reader()
+            with desk_placement_lock:
+                places, updates = desk_snapshot(reader)
             # Capture anchors stay fixed; physical geometry is projected by the
             # host from Light Studio without changing the Box's stream topology.
             coordinates = CAPTURE_POSITIONS
             result["channels"] = []
-            locations = []
             for slot, channels in SLOT_CHANNELS.items():
-                lamp = config["lights"][slot]
-                service = {
-                    "rtype": "entertainment",
-                    "rid": str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment")),
-                }
-                points = [dict(zip(("x", "y", "z"), coordinates[channel])) for channel in channels]
-                locations.append(
-                    {
-                        "service": dict(service),
-                        "positions": points,
-                        "position": points[0],
-                        "equalization_factor": 1,
-                    }
-                )
+                service = desk_service(slot)
                 for index, channel in enumerate(channels):
                     result["channels"].append(
                         {
@@ -341,7 +434,10 @@ if include_entertainment:
                         }
                     )
             result["channels"].sort(key=lambda channel: channel["channel_id"])
-            result["locations"] = {"service_locations": locations}
+            result["locations"] = {"service_locations": desk_locations(places)}
+            if reader is not None:
+                # Kept only if the answer sent holds the desk area (see keep_desk_read).
+                g.desk_read = (reader, places, result["id"], updates)
         return result
 
     EntertainmentConfiguration.EntertainmentConfiguration.getV2Api = desk_area_api
@@ -478,6 +574,19 @@ entertainment_receiver = EntertainmentReceiver(
 if include_entertainment:
     entertainment_receiver.bind(area)
 restful.entertainmentService = entertainment_receiver.serve
+
+original_build_config = restful.buildConfig
+
+
+def bridge_v2_config():
+    """The full v1 config with the fields a Hue Bridge v2 reports and diyHue leaves
+    out; the Hue app reads them with the bridge's network settings."""
+    result = original_build_config()
+    result.update(analyticsconsent=False, httpblocked=False, starterkitid="")
+    return result
+
+
+restful.buildConfig = bridge_v2_config
 v2restapi.entertainmentService = entertainment_receiver.serve
 
 
@@ -697,9 +806,38 @@ def advertise_selected_power(lamp, values):
         return original_light_event(lamp, values)
 
 
+def gradient_pixels(lamp, points):
+    try:
+        segments = lamp.getV2Entertainment()["segments"]["segments"]
+        return max(points, sum(segment["length"] for segment in segments))
+    except (KeyError, TypeError):
+        return points
+
+
+def with_gradient_mounting(lamp, result):
+    """A gradient light as a real bridge reports it: its pixels, its one gradient
+    mode, and its mounting set (the Hue app does not place a gradient light whose
+    mounting is not set)."""
+    gradient = result.get("gradient")
+    if not isinstance(gradient, dict):
+        return result
+    points = gradient.get("points_capable", len(gradient.get("points", [])))
+    gradient.update(mode="interpolated_palette", mode_values=["interpolated_palette"],
+                    pixel_count=gradient_pixels(lamp, points))
+    archetype = (result.get("metadata") or {}).get("archetype")
+    result["content_configuration"] = {
+        # A lightstrip behind a screen is associated with it, as on a real bridge.
+        "association": {"association": "screen" if archetype == "hue_lightstrip"
+                        else "not_associated"},
+        "orientation": {"status": "set", "configurable": True, "orientation": "horizontal"},
+        "order": {"status": "set", "configurable": True, "order": "forward"},
+    }
+    return result
+
+
 def power_aware_light_api(lamp):
     with play_guard.lock:
-        result = original_light_api(lamp)
+        result = with_gradient_mounting(lamp, original_light_api(lamp))
         return power_feedback.constrain_v2(lamp, result) if power_feedback is not None else result
 
 
@@ -1064,6 +1202,213 @@ def settle_revocation(response):
                 print("Hue identity: a removal diyHue refused stays recorded",
                       file=sys.stderr)
     release_revocation_lock()
+    return response
+
+
+def placement_answer(description, status):
+    response = jsonify({"errors": [{"description": description}], "data": []})
+    response.status_code = status
+    return response
+
+
+@app.before_request
+def check_desk_placement():
+    """Check the light placement of a desk area update before diyHue takes it."""
+    arguments = request.view_args or {}
+    if (request.method != "PUT" or not desk_services
+            or arguments.get("resource") != "entertainment_configuration"
+            or arguments.get("resourceid") != AREA_ID):
+        return None
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "locations" not in payload:
+        return None
+    # A caller diyHue refuses gets its refusal, whichever lights the update names.
+    if "user" not in v2restapi.authorizeV2(request.headers):
+        return None
+    try:
+        g.desk_placement = hue_placement.validate(payload["locations"], desk_services)
+    except hue_placement.InvalidPlacement as error:
+        return placement_answer(str(error), 400)
+    return None
+
+
+def desk_moves(placement, seen):
+    """``(changes, known)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
+    light the Hue app moved: changed against ``seen``, what the app knows, else against
+    what the bridge shows now (see hue_placement.moved). The move applies to the row's
+    current place. ``known`` is ``{light: (baseline, remainder)}``, what the app knows
+    next: where it puts the light (see hue_placement.baseline), which its next update is
+    measured from, and the part of its moves the grid step left, which the next update
+    adds to its own. ``seen`` adds the generation of the light's room layout the
+    remainder was left in (see desk_generation), or None without a remainder: the
+    remainder, under half a grid step, ends when anyone else has saved that layout
+    since, which includes a light moved away and back. A light without a row, or on
+    the monitor strip, has no remainder."""
+    changes, known = {}, {}
+    for slot, positions in placement.items():
+        found = desk_row(slot)
+        if found is None:
+            known[slot] = (hue_placement.baseline(positions), {})
+            continue
+        before, remainder, generation = seen.get(slot) or (
+            hue_placement.baseline(desk_place(slot, found)), {}, None)
+        if remainder and generation != desk_generation(slot):
+            remainder = {}
+        position, remainder, baseline = hue_placement.moved(
+            found[0], found[1], before, positions, remainder)
+        known[slot] = (baseline, remainder)
+        if position is not None:
+            room = layout_store.room_of(desk_rows[slot])
+            changes.setdefault(room, {})[desk_rows[slot]] = position
+    # When this update saves a room, a light it leaves out keeps its pending remainder
+    # if no one else has saved that room since: the save would otherwise end it.
+    if changes:
+        for slot, (baseline, remainder, generation) in seen.items():
+            if slot not in known and remainder and generation == desk_generation(slot):
+                known[slot] = (baseline, remainder)
+    return changes, known
+
+
+def move_desk_rows(changes):
+    """Save the rooms of ``desk_moves``; the caller holds the rooms edit lock."""
+    for room, rows in changes.items():
+        layout = layout_store.store(room).snapshot()
+        for row in layout["devices"]:
+            if row["id"] in rows:
+                row["positionCm"] = rows[row["id"]]
+        layout_store.save(room, layout)
+
+
+@app.after_request
+def keep_desk_read(response):
+    """What the app reads is what it knows: kept only when the answer holds the desk
+    area (a lookup of another area is answered from the listing, which serializes it
+    without sending it). Registered before ``find_listed_resource``, so it sees the
+    final answer. An update the app's key has had accepted since the area was serialized
+    has made the positions in the answer stale: they are replaced by the current ones,
+    which are what is kept, so the app echoes what the bridge holds. Such a read does
+    not end the retry tracking of that update (see desk_last): a read with no update
+    in between does."""
+    read = g.pop("desk_read", None)
+    if read is None or response.status_code != 200 or response.is_streamed:
+        return response
+    answer = response.get_json(silent=True)
+    data = answer.get("data") if isinstance(answer, dict) else None
+    areas = [item for item in data if isinstance(item, dict) and item.get("id") == read[2]
+             ] if isinstance(data, list) else []
+    if not areas:
+        return response
+    reader, places, _, updates = read
+    with desk_placement_lock:
+        if desk_updates.get(reader, 0) != updates:
+            places, _ = desk_snapshot(reader)
+            for item in areas:
+                item["locations"] = {"service_locations": desk_locations(places)}
+            response.set_data(json.dumps(answer))
+        else:
+            desk_last.pop(reader, None)
+        desk_seen[reader] = {slot: (hue_placement.baseline(place), {}, None)
+                             for slot, place in places.items()}
+    return response
+
+
+@app.after_request
+def keep_desk_placement(response):
+    """Keep the placement diyHue accepted (it drops the positions of an update)."""
+    placement = g.pop("desk_placement", None)
+    if not placement or response.status_code != 200:
+        return response
+    reader = request.headers.get("hue-application-key")
+    try:
+        # The edit lock opens a file of the state folder, which may not be writable.
+        with desk_placement_lock, layout_store.editing:
+            return apply_desk_placement(placement, reader, response)
+    except OSError:
+        return placement_answer("The light placement could not be saved; try again", 503)
+
+
+def apply_desk_placement(placement, reader, response):
+    """Save a placement the app sent; the caller holds both locks."""
+    rooms_before = None
+    try:
+        # The same update again is a retry: it moves nothing and changes what the app
+        # knows of no light.
+        retry = desk_last.get(reader) == placement
+        changes, known = ({}, {}) if retry else desk_moves(placement, desk_seen.get(reader, {}))
+        if changes:
+            rooms_before = layout_store.state()
+            move_desk_rows(changes)
+        hue_placement.save(state, {**desk_placement, **placement})
+    except (OSError, ValueError):
+        # All or nothing: the rooms saved before the failure go back.
+        if rooms_before is not None:
+            try:
+                layout_store.restore(rooms_before)
+            except (OSError, ValueError) as error:
+                print(f"Hue placement: the rooms could not be put back: {error}",
+                      file=sys.stderr)
+        return placement_answer("The light placement could not be saved; try again", 503)
+    desk_placement.update(placement)
+    desk_updates[reader] = desk_updates.get(reader, 0) + 1
+    desk_last[reader] = placement
+    # A remainder carries the generation after this update's own save: a later one is
+    # someone else's.
+    desk_seen[reader] = {**desk_seen.get(reader, {}),
+                         **{slot: (*entry, desk_generation(slot) if entry[1] else None)
+                            for slot, entry in known.items()}}
+    area = config["groups"].get("90")
+    for slot in placement:
+        area.locations[config["lights"][slot]] = desk_place(slot)
+    return response
+
+
+RESOURCE_RULE = "/clip/v2/resource/<string:resource>"
+SINGLE_RESOURCE_RULE = "/clip/v2/resource/<string:resource>/<string:resourceid>"
+
+
+# Registered after settle_revocation, so the log and the capture see the answer sent.
+@app.after_request
+def find_listed_resource(response):
+    """Answer a resource the bridge lists by its id, as a real bridge does.
+
+    diyHue finds only lights, groups, scenes and sensors by id: the bridge's own
+    device, its services, its home and the other built-in resources answer an empty
+    list (the bridge home a 500), although the listing has them. An unauthorized
+    request keeps diyHue's answer."""
+    if (request.method != "GET" or request.url_rule is None
+            or request.url_rule.rule != SINGLE_RESOURCE_RULE
+            or response.status_code not in (200, 500)):
+        return response
+    answer = response.get_json(silent=True)
+    if response.status_code == 200 and not (isinstance(answer, dict) and answer.get("data") == []):
+        return response
+    arguments = request.view_args or {}
+    endpoint = next((rule.endpoint for rule in app.url_map.iter_rules()
+                     if rule.rule == RESOURCE_RULE and "GET" in rule.methods), None)
+    listed = app.make_response(app.view_functions[endpoint](resource=arguments["resource"]))
+    found = [item for item in ((listed.get_json(silent=True) or {}).get("data") or [])
+             if isinstance(item, dict) and item.get("id") == arguments["resourceid"]]
+    if listed.status_code != 200 or len(found) != 1:
+        return response
+    response.status_code = 200
+    response.set_data(json.dumps({"errors": [], "data": found}))
+    response.mimetype = "application/json"
+    return response
+
+
+# Registered last, so it runs first: the log and the capture see the answer sent.
+@app.after_request
+def answer_wifi_connectivity(response):
+    """Answer wifi_connectivity as a Hue Bridge v2 (BSB002) does: it has no Wi-Fi, and
+    the service is unavailable (503). diyHue's 'Not Found' without a data list makes
+    the Hue app fail to fetch the bridge's network settings. An unauthorized request
+    keeps diyHue's answer."""
+    if (request.method != "GET" or request.path.rstrip("/") != "/clip/v2/resource/wifi_connectivity"
+            or response.status_code != 200):
+        return response
+    response.status_code = 503
+    response.set_data(json.dumps({"errors": [{"description": "Service Unavailable"}]}))
+    response.mimetype = "application/json"
     return response
 
 

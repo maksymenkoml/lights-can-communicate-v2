@@ -209,10 +209,45 @@ only a user with a client key may stream. A contract test checks that every othe
 request of a capture fixture is `supported`, so enforcement never refuses them.
 
 The session showed: the Hue app polls `GET /clip/v2/resource/bridge` every few
-seconds, reads `wifi_connectivity` (diyHue answers HTTP 200 with a `Not Found` error in the body, and the app goes on), and
-stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
+seconds, reads `wifi_connectivity` and `/api/<key>/config` when it opens the bridge
+settings, and stops a playing scene with `recall: active`, not `deactivate`; the Sync Box polls
 `GET /auth/v1` and starts and stops Sync through the Entertainment area. Every
 write either client sent was already supported.
+
+Where the Hue app shows an error, a real Hue Bridge v2 (BSB002, API 1.78.0) is the
+reference. Its answers, read on 2026-12-01, set what the gateway returns:
+
+- `wifi_connectivity` answers `503` with `{"errors": [{"description": "Service
+  Unavailable"}]}`: a wired bridge has no Wi-Fi. The v1 config also carries
+  `analyticsconsent`, `httpblocked` and `starterkitid`. Without them the app shows
+  "Error fetching Bridge network settings".
+- A gradient light reports `gradient.mode`, `mode_values`, `pixel_count` and a
+  `content_configuration` with a set `order` and `orientation`.
+- An Entertainment area places a gradient light by its start and end (two
+  positions) and any other light at one position. With one position the app says
+  "One or more of your gradient lights aren't set up yet" on Done.
+- The layout (version 9) stores depth in centimeters from the front wall
+  (0-300, 5 cm grid, `bridge/desk_layout.py`): `positionCm.depth` on every light
+  and the screen, `depth` (the back edge) and `deep` (front-to-back size) on every
+  furniture piece, and `seat` `{x, depth, height}`, the owner's eye (height 80-200,
+  default depth 130, height 115, present only with a screen). Files of version 3-8
+  load with defaults: a bar or table lamp standing on a piece 20 cm in front of
+  its back edge, the screen on a piece 15 cm, the monitor strip the screen's
+  depth, any other light 30 cm; a migrated piece keeps depth 0 and `deep` 70 for
+  a desk or 40 for a cabinet. Writes must use version 9.
+- The Hue app and Light Studio share one placement
+  (`docs/design/2026-12-01-hue-placement-sync.md`). The app shows a light where its
+  Light Studio row places it; a light moved in the app moves its row, and Sync
+  follows. The area's `x` spans the Light Studio wall from -200 to 400 cm, `z`
+  0 to 300 cm and `y` the depth from 300 cm (-1) to the front wall (1), so depth
+  travels both ways: the app no longer keeps a depth of its own, and a move in `y`
+  moves the row's depth (5 cm grid). `state/hue-placement.json` keeps every
+  position the app sent (diyHue does not keep the positions of an area update);
+  the app shows a stored position only for a light without a row. The monitor
+  strip follows the screen. Light Studio
+  and the gateway edit the room files under the rooms edit lock
+  (`state/.rooms.lock`). The stream channels and their positions stay fixed.
+- Every listed resource answers a `GET` by its id.
 
 `hue_parity.py` normalizes both sides: a resource id becomes its role
 (`<light:/lights/3>`, `<entertainment_configuration:/groups/90>`), an id created

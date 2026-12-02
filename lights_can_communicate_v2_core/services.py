@@ -30,6 +30,7 @@ GATEWAY_MODULES = (
     "hue_identity",
     "hue_parity",
     "hue_refusals",
+    "hue_placement",
 )
 
 

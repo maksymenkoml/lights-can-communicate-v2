@@ -2,6 +2,9 @@
 
 Usage: python3 hue_parity_replay.py <state dir> <bootstrap.py> <fixture.json> <result.json>
 
+A synthetic flow may also hold ``{"studio": {row id: positionCm}}`` steps: a Light
+Studio save that moves those rows.
+
 The bootstrap runs with the six-light desk and the Entertainment area, its main loop
 replaced by the replay. Each request of the fixture is sent through the Flask test
 client with the placeholders resolved to this bridge's ids; each response and the
@@ -82,12 +85,8 @@ def replay(g):
         normalizer.bind(placeholder, {"probe": probe, "invalid": INVALID_KEY}[binding])
     marks = {}
     results = []
-    for step in fixture["steps"]:
-        if "mark" in step:
-            marks[step["mark"]] = g["event_journal"].position()
-            results.append({"mark": step["mark"]})
-            continue
-        sent = step["request"]
+
+    def exchange(sent):
         path = normalizer.resolve(sent["path"])
         # The probe token opens the pairing window like the bridge's link button.
         headers = {key: g["token"] if value == "<probe-token>"
@@ -117,6 +116,122 @@ def replay(g):
             # A client follows a redirect by its header, not by the page body.
             if "Location" in response.headers:
                 received["location"] = response.headers["Location"]
+        return received
+
+    class WatchedLock:
+        """The placement lock, watched: ``blocked`` is set when the update thread tries
+        to take it while another thread holds it, and ``taken`` records whether the
+        read had collected its places by the time the update got it."""
+
+        def __init__(self, lock):
+            self.lock = lock
+            self.blocked = threading.Event()
+            self.collected = threading.Event()
+            self.taken = []
+
+        def __enter__(self):
+            watched = threading.current_thread().name == "update"
+            if watched and self.lock.locked():
+                self.blocked.set()
+            self.lock.acquire()
+            if watched:
+                self.taken.append(self.collected.is_set())
+
+        def __exit__(self, *error):
+            self.lock.release()
+
+    def during(sent, other):
+        """``(answer to sent, answer to other)``: ``other`` is sent in the middle of
+        ``sent``, on its own thread: once the desk area is serialized (the default), or
+        (``"at": "positions"``) as soon as the first place of a desk light is read, so
+        it meets the read in the middle of collecting the places: the update is then
+        held back until they and the update count are collected. It is accepted before
+        the read's answer is finished either way."""
+        answers = []
+        area_class = g["EntertainmentConfiguration"].EntertainmentConfiguration
+        original_area = area_class.getV2Api
+        original = {name: g[name] for name in
+                    ("desk_place", "desk_locations", "desk_snapshot", "desk_placement_lock")}
+        lock = WatchedLock(original["desk_placement_lock"])
+        worker = threading.Thread(
+            target=lambda: answers.__setitem__(0, exchange(other["request"])), name="update")
+
+        def start():
+            if not answers:
+                answers.append(None)
+                worker.start()
+
+        def serialize(area):
+            result = original_area(area)
+            if area.id_v2 == g["GROUP_ID"]:
+                start()
+                worker.join(timeout=30)
+            return result
+
+        def place(*arguments):
+            result = original["desk_place"](*arguments)
+            if not answers:
+                start()
+                # The update thread must be waiting for the lock this read holds (checked
+                # at the end: an error here would only make the answer a 500).
+                lock.blocked.wait(timeout=10)
+            return result
+
+        def snapshot(*arguments):
+            result = original["desk_snapshot"](*arguments)
+            lock.collected.set()
+            return result
+
+        def locations(*arguments):
+            # The places are collected: the update, held at the lock until now, runs.
+            worker.join(timeout=30)
+            return original["desk_locations"](*arguments)
+
+        if other.get("at") == "positions":
+            g.update(desk_place=place, desk_locations=locations, desk_snapshot=snapshot,
+                     desk_placement_lock=lock)
+        else:
+            area_class.getV2Api = serialize
+        try:
+            answer = exchange(sent)
+        finally:
+            area_class.getV2Api = original_area
+            g.update(original)
+        worker.join(timeout=30)
+        if other.get("at") == "positions":
+            assert lock.blocked.is_set(), "The update did not wait for the lock"
+            assert lock.taken and lock.taken[0], (
+                "The update took the lock before the read collected its places")
+        return answer, answers[0]
+
+    for step in fixture["steps"]:
+        if "studio" in step:
+            # A Light Studio save: each named row moves to its new place.
+            rooms = g["layout_store"]
+            with rooms.editing:
+                for light, position in step["studio"].items():
+                    room = rooms.room_of(light)
+                    layout = rooms.store(room).snapshot()
+                    for row in layout["devices"]:
+                        if row["id"] == light:
+                            row["positionCm"] = position
+                    rooms.save(room, layout)
+            results.append({"studio": step["studio"]})
+            continue
+        if "mark" in step:
+            marks[step["mark"]] = g["event_journal"].position()
+            results.append({"mark": step["mark"]})
+            continue
+        sent = step["request"]
+        if "during" in step:
+            # A second request arrives while this one's answer is being made: it runs
+            # after the desk area is serialized and before the answer is sent.
+            received = during(sent, step["during"])
+            results.append({"request": step["during"]["request"],
+                            "response": normalizer.normalize(received[1])})
+            received = received[0]
+        else:
+            received = exchange(sent)
         normalizer.add_secrets(name for name in config["apiUsers"])
         normalizer.add_secrets(user.client_key for user in config["apiUsers"].values())
         normalizer.add_private(user.name for user in config["apiUsers"].values())

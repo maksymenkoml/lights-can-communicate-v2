@@ -39,8 +39,9 @@ class LayoutCompositionTests(unittest.TestCase):
             store.save(data)
             self.assertFalse(store.enabled('play-center'))
             self.assertNotIn('play-center', store.sync_profile()['native_roles'])
+            # Depth is added when an older layout is read: a Play on the desk gets 20.
             self.assertEqual(store.snapshot()['devices'][4]['positionCm'],
-                             data['devices'][4]['positionCm'])
+                             {**data['devices'][4]['positionCm'], 'depth': 20})
             self.assertNotEqual(store.sync_profile()['signature'], before['signature'])
 
     def test_sync_role_own_roundtrips_and_sync_is_never_stored(self):
@@ -49,7 +50,7 @@ class LayoutCompositionTests(unittest.TestCase):
         data['devices'][0]['syncRole'] = 'sync'
         data['devices'][4]['syncRole'] = 'own'
         result = validate_layout(data)
-        self.assertEqual(result["version"], 8)
+        self.assertEqual(result["version"], 9)
         self.assertNotIn('syncRole', result['devices'][0])
         self.assertEqual(result['devices'][4]['syncRole'], 'own')
         self.assertEqual(validate_layout(copy.deepcopy(result)), result)
@@ -62,7 +63,7 @@ class LayoutCompositionTests(unittest.TestCase):
         data = layout()
         data['devices'][4]['enabled'] = False
         result = validate_layout(data)
-        self.assertEqual(result["version"], 8)
+        self.assertEqual(result["version"], 9)
         self.assertTrue(all('syncRole' not in row for row in result['devices']))
         self.assertIs(result['devices'][4]['enabled'], False)
 
@@ -89,8 +90,9 @@ class LayoutCompositionTests(unittest.TestCase):
             self.assertEqual(store.sync_profile()['enabled_roles'], profile['enabled_roles'])
             self.assertEqual(store.sync_profile()['native_roles'], profile['native_roles'])
             store.save(data)
+            # Depth is added when an older layout is read: a Play on the desk gets 20.
             self.assertEqual(store.snapshot()['devices'][4]['positionCm'],
-                             data['devices'][4]['positionCm'])
+                             {**data['devices'][4]['positionCm'], 'depth': 20})
             self.assertNotEqual(profile['signature'], before['signature'])
 
     def test_sparse_native_observer_records_only_complete_selected_roles(self):

@@ -8,14 +8,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import sync_projection  # noqa: E402
-from desk_layout import MIGRATED_DESK  # noqa: E402
+from desk_layout import MIGRATED_DESK, validate_layout  # noqa: E402
 from sync_projection import (  # noqa: E402
     _sample,
+    _window_sample,
     light_entry,
     project_govee_frame,
     project_light_frame,
     project_native_frame,
+    seat_projection,
 )
+from test_desk_layout import version_seven  # noqa: E402
 
 
 def current(data):
@@ -393,6 +396,173 @@ class SyncProjectionTests(unittest.TestCase):
                             data)
         self.assertEqual(entry["gains"], [1])
         self.assertEqual(entry["samples"], [None])
+
+
+def room(depths=None, seat=None):
+    """The validated version 7 desk room with the given depth per row (default: the wall)."""
+    data = validate_layout(version_seven())
+    for row in data["devices"]:
+        row["positionCm"]["depth"] = (depths or {}).get(row["id"], 0)
+    if seat is not None:
+        data["seat"] = seat
+    return data
+
+
+def row_of(data, key):
+    return next(row for row in data["devices"] if row["id"] == key)
+
+
+def centre_distance(point):
+    return math.hypot(point[0] - 0.5, point[1] - 0.5)
+
+
+class SyncDepthTests(unittest.TestCase):
+    def test_a_light_at_the_wall_samples_as_before(self):
+        # Pinned from the code before depth existed, on the version 7 desk room.
+        pinned = {
+            "govee-left": ([None, None, None, (0, 0), (0, 0), (0, 0.4139596937069468),
+                            (0, 0.8728413272698972)],
+                           [0, 0, 0, 0.12914717633084963, 0.9606965736691502, 1, 1]),
+            "govee-right": ([None, None, None, (1, 0), (1, 0), (1, 0.4139596937069468),
+                             (1, 0.8728413272698972)],
+                            [0, 0, 0, 0.12914717633084963, 0.9606965736691502, 1, 1]),
+            "hue-monitor": ([(0, 0.0), (0, 0.5), (0, 1.0), (0.25, 1), (0.5, 1), (0.75, 1),
+                             (1, 1.0), (1, 0.5), (1, 0.0)], [1] * 9),
+            "play-left": ([(0.07652036746387902, 0)], [0]),
+            "play-center": ([(0.5, 0)], [0]),
+            "play-right": ([(0.923479632536121, 0)], [0]),
+        }
+        data = room()
+        for key, (samples, gains) in pinned.items():
+            entry = light_entry(row_of(data, key), data)
+            with self.subTest(light=key):
+                self.assertEqual(entry["samples"], samples)
+                self.assertEqual(entry["gains"], gains)
+                self.assertEqual(entry["spreads"], [0.0] * len(samples))
+        self.assertEqual(light_entry(row_of(data, "govee-left"), data)["fade_cm"], 15.0)
+
+    def test_a_light_closer_to_the_seat_samples_farther_out(self):
+        samples = {}
+        for depth in (0, 60):
+            data = room({"play-left": depth})
+            row_of(data, "play-left")["positionCm"].update(x=35, height=105)
+            samples[depth] = light_entry(row_of(data, "play-left"), data)["samples"][0]
+        self.assertGreater(centre_distance(samples[60]), centre_distance(samples[0]))
+
+    def test_a_light_behind_the_seat_takes_its_side_edge(self):
+        data = room({"govee-left": 200})
+        row_of(data, "govee-left")["positionCm"]["x"] = -100
+        self.assertEqual(data["seat"]["depth"], 130)
+        entry = light_entry(row_of(data, "govee-left"), data)
+        points = [point for point in entry["samples"] if point is not None]
+        self.assertTrue(points)
+        self.assertTrue(all(point[0] == 0 for point in points), points)
+
+    def test_a_light_at_the_eye_has_finite_samples(self):
+        data = room({"play-center": 130})
+        row_of(data, "play-center")["positionCm"].update(x=100, height=115)
+        profile = sync_projection.sync_profile(data)
+        self.assertEqual(profile["lights"]["play-center"]["samples"], [(0.5, 1)])
+        self.assertEqual(profile["plays"]["play-center"], (0.5, 1))
+        self.assertIsNone(seat_projection((100, 115), 130, data["seat"]))
+
+    def test_the_projection_is_the_seat_ray_to_the_wall(self):
+        seat = {"x": 100, "depth": 130, "height": 115}
+        self.assertEqual(seat_projection((70, 40), 0, seat), (70, 40))
+        x, height = seat_projection((70, 85), 65, seat)
+        self.assertAlmostEqual(x, 40)
+        self.assertAlmostEqual(height, 55)
+        # At or past the seat's depth only the direction counts, far along the ray.
+        x, height = seat_projection((50, 100), 130, seat)
+        self.assertLess(x, -1e5)
+        self.assertLess(height, 115)
+        self.assertTrue(math.isfinite(x) and math.isfinite(height))
+        self.assertEqual(seat_projection((100, 140), 200, seat), (100, 115 + 25 * 1e4))
+
+    def test_spread_grows_with_depth(self):
+        for depth, spread in ((0, 0.0), (150, 0.25), (300, 0.5)):
+            data = room({"play-left": depth, "govee-left": depth})
+            with self.subTest(depth=depth):
+                self.assertEqual(light_entry(row_of(data, "play-left"), data)["spreads"],
+                                 [spread])
+                self.assertEqual(light_entry(row_of(data, "govee-left"), data)["spreads"],
+                                 [spread] * 7)
+
+    def test_a_spread_sample_averages_the_window(self):
+        raw = frame()
+        point = (0.5, 1)
+        self.assertEqual(_window_sample(raw, point, 0), _sample(raw, point))
+        # Top edge distance 1.5: the window runs from 1.0 to 2.0 in nine steps.
+        samples = [_sample(raw, (step / 8, 1)) for step in range(9)]
+        mean = tuple(round(sum(color[channel] for color in samples) / 9) for channel in range(3))
+        self.assertEqual(_window_sample(raw, point, 0.5), mean)
+        # Across the kink of the palette at distance 3.25 the window differs from the point.
+        kink = (0.75, 0)
+        self.assertNotEqual(_window_sample(raw, kink, 0.25), _sample(raw, kink))
+        # The window wraps round the bottom-left corner: distances -0.1 to 0.2.
+        points = [(-distance, 0) if distance < 0 else (0, distance)
+                  for distance in (0.05 - 0.15 + step * 0.0375 for step in range(9))]
+        colors = [_sample(raw, point) for point in points]
+        mean = tuple(round(sum(color[channel] for color in colors) / 9) for channel in range(3))
+        self.assertEqual(_window_sample(raw, (0, 0.05), 0.15), mean)
+
+    def test_the_monitor_strip_ignores_depth_and_seat(self):
+        base = room()
+        reference = light_entry(row_of(base, "hue-monitor"), base)
+        moved = room(seat={"x": 40, "depth": 200, "height": 160})
+        moved["screen"]["positionCm"]["depth"] = 60
+        row_of(moved, "hue-monitor")["positionCm"]["depth"] = 80
+        self.assertEqual(light_entry(row_of(moved, "hue-monitor"), moved), reference)
+        self.assertEqual(reference["spreads"], [0.0] * 9)
+
+    def test_the_fade_uses_the_lights_own_place(self):
+        near, far = room(), room({"play-left": 20})
+        for data in (near, far):
+            row_of(data, "play-left")["positionCm"].update(x=70, height=85)
+        self.assertEqual(light_entry(row_of(far, "play-left"), far)["gains"],
+                         light_entry(row_of(near, "play-left"), near)["gains"])
+        floor, deep = room(), room({"govee-left": 40})
+        self.assertEqual(light_entry(row_of(deep, "govee-left"), deep)["gains"],
+                         light_entry(row_of(floor, "govee-left"), floor)["gains"])
+        self.assertEqual(light_entry(row_of(deep, "govee-left"), deep)["fade_cm"],
+                         light_entry(row_of(floor, "govee-left"), floor)["fade_cm"])
+
+    def test_a_room_without_a_screen_has_no_projection_change(self):
+        flat, deep = room(), room({"play-left": 100, "govee-left": 100})
+        for data in (flat, deep):
+            del data["screen"], data["seat"]
+        for key in ("play-left", "govee-left"):
+            self.assertEqual(light_entry(row_of(deep, key), deep),
+                             light_entry(row_of(flat, key), flat))
+        self.assertEqual(light_entry(row_of(deep, "play-left"), deep)["spreads"], [0.0])
+
+    def test_the_profile_carries_the_spreads_and_the_frames_use_them(self):
+        data = room({"play-left": 150, "govee-right": 300})
+        row_of(data, "play-left")["positionCm"].update(x=70, height=85)
+        profile = sync_projection.sync_profile(data)
+        self.assertEqual(profile["play_spreads"]["play-left"], 0.25)
+        self.assertEqual(profile["play_spreads"]["play-center"], 0.0)
+        self.assertEqual(profile["govee"]["right"]["spreads"], [0.5] * 7)
+        self.assertEqual(profile["govee"]["left"]["spreads"], [0.0] * 7)
+        raw = frame()
+        entry = profile["lights"]["play-left"]
+        self.assertEqual(
+            project_light_frame(raw, "play-left", profile),
+            [sync_projection._attenuate(_window_sample(raw, entry["samples"][0], 0.25),
+                                        entry["gains"][0])])
+        # Without gains of zero the native frame and the light frame agree.
+        profile["play_gains"]["play-left"] = 1
+        profile["lights"]["play-left"]["gains"] = [1]
+        self.assertEqual(project_native_frame(raw, profile)[11],
+                         project_light_frame(raw, "play-left", profile)[0])
+        # Profiles without spreads (older callers) project as before.
+        for key in ("play_spreads",):
+            del profile[key]
+        del profile["govee"]["right"]["spreads"]
+        del entry["spreads"]
+        self.assertEqual(project_native_frame(raw, profile)[11],
+                         sync_projection._attenuate(_sample(raw, entry["samples"][0]), 1))
+        self.assertEqual(len(project_govee_frame(raw, "right", profile)), 7)
 
 if __name__ == "__main__":
     unittest.main()

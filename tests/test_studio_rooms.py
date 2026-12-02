@@ -1,6 +1,8 @@
 """Room management in Light Studio (#78 stage 4)."""
 
+import fcntl
 import json
+import os
 import sys
 import threading
 import unittest
@@ -13,7 +15,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import validate_layout  # noqa: E402
-from rooms import FIRST_ROOM  # noqa: E402
+from rooms import EDIT_LOCK_FILE, FIRST_ROOM  # noqa: E402
 from test_desk_layout import layout  # noqa: E402
 from test_light_registry import sample  # noqa: E402
 from test_setup_live_status import status  # noqa: E402
@@ -94,6 +96,22 @@ class StudioRoomTests(unittest.TestCase):
         self.assertEqual((body["assigned"], body["placed"]["govee-left"]),
                          ({"govee-left": room}, room))
 
+    def test_a_layout_save_waits_for_an_edit_of_another_process(self):
+        # The gateway moves a row when the Hue app moves a light (hue_placement).
+        answer = self.request("/api/layout")[1]
+        handle = os.open(self.state / EDIT_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, handle)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(self.request(
+            "/api/layout", answer["layout"], **{"If-Match": answer["revision"]})))
+        worker.start()
+        worker.join(0.5)
+        self.assertEqual(result, [])
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        worker.join(5)
+        self.assertEqual(result[0][0], 200)
+
     def test_a_new_room_has_its_own_layout(self):
         status_, body = self.request("/api/rooms/create", {"name": "Bedroom"})
         self.assertEqual(status_, 200)
@@ -106,7 +124,7 @@ class StudioRoomTests(unittest.TestCase):
         self.assertNotIn("screen", answer["layout"])
         layout_ = answer["layout"]
         layout_["furniture"] = [{"id": "piece-0000abcd", "kind": "desk", "x": 100,
-                                 "width": 120, "height": 75}]
+                                 "width": 120, "height": 75, "depth": 0, "deep": 70}]
         status_, saved = self.request("/api/layout?room=" + room, layout_,
                                       **{"If-Match": answer["revision"]})
         self.assertEqual((status_, saved["layout"]["furniture"][0]["width"]), (200, 120))
@@ -150,8 +168,9 @@ class StudioRoomTests(unittest.TestCase):
         bare = answer["layout"]
         self.assertEqual(self.request("/api/rooms/sync-box", {"room": room}),
                          (409, {"accepted": False, "reason": "no_screen"}))
-        hanging = {**bare, "screen": {"positionCm": {"x": 100, "height": 110}, "inches": 32,
-                                      "on": None}}
+        hanging = {**bare, "screen": {"positionCm": {"x": 100, "height": 110, "depth": 0},
+                                      "inches": 32, "on": None},
+                   "seat": {"x": 100, "depth": 130, "height": 115}}
         status_, saved = self.request("/api/layout?room=" + room, hanging,
                                       **{"If-Match": answer["revision"]})
         status_, body = self.request("/api/rooms/sync-box", {"room": room})

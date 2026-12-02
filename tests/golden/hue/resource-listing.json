@@ -362,11 +362,6 @@
        {
         "x": -0.4,
         "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
         "z": 0.4
        }
       ],
@@ -391,11 +386,6 @@
        {
         "x": 0.4,
         "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
         "z": 0.4
        }
       ],
@@ -416,41 +406,6 @@
         "x": -0.4,
         "y": 0.8,
         "z": -0.4
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
-        "z": 0
-       },
-       {
-        "x": -0.4,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": -0.2,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.2,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
-        "z": 0.4
-       },
-       {
-        "x": 0.4,
-        "y": 0.8,
-        "z": 0
        },
        {
         "x": 0.4,
@@ -630,6 +585,21 @@
     "mirek_valid": true
    },
    "color_temperature_delta": {},
+   "content_configuration": {
+    "association": {
+     "association": "not_associated"
+    },
+    "order": {
+     "configurable": true,
+     "order": "forward",
+     "status": "set"
+    },
+    "orientation": {
+     "configurable": true,
+     "orientation": "horizontal",
+     "status": "set"
+    }
+   },
    "dimming": {
     "brightness": 78.74,
     "min_dim_level": 0.1
@@ -658,6 +628,11 @@
     ]
    },
    "gradient": {
+    "mode": "interpolated_palette",
+    "mode_values": [
+     "interpolated_palette"
+    ],
+    "pixel_count": 10,
     "points": [
      {
       "color": {
@@ -772,6 +747,21 @@
     "mirek_valid": true
    },
    "color_temperature_delta": {},
+   "content_configuration": {
+    "association": {
+     "association": "not_associated"
+    },
+    "order": {
+     "configurable": true,
+     "order": "forward",
+     "status": "set"
+    },
+    "orientation": {
+     "configurable": true,
+     "orientation": "horizontal",
+     "status": "set"
+    }
+   },
    "dimming": {
     "brightness": 78.74,
     "min_dim_level": 0.1
@@ -800,6 +790,11 @@
     ]
    },
    "gradient": {
+    "mode": "interpolated_palette",
+    "mode_values": [
+     "interpolated_palette"
+    ],
+    "pixel_count": 10,
     "points": [
      {
       "color": {
@@ -914,6 +909,21 @@
     "mirek_valid": false
    },
    "color_temperature_delta": {},
+   "content_configuration": {
+    "association": {
+     "association": "screen"
+    },
+    "order": {
+     "configurable": true,
+     "order": "forward",
+     "status": "set"
+    },
+    "orientation": {
+     "configurable": true,
+     "orientation": "horizontal",
+     "status": "set"
+    }
+   },
    "dimming": {
     "brightness": 78.74,
     "min_dim_level": 0.1
@@ -942,6 +952,11 @@
     ]
    },
    "gradient": {
+    "mode": "interpolated_palette",
+    "mode_values": [
+     "interpolated_palette"
+    ],
+    "pixel_count": 9,
     "points": [
      {
       "color": {
@@ -2081,6 +2096,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2109,6 +2139,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -2223,6 +2258,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2251,6 +2301,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -2365,6 +2420,21 @@
         "mirek_valid": false
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "screen"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2393,6 +2463,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 9,
         "points": [
          {
           "color": {
@@ -3305,11 +3380,6 @@
            {
             "x": -0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -3334,11 +3404,6 @@
            {
             "x": 0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -3359,41 +3424,6 @@
             "x": -0.4,
             "y": 0.8,
             "z": -0.4
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": -0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0
            },
            {
             "x": 0.4,
@@ -3760,6 +3790,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -3788,6 +3833,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -3902,6 +3952,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -3930,6 +3995,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -4044,6 +4114,21 @@
         "mirek_valid": false
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "screen"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -4072,6 +4157,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 9,
         "points": [
          {
           "color": {
@@ -4979,11 +5069,6 @@
            {
             "x": -0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -5008,11 +5093,6 @@
            {
             "x": 0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -5033,41 +5113,6 @@
             "x": -0.4,
             "y": 0.8,
             "z": -0.4
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": -0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0
            },
            {
             "x": 0.4,

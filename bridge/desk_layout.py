@@ -50,8 +50,12 @@ PREVIEW_FIELDS = {
 # with ``furniture``, a list of desks and cabinets, and makes the screen optional:
 # a monitor or a TV standing on a piece (``on``) or hanging on the wall (``on``
 # null). Older files load with their desk as the first piece and a monitor on it.
-LAYOUT_VERSION = 8
-LAYOUT_VERSIONS = (3, 4, 5, 6, 7, LAYOUT_VERSION)
+# Version 9 adds depth in cm from the front wall: ``depth`` in every ``positionCm``
+# (lights and screen), ``depth`` (the back edge) and ``deep`` (front-to-back size) on
+# every piece, and the top-level ``seat`` (the owner's eye), present only with a
+# screen. Older files load with realistic defaults (see ``default_depth``).
+LAYOUT_VERSION = 9
+LAYOUT_VERSIONS = (3, 4, 5, 6, 7, 8, LAYOUT_VERSION)
 # Calibration controls of a Govee row: name -> (lowest, highest). Zero is neutral;
 # an all-zero calibration is not stored. The migrated Govee rows and every enrolled
 # device row take one; the layout does not know a device's provider, and the
@@ -62,6 +66,17 @@ DEVICE_ROW = re.compile(r"device-[a-f0-9]{32}\Z")
 # A piece of furniture: its id, and the width and height ranges of each kind (cm).
 PIECE_ID = re.compile(r"piece-[0-9a-f]{8}\Z")
 PIECE_SIZES = {"desk": ((80, 240), (50, 120)), "cabinet": ((20, 300), (20, 150))}
+# The front-to-back size ``deep`` of each kind: (lowest, highest), and the default of a
+# piece migrated from before version 9 (cm).
+PIECE_DEEP = {"desk": ((40, 120), 70), "cabinet": ((20, 80), 40)}
+# Depth of the room, from the front wall (cm).
+ROOM_DEPTH = 300
+# The seat is the owner's eye: height range and the default depth and height (cm).
+SEAT_HEIGHT = (80, 200)
+SEAT_DEFAULT = {"depth": 130, "height": 115}
+# Depth given to a position that has none (files before version 9): in front of the
+# back edge of the piece it stands on, a screen on a piece, and anything else (cm).
+DEPTH_DEFAULTS = {"on_piece": 20, "free": 30, "screen_on_piece": 15}
 MAX_PIECES = 12
 # The desk of a layout before version 8 becomes this piece.
 MIGRATED_DESK = "piece-00000001"
@@ -122,14 +137,22 @@ def number(value, low, high):
     return value
 
 
-def grid_position(point):
-    """Return a validated ``{"x", "height"}`` front-wall position on the five-cm grid."""
-    if not isinstance(point, dict) or set(point) != {"x", "height"}:
+def grid_position(point, depth_required=True):
+    """Return a validated position on the five-cm grid: ``{"x", "height", "depth"}`` in
+    version 9, ``{"x", "height"}`` in older files (``depth_required`` false)."""
+    keys = {"x", "height", "depth"} if depth_required else {"x", "height"}
+    if not isinstance(point, dict) or set(point) != keys:
         raise ValueError("Expected centimeter coordinates")
     x, height = number(point["x"], -200, 400), number(point["height"], 0, 300)
-    if any(not math.isclose(v / 5, round(v / 5), abs_tol=1e-7) for v in (x, height)):
+    values = [x, height]
+    if depth_required:
+        values.append(number(point["depth"], 0, ROOM_DEPTH))
+    if any(not math.isclose(v / 5, round(v / 5), abs_tol=1e-7) for v in values):
         raise ValueError("Position must be on the five-centimeter grid")
-    return {"x": x, "height": height}
+    result = {"x": x, "height": height}
+    if depth_required:
+        result["depth"] = values[2]
+    return result
 
 
 def on_grid(value):
@@ -138,13 +161,16 @@ def on_grid(value):
     return value
 
 
-def validate_furniture(value):
-    """Validate the version 8 ``furniture`` list: desks and cabinets on the floor."""
+def validate_furniture(value, depth_required=True):
+    """Validate the ``furniture`` list: desks and cabinets on the floor. A piece before
+    version 9 has no depth: it stands at the wall with its kind's default ``deep``."""
     if not isinstance(value, list) or len(value) > MAX_PIECES:
         raise ValueError("Expected at most twelve pieces of furniture")
     result, seen = [], set()
+    keys = {"id", "kind", "x", "width", "height"}
     for piece in value:
-        if not isinstance(piece, dict) or set(piece) != {"id", "kind", "x", "width", "height"}:
+        if not isinstance(piece, dict) or set(piece) != (
+                keys | {"depth", "deep"} if depth_required else keys):
             raise ValueError("Expected a piece of furniture")
         identifier, kind = piece["id"], piece["kind"]
         if not isinstance(identifier, str) or not PIECE_ID.match(identifier) or identifier in seen:
@@ -153,23 +179,60 @@ def validate_furniture(value):
             raise ValueError("Unknown kind of furniture")
         seen.add(identifier)
         (low_width, high_width), (low_height, high_height) = PIECE_SIZES[kind]
+        (low_deep, high_deep), default_deep = PIECE_DEEP[kind]
+        depth = (on_grid(number(piece["depth"], 0, ROOM_DEPTH)) if depth_required else 0)
+        deep = number(piece["deep"], low_deep, high_deep) if depth_required else default_deep
+        if depth + deep > ROOM_DEPTH:
+            raise ValueError("The piece of furniture leaves the room")
         result.append({"id": identifier, "kind": kind, "x": on_grid(number(piece["x"], -200, 400)),
                        "width": number(piece["width"], low_width, high_width),
-                       "height": number(piece["height"], low_height, high_height)})
+                       "height": number(piece["height"], low_height, high_height),
+                       "depth": depth, "deep": deep})
     return result
 
 
-def validate_screen(value, furniture):
-    """Validate the version 8 ``screen``: one display, a monitor or a TV alike,
-    standing on a piece or hanging (``on`` null). Its height rises to the minimum."""
+def default_screen_depth(support, furniture):
+    """Depth of a screen from before version 9: on a piece it stands 15 cm in front of
+    the piece's back edge; hanging (``support`` None) it is on the wall. A migrated piece
+    is at least 20 cm deep (``PIECE_DEEP``), so the default stays on it."""
+    if support is None:
+        return 0
+    piece = next(piece for piece in furniture if piece["id"] == support)
+    return piece["depth"] + DEPTH_DEFAULTS["screen_on_piece"]
+
+
+def default_depth(device, furniture, screen):
+    """Depth of a validated row from before version 9 (it has ``positionCm`` x and
+    height): the monitor strip takes the screen's depth; a bar (a Play) or a table lamp
+    over a piece stands 20 cm in front of its back edge (on the piece, see
+    ``default_screen_depth``), a table lamp only when it stands on the top; any other
+    light is 30 cm from the wall."""
+    position = device["positionCm"]
+    if device["id"] == "hue-monitor" and screen is not None:
+        return screen["positionCm"]["depth"] if "positionCm" in screen else screen["depth"]
+    shape = row_shape(device)
+    if shape in ("bar", "table"):
+        for piece in furniture:
+            if (abs(position["x"] - piece["x"]) <= piece["width"] / 2
+                    and (shape == "bar" or position["height"] == piece["height"])):
+                return piece["depth"] + DEPTH_DEFAULTS["on_piece"]
+    return DEPTH_DEFAULTS["free"]
+
+
+def validate_screen(value, furniture, depth_required=True):
+    """Validate the ``screen``: one display, a monitor or a TV alike, standing on a
+    piece or hanging (``on`` null). Its height rises to the minimum. Before version 9
+    the position has no depth and gets the default one."""
     if not isinstance(value, dict) or set(value) != {"positionCm", "inches", "on"}:
         raise ValueError("Expected the screen position, size and support")
     inches = number(value["inches"], *DISPLAY_INCHES)
     if value["on"] is not None and value["on"] not in {piece["id"] for piece in furniture}:
         raise ValueError("The screen stands on a piece that is not in the room")
-    position = grid_position(value["positionCm"])
+    position = grid_position(value["positionCm"], depth_required)
     position["height"] = max(position["height"],
                              minimum_anchor_height({"id": "hue-monitor"}, inches))
+    if not depth_required:
+        position["depth"] = default_screen_depth(value["on"], furniture)
     return {"positionCm": position, "inches": inches, "on": value["on"]}
 
 
@@ -179,6 +242,23 @@ def screen_support(layout):
     if screen is None or screen["on"] is None:
         return None
     return next(piece for piece in layout["furniture"] if piece["id"] == screen["on"])
+
+
+def validate_seat(value, screen):
+    """Validate the version 9 ``seat``, the owner's eye: ``{"x", "depth", "height"}`` on
+    the five-cm grid. It belongs to a room with a screen; without one it is refused.
+    A missing seat (None) becomes the default one, below the screen's centre."""
+    if screen is None:
+        if value is not None:
+            raise ValueError("A seat needs a screen")
+        return None
+    if value is None:
+        return {"x": screen["positionCm"]["x"], **SEAT_DEFAULT}
+    if not isinstance(value, dict) or set(value) != {"x", "depth", "height"}:
+        raise ValueError("Expected the seat position")
+    return {"x": on_grid(number(value["x"], -200, 400)),
+            "depth": on_grid(number(value["depth"], 0, ROOM_DEPTH)),
+            "height": on_grid(number(value["height"], *SEAT_HEIGHT))}
 
 
 def validate_sync_box(value):
@@ -199,13 +279,16 @@ def screen_size(layout):
 
 
 def validate_layout(value):
-    allowed = {"version", "gridStepCm", "room", "desk", "monitorInches", "screen", "furniture",
-               "devices", "syncZone", "sceneZone", "syncBox", *FALLOFF_DEFAULTS}
+    allowed = {"version", "gridStepCm", "room", "desk", "monitorInches", "screen", "seat",
+               "furniture", "devices", "syncZone", "sceneZone", "syncBox", *FALLOFF_DEFAULTS}
     version = value.get("version") if isinstance(value, dict) else None
     if (not isinstance(value, dict) or set(value) - allowed or type(version) is not int
             or version not in LAYOUT_VERSIONS):
-        raise ValueError("Expected a desk layout of version three to eight")
-    if version == LAYOUT_VERSION:
+        raise ValueError("Expected a desk layout of version three to nine")
+    current = version == LAYOUT_VERSION
+    if "seat" in value and not current:
+        raise ValueError("Only version nine carries a seat")
+    if version >= 8:
         if "desk" in value or "monitorInches" in value or "furniture" not in value:
             raise ValueError("Version eight carries furniture, not a desk")
     elif ("furniture" in value or (version == 7) != ("screen" in value)
@@ -213,14 +296,15 @@ def validate_layout(value):
         raise ValueError("Version seven carries the screen object, older versions monitorInches")
     if value.get("gridStepCm", 5) != 5:
         raise ValueError("Desk placement requires a five-centimeter grid")
-    if version == LAYOUT_VERSION:
-        furniture = validate_furniture(value["furniture"])
+    if version >= 8:
+        furniture = validate_furniture(value["furniture"], current)
     else:
         desk = value.get("desk")
         if not isinstance(desk, dict) or set(desk) != {"width", "height"}:
             raise ValueError("Expected desk dimensions")
         # Before version 8 the desk stood at the room axis.
-        furniture = validate_furniture([{"id": MIGRATED_DESK, "kind": "desk", "x": 100, **desk}])
+        furniture = validate_furniture([{"id": MIGRATED_DESK, "kind": "desk", "x": 100, **desk}],
+                                       False)
     room = value.get("room", "Mykola Office")
     if not isinstance(room, str) or not 1 <= len(room) <= 40:
         raise ValueError("Invalid room name")
@@ -235,8 +319,8 @@ def validate_layout(value):
         "furniture": furniture,
         "devices": [],
     }
-    if version == LAYOUT_VERSION:
-        screen = (validate_screen(value["screen"], furniture)
+    if version >= 8:
+        screen = (validate_screen(value["screen"], furniture, current)
                   if value.get("screen") is not None else None)
     elif version == 7:
         old = value["screen"]
@@ -244,10 +328,11 @@ def validate_layout(value):
             raise ValueError("Expected the screen position and size")
         # Version 7 knew monitors only: 19-55 inches.
         number(old["inches"], 19, 55)
-        screen = validate_screen({**old, "on": MIGRATED_DESK}, furniture)
+        screen = validate_screen({**old, "on": MIGRATED_DESK}, furniture, False)
     else:
         # Before version 7 the monitor row carries the screen position (below).
-        screen = {"inches": number(value.get("monitorInches"), 19, 55), "on": MIGRATED_DESK}
+        screen = {"inches": number(value.get("monitorInches"), 19, 55), "on": MIGRATED_DESK,
+                  "depth": default_screen_depth(MIGRATED_DESK, furniture)}
     seen = set()
     for row in devices:
         if not isinstance(row, dict) or set(row) - PREVIEW_FIELDS:
@@ -259,7 +344,7 @@ def validate_layout(value):
         if key not in ROLES and not re.fullmatch(r"virtual-[a-z0-9]{1,32}", key) and not real:
             raise ValueError("Unknown layout identity")
         seen.add(key)
-        position = grid_position(row.get("positionCm"))
+        position = grid_position(row.get("positionCm"), current)
         x, height = position["x"], position["height"]
         orientation = row.get("orientation", "horizontal")
         if orientation not in ("horizontal", "vertical"):
@@ -318,6 +403,8 @@ def validate_layout(value):
             device.update(name=name, model=model, shape=shape, zones=zones)
         device['positionCm']['height'] = max(height, minimum_anchor_height(
             device, screen["inches"] if screen is not None else None))
+        device['positionCm']['depth'] = (position["depth"] if current
+                                         else default_depth(device, furniture, screen))
         if key == "hue-monitor" and screen is not None:
             if "positionCm" in screen:
                 # The screen is authoritative: its row follows it.
@@ -331,6 +418,9 @@ def validate_layout(value):
             raise ValueError("An older layout needs its monitor row")
         # One key order for every version: Light Studio compares layouts as JSON text.
         result["screen"] = {key: screen[key] for key in ("positionCm", "inches", "on")}
+    seat = validate_seat(value.get("seat"), result.get("screen"))
+    if seat is not None:
+        result["seat"] = seat
     if value.get("syncBox") is not None:
         result["syncBox"] = validate_sync_box(value["syncBox"])
     if value.get('syncZone') is not None:
@@ -355,15 +445,21 @@ def composed(device):
     return device.get("enabled", True) and device.get("syncRole", "sync") == "sync"
 
 
+def row_shape(device):
+    """The drawing shape of a row: the role rows have theirs, other rows store it."""
+    identifier = device['id']
+    return ('floor' if identifier in ('govee-left', 'govee-right') else
+            'bar' if identifier in ('play-left', 'play-center', 'play-right')
+            else device.get('shape'))
+
+
 def minimum_anchor_height(device, monitor_inches):
     """Keep the complete schematic body above the floor on the five-cm grid."""
     identifier = device['id']
     if identifier == 'hue-monitor' and monitor_inches is not None:
         display_height = monitor_inches * 2.54 * 9 / math.hypot(16, 9)
         return math.ceil((display_height / 2 + 4.8) / 5) * 5
-    shape = ('floor' if identifier in ('govee-left','govee-right') else
-             'bar' if identifier in ('play-left','play-center','play-right')
-             else device.get('shape'))
+    shape = row_shape(device)
     if shape == 'floor':
         return 60
     if shape == 'table':
@@ -449,6 +545,15 @@ class LayoutStore:
 
     def revision(self):
         return self.digest(self.snapshot())
+
+    def generation(self):
+        """Changes with every save of the file, also one that writes the same content
+        (a light moved away and back), or None without a file."""
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
 
     def response(self):
         data = self.snapshot()

@@ -1,8 +1,9 @@
 {
- "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. After each light write the replay reads the light, so an ignored write fails it. Repeated polls of the bridge resource and the dimming slider are kept once each.",
+ "description": "The Hue app (iOS) session recorded on the owner's bridge on 2026-12-01: bridge and resource reads, the v1 config, a light switched off and on and dimmed, then a scene recalled, played (dynamic_palette) and stopped the way the app stops it (recall active). The app recalled an existing scene; the replay creates one first, with the request of the gradient-play-stop flow. After each light write the replay reads the light, so an ignored write fails it. A wired bridge has no Wi-Fi: the bridge lists no wifi_connectivity, and a key it does not know still gets 403. Repeated polls of the bridge resource and the dimming slider are kept once each.",
  "flow": "hue-app-session",
  "keys": {
-  "<key:1>": "probe"
+  "<key:1>": "probe",
+  "<key:9>": "invalid"
  },
  "source": "capture",
  "state": [
@@ -885,6 +886,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -913,6 +929,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -1027,6 +1048,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -1055,6 +1091,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -1169,6 +1210,21 @@
         "mirek_valid": false
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "screen"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -1197,6 +1253,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 9,
         "points": [
          {
           "color": {
@@ -2109,11 +2170,6 @@
            {
             "x": -0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -2138,11 +2194,6 @@
            {
             "x": 0.4,
             "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
             "z": 0.4
            }
           ],
@@ -2163,41 +2214,6 @@
             "x": -0.4,
             "y": 0.8,
             "z": -0.4
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0
-           },
-           {
-            "x": -0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": -0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.2,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0.4
-           },
-           {
-            "x": 0.4,
-            "y": 0.8,
-            "z": 0
            },
            {
             "x": 0.4,
@@ -2528,6 +2544,7 @@
      "LogLevel": "INFO",
      "Remote API enabled": false,
      "UTC": "<time>",
+     "analyticsconsent": false,
      "apiversion": "1.78.0",
      "backup": {
       "errorcode": 0,
@@ -2539,6 +2556,7 @@
      "discovery": false,
      "factorynew": false,
      "gateway": "<ip>",
+     "httpblocked": false,
      "internetservices": {
       "internet": "disconnected",
       "remoteaccess": "disconnected",
@@ -2563,6 +2581,7 @@
      "proxyaddress": "none",
      "proxyport": 0,
      "replacesbridgeid": null,
+     "starterkitid": "",
      "swupdate": {
       "checkforupdate": false,
       "devicetypes": {
@@ -2616,13 +2635,28 @@
     "body": {
      "errors": [
       {
-       "description": "Not Found"
+       "description": "Service Unavailable"
       }
      ]
     },
     "mimetype": "application/json",
-    "status": 200
+    "status": 503
    }
+  },
+  {
+   "request": {
+    "headers": {
+     "hue-application-key": "<key:9>"
+    },
+    "method": "GET",
+    "path": "/clip/v2/resource/wifi_connectivity"
+   },
+   "response": {
+    "body": "",
+    "mimetype": "application/json",
+    "status": 403
+   },
+   "setup": true
   },
   {
    "request": {
@@ -2697,6 +2731,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2725,6 +2774,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -2884,6 +2938,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 78.74,
         "min_dim_level": 0.1
@@ -2912,6 +2981,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -3071,6 +3145,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 51.57,
         "min_dim_level": 0.1
@@ -3099,6 +3188,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {
@@ -3258,6 +3352,21 @@
         "mirek_valid": true
        },
        "color_temperature_delta": {},
+       "content_configuration": {
+        "association": {
+         "association": "not_associated"
+        },
+        "order": {
+         "configurable": true,
+         "order": "forward",
+         "status": "set"
+        },
+        "orientation": {
+         "configurable": true,
+         "orientation": "horizontal",
+         "status": "set"
+        }
+       },
        "dimming": {
         "brightness": 100.0,
         "min_dim_level": 0.1
@@ -3286,6 +3395,11 @@
         ]
        },
        "gradient": {
+        "mode": "interpolated_palette",
+        "mode_values": [
+         "interpolated_palette"
+        ],
+        "pixel_count": 10,
         "points": [
          {
           "color": {

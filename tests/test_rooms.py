@@ -1,6 +1,8 @@
 """Rooms of connected lights: the room index and one layout per room (#78 stage 1)."""
 
 import json
+import stat
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +11,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import LayoutStore, validate_layout  # noqa: E402
-from rooms import FIRST_ROOM, RoomRefused, Rooms, validate_index  # noqa: E402
+from rooms import EDIT_LOCK_FILE, FIRST_ROOM, RoomRefused, Rooms, validate_index  # noqa: E402
 from test_desk_layout import layout  # noqa: E402
 
 SECOND = "room-0a1b2c3d"
@@ -164,6 +166,48 @@ class RoomsTests(unittest.TestCase):
 
 
 
+class EditLockTests(unittest.TestCase):
+    """Light Studio and the gateway edit the same room files from two processes."""
+
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_rooms_")
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+
+    def other_process_can_lock(self):
+        probe = ("import fcntl, os, sys\n"
+                 "handle = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+                 "try:\n    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "except OSError:\n    sys.exit(1)\n")
+        return subprocess.run([sys.executable, "-c", probe,
+                               str(self.state / EDIT_LOCK_FILE)]).returncode == 0
+
+    def test_an_edit_holds_other_processes_off(self):
+        rooms = Rooms(self.state)
+        with rooms.editing:
+            with rooms.editing, rooms.lock:
+                self.assertFalse(self.other_process_can_lock())
+            self.assertFalse(self.other_process_can_lock())
+        self.assertTrue(self.other_process_can_lock())
+
+    def test_a_reader_does_not_hold_other_processes_off(self):
+        # The adapter reads the rooms per frame; only writers take the file lock.
+        rooms = Rooms(self.state)
+        with rooms.lock:
+            self.assertTrue(self.other_process_can_lock())
+
+    def test_the_lock_file_is_owner_only(self):
+        with Rooms(self.state).editing:
+            pass
+        self.assertEqual(stat.S_IMODE((self.state / EDIT_LOCK_FILE).stat().st_mode), 0o600)
+
+    def test_a_missing_state_folder_needs_no_file_lock(self):
+        rooms = Rooms(self.state / "missing")
+        with rooms.editing:
+            self.assertEqual(rooms.index()["rooms"], [FIRST_ROOM])
+        self.assertFalse((self.state / "missing").exists())
+
+
 class RoomManagementTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="tmp_rooms_manage_")
@@ -175,8 +219,10 @@ class RoomManagementTests(unittest.TestCase):
     def with_display(self, room):
         """Hang a display in ``room``, which the Sync Box needs."""
         layout = self.rooms.store(room).snapshot()
-        self.rooms.save(room, {**layout, "screen": {"positionCm": {"x": 100, "height": 110},
-                                                    "inches": 32, "on": None}})
+        self.rooms.save(room, {**layout, "screen": {"positionCm": {"x": 100, "height": 110,
+                                                                  "depth": 0},
+                                                    "inches": 32, "on": None},
+                             "seat": {"x": 100, "depth": 130, "height": 115}})
         return room
 
     def refused(self, reason, call, *args):
@@ -194,7 +240,7 @@ class RoomManagementTests(unittest.TestCase):
         # A new room is empty: no furniture, no display, no rows.
         layout = self.rooms.store(room).snapshot()
         self.assertEqual((layout["room"], layout["version"], layout["furniture"],
-                          layout["devices"]), ("Bedroom", 8, [], []))
+                          layout["devices"]), ("Bedroom", 9, [], []))
         self.assertNotIn("screen", layout)
         self.assertEqual(self.rooms.index()["sync"], FIRST_ROOM)
         for name in ("", "   ", "x" * 41, 5):
@@ -293,7 +339,7 @@ class RoomManagementTests(unittest.TestCase):
         self.assertEqual(self.rooms.index(), before)
         # The Sync room cannot lose its screen either; another room can.
         screenless = {key: value for key, value in self.rooms.store(FIRST_ROOM).snapshot()
-                      .items() if key != "screen"}
+                      .items() if key not in ("screen", "seat")}
         self.refused("no_screen", self.rooms.save, FIRST_ROOM, screenless)
         self.assertIn("screen", self.rooms.store(FIRST_ROOM).snapshot())
         self.rooms.place_sync_box(None)

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-from sync_guard import RESTART_PAUSES, SyncGuard  # noqa: E402
+from sync_guard import RESTART_PAUSES, STALL_SECONDS, SyncGuard, stream_state_of  # noqa: E402
 
 
 class Box:
@@ -128,6 +128,82 @@ class SyncGuardTests(unittest.TestCase):
             self.stream = stream
             self.assertEqual(self.run_for(200), 0, stream)
         self.assertEqual(self.box.calls, [])
+
+    def test_sync_with_every_light_off_is_not_a_stall(self):
+        self.stream = "blocked"
+        self.assertEqual(self.run_for(600), 0, "no restart over ten minutes")
+        self.assertEqual(self.box.calls, [])
+        self.assertEqual(self.guard.public(), {})
+
+    def test_lights_back_on_without_frames_start_the_stall_clock_then(self):
+        self.stream = "blocked"
+        self.run_for(600)
+        self.stream = "waiting"
+        self.assertEqual(self.run_for(STALL_SECONDS - 5), 0, "the clock starts on their return")
+        self.assertEqual(self.run_for(10), 1)
+        self.assertEqual(self.box.calls, [False, True])
+
+    def test_a_recovery_under_way_ends_when_the_lights_go_off(self):
+        self.stream = "waiting"
+        self.run_for(25)
+        self.assertEqual(self.guard.public(), {"recovery": "restarting"})
+        self.box.calls.clear()
+        self.stream = "blocked"
+        self.assertEqual(self.run_for(600), 0)
+        self.assertEqual(self.box.calls, [])
+        self.assertEqual(self.guard.public(), {})
+        # The tries begin again from the first, from the moment the lights return.
+        self.stream = "waiting"
+        self.assertEqual(self.run_for(10), 0)
+        self.assertEqual(self.run_for(STALL_SECONDS), 1)
+
+    def test_the_guard_reads_blocked_from_the_sync_status(self):
+        off = [{"role": "govee-left", "code": "owner_off"},
+               {"role": "govee-right", "code": "native_off"},
+               {"role": "hue-monitor", "code": "native_off"}]
+        lamps = {name: {"included": True} for name in ("govee-left", "govee-right", "hue-monitor")}
+        lamps["play-left"] = {"included": False}
+        live = {"sync": {"state": "waiting", "reason": "native_unavailable", "blockers": off},
+                "lamps": lamps}
+        self.assertEqual(stream_state_of(live), "blocked", "every Sync light is off")
+        some = {**live, "sync": {**live["sync"], "blockers": off[:2]}}
+        self.assertEqual(stream_state_of(some), "waiting", "one Sync light can still take frames")
+        unknown = {"role": "hue-monitor", "code": "native_stale"}
+        stale = {**live, "sync": {**live["sync"], "blockers": [*off[:2], unknown]}}
+        self.assertEqual(stream_state_of(stale), "waiting", "unknown is not off")
+        for state in ("active", "foreign", "unknown"):
+            other = {**live, "sync": {**live["sync"], "state": state}}
+            self.assertEqual(stream_state_of(other), state)
+        self.assertEqual(stream_state_of({"sync": {"state": "waiting"}, "lamps": {}}), "waiting")
+        self.assertIsNone(stream_state_of({}))
+        self.assertIsNone(stream_state_of(None))
+
+    def test_an_off_stream_with_every_sync_light_off_is_blocked_too(self):
+        # "off": the adapter sees no source streaming while the box reports Sync on. The
+        # status lists the light blockers in this state as in "waiting".
+        off = [{"role": "govee-left", "code": "owner_off"},
+               {"role": "hue-monitor", "code": "native_off"}]
+        lamps = {name: {"included": True} for name in ("govee-left", "hue-monitor")}
+        live = {"sync": {"state": "off", "reason": "native_unavailable", "blockers": off},
+                "lamps": lamps}
+        self.assertEqual(stream_state_of(live), "blocked")
+        able = {**live, "sync": {**live["sync"], "blockers": off[:1]}}
+        self.assertEqual(stream_state_of(able), "off", "one Sync light can take frames")
+        self.assertEqual(stream_state_of({"sync": {"state": "off"}, "lamps": {}}), "off")
+        # The guard acts on both: a blocked stream never restarts, an off one does.
+        self.stream = stream_state_of(live)
+        self.assertEqual(self.run_for(600), 0)
+        self.assertEqual(self.box.calls, [])
+        self.stream = stream_state_of(able)
+        self.assertEqual(self.run_for(25), 1, "a light that can take frames: the stall is real")
+        self.assertEqual(self.box.calls, [False, True])
+
+    def test_a_bridge_restart_with_every_light_off_still_starts_sync_again(self):
+        # The restart stops Sync on the box; the recovery does not read the stream state.
+        self.bridge_guard()
+        self.stream = "blocked"
+        self.assertEqual(self.restart_bridge() + self.run_for(10), 1)
+        self.assertEqual(self.box.calls, [False, True])
 
     def test_nothing_is_done_while_the_box_is_offline_or_switching(self):
         self.stream = "waiting"
