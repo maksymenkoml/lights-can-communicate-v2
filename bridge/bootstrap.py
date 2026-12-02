@@ -302,10 +302,9 @@ desk_seen = {}
 # The number of placement updates each Hue app key has had accepted: a read made while
 # one was saved must not replace what the app knows after it (see keep_desk_read).
 desk_updates = {}
-# The positions of each light in the last placement update each Hue app key had accepted
-# ({key: {slot: positions}}), until that key reads the area again with nothing in
-# between: the same positions sent again are a retry, which moves nothing, whatever
-# reads overlapped the update (see desk_moves).
+# The last placement update each Hue app key had accepted ({key: {slot: positions}}),
+# until that key reads the area again with nothing in between: the same update sent again
+# is a retry, which moves nothing, whatever reads overlapped it (see apply_desk_placement).
 desk_last = {}
 # One placement update at a time saves every update accepted before it.
 desk_placement_lock = threading.Lock()
@@ -369,11 +368,6 @@ def desk_snapshot(reader):
     updates ``reader`` has had accepted. The caller holds the placement lock, under
     which an update is accepted: both come from one state."""
     return {slot: desk_place(slot) for slot in SLOT_CHANNELS}, desk_updates.get(reader, 0)
-
-
-def desk_baselines(places):
-    """What a read of ``places`` teaches the app's key (see desk_seen)."""
-    return {slot: (hue_placement.baseline(place), {}, None) for slot, place in places.items()}
 
 
 if include_entertainment:
@@ -1238,7 +1232,7 @@ def check_desk_placement():
     return None
 
 
-def desk_moves(placement, seen, last):
+def desk_moves(placement, seen):
     """``(changes, known)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
     light the Hue app moved: changed against ``seen``, what the app knows, else against
     what the bridge shows now (see hue_placement.moved). The move applies to the row's
@@ -1249,18 +1243,9 @@ def desk_moves(placement, seen, last):
     remainder was left in (see desk_generation), or None without a remainder: the
     remainder, under half a grid step, ends when anyone else has saved that layout
     since, which includes a light moved away and back. A light without a row, or on
-    the monitor strip, has no remainder.
-
-    A light whose positions are those of ``last`` (the key's last accepted update, see
-    desk_last) is a retry: it does not move, and keeps what the app knows of it, like a
-    light the update leaves out. That holds the remainder while it is valid, if this
-    update saves a room."""
+    the monitor strip, has no remainder."""
     changes, known = {}, {}
-    handled = set()
     for slot, positions in placement.items():
-        if last.get(slot) == positions:
-            continue
-        handled.add(slot)
         found = desk_row(slot)
         if found is None:
             known[slot] = (hue_placement.baseline(positions), {})
@@ -1275,11 +1260,11 @@ def desk_moves(placement, seen, last):
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position
-    # When this update saves a room, a light that does not move in it keeps its pending
-    # remainder if no one else has saved that room since: the save would otherwise end it.
+    # When this update saves a room, a light it leaves out keeps its pending remainder
+    # if no one else has saved that room since: the save would otherwise end it.
     if changes:
         for slot, (baseline, remainder, generation) in seen.items():
-            if slot not in handled and remainder and generation == desk_generation(slot):
+            if slot not in known and remainder and generation == desk_generation(slot):
                 known[slot] = (baseline, remainder)
     return changes, known
 
@@ -1322,7 +1307,8 @@ def keep_desk_read(response):
             response.set_data(json.dumps(answer))
         else:
             desk_last.pop(reader, None)
-        desk_seen[reader] = desk_baselines(places)
+        desk_seen[reader] = {slot: (hue_placement.baseline(place), {}, None)
+                             for slot, place in places.items()}
     return response
 
 
@@ -1345,8 +1331,10 @@ def apply_desk_placement(placement, reader, response):
     """Save a placement the app sent; the caller holds both locks."""
     rooms_before = None
     try:
-        changes, known = desk_moves(
-            placement, desk_seen.get(reader, {}), desk_last.get(reader, {}))
+        # The same update again is a retry: it moves nothing and changes what the app
+        # knows of no light.
+        retry = desk_last.get(reader) == placement
+        changes, known = ({}, {}) if retry else desk_moves(placement, desk_seen.get(reader, {}))
         if changes:
             rooms_before = layout_store.state()
             move_desk_rows(changes)
@@ -1362,7 +1350,7 @@ def apply_desk_placement(placement, reader, response):
         return placement_answer("The light placement could not be saved; try again", 503)
     desk_placement.update(placement)
     desk_updates[reader] = desk_updates.get(reader, 0) + 1
-    desk_last[reader] = {**desk_last.get(reader, {}), **placement}
+    desk_last[reader] = placement
     # A remainder carries the generation after this update's own save: a later one is
     # someone else's.
     desk_seen[reader] = {**desk_seen.get(reader, {}),
