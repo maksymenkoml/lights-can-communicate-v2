@@ -277,12 +277,14 @@ function movableFixture(){
 const isPiece=l=>l.kind==='cabinet'||l.kind==='desk';
 // The strip that wraps the monitor follows the screen: selecting it does not move it.
 const followsMonitor=l=>selected!=='monitor'&&l.form==='strip';
-// What moves in depth: a light and a piece (by its back edge); the display and the
-// Sync Box keep theirs (the box lies halfway into the desk).
-const movesInDepth=l=>selected!=='monitor'&&l.kind!=='box'&&!followsMonitor(l);
+// What moves in depth: a light, a piece (by its back edge) and the display; the Sync Box keeps
+// its own (it lies halfway into the desk).
+const movesInDepth=l=>l.kind!=='box'&&!followsMonitor(l);
 function depthOf(l){return isPiece(l)?pieceBack(l):l.kind==='box'?boxDepth():l.d??0}
 function setDepth(l,d){if(isPiece(l))l.depth=d;else l.d=d}
 const onGrid=v=>Math.round(v/STEP)*STEP;
+// The display stays in the room and, on a desk, within the desk's depth, on the five-cm grid.
+function clampScreen(s){clampFixture(s);if(environment.desk)s.d=ontoPiece(s.d,deskPiece())}
 function clampSeat(s){s.x=clamp(onGrid(s.x),-X_LIMIT,X_LIMIT);s.d=clamp(onGrid(s.d),0,ROOM_DEPTH);s.h=clamp(onGrid(s.h),...SEAT_HEIGHT)}
 // A piece stays in the room: on the grid, its front edge at 300 cm at most.
 function clampPiece(p){p.x=clamp(onGrid(p.x),-X_LIMIT,X_LIMIT);p.depth=clamp(onGrid(p.depth),0,Math.floor((ROOM_DEPTH-(pieceFront(p)-pieceBack(p)))/STEP)*STEP)}
@@ -291,6 +293,7 @@ function deepFor(p,v){const [lo,hi]=PIECE_DEEP[p.kind].range;return clamp(onGrid
 // The Sync Box moves along the desktop only; it keeps a place of its own once it has moved.
 function clampMovable(l){
  if(isPiece(l)){clampPiece(l);return}
+ if(l===strip()){clampScreen(l);return}
  if(l.kind!=='box'){clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h);return}
  l.x=clampBoxX(l.x);l.h=0;
  if(!environment.box&&l.x!==boxX())environment.box=l;
@@ -753,7 +756,7 @@ const dimKey=key=>key?' data-dim="'+key+'"':'';
 function vDim(x,y1,y2,key){return Math.abs(y2-y1)<2?'':'<path class="dim"'+dimKey(key)+' d="M'+(x-4)+' '+y1+'h8M'+(x-4)+' '+y2+'h8M'+x+' '+y1+'V'+y2+'"/>'}
 function hDim(x1,x2,y,key){return Math.abs(x2-x1)<2?'':'<path class="dim"'+dimKey(key)+' d="M'+x1+' '+(y-4)+'v8M'+x2+' '+(y-4)+'v8M'+x1+' '+y+'H'+x2+'"/>'}
 const pt=(x,y)=>num(x)+' '+num(y);
-// The tape measures of a light, numbers only: left-right from the screen axis
+// The tape measures of a light and the depth of the display, numbers only: left-right from the screen axis
 // along the wall base; depth from the wall as an offset dimension beside it, on the side away
 // from the axis, with extension lines from the wall base and from its floor mark, clear of
 // its selection box (a short one has its number past its near end); and the height above the
@@ -765,14 +768,14 @@ function placeDims(o){
  const del=Math.max(0,(G-outer*(W.x-edge))/CAMERA_SCALE,(G-outer*(F.x-edge))/(CAMERA_SCALE*F.k));
  const W2=camera.at(o.x+outer*del,0,0),F2=camera.at(o.x+outer*del,0,o.d);
  const inBox=y=>y>=box.top&&y<=box.bottom,from=(P,gap)=>outer>0?Math.max(P.x+gap,inBox(P.y)?box.right+4*u:-Infinity):Math.min(P.x-gap,inBox(P.y)?box.left-4*u:Infinity);
- let lines=hDim(o.axis,W.x,758,'x');
+ let lines=o.depthOnly?'':hDim(o.axis,W.x,758,'x');
  lines+='<path class="dim ext" data-dim="d-ext" d="M'+pt(from(W,3*u),W.y)+'H'+num(W2.x+outer*6*u)+'"/><path class="dim ext" data-dim="d-ext" d="M'+pt(from(F,o.mark+2*u),F.y)+'H'+num(F2.x+outer*6*u)+'"/>';
  const len=Math.hypot(F2.x-W2.x,F2.y-W2.y);
  if(len>=2){
   const nx=-(F2.y-W2.y)/len*5*u,ny=(F2.x-W2.x)/len*5*u;
   lines+='<path class="dim" data-dim="d" d="M'+pt(W2.x,W2.y)+'L'+pt(F2.x,F2.y)+'"/><path class="dim" data-dim="d-tick" d="M'+pt(W2.x-nx,W2.y-ny)+'L'+pt(W2.x+nx,W2.y+ny)+'M'+pt(F2.x-nx,F2.y-ny)+'L'+pt(F2.x+nx,F2.y+ny)+'"/>';
  }
- let labels=tagSvg((o.axis+W.x)/2,771,Math.abs(dx)+' cm','x',Math.abs(dx));
+ let labels=o.depthOnly?'':tagSvg((o.axis+W.x)/2,771,Math.abs(dx)+' cm','x',Math.abs(dx));
  const depthText=o.d+' cm';
  if(F2.y-W2.y>=34*u)labels+=tagSvg((W2.x+F2.x)/2+outer*9*u,(W2.y+F2.y)/2,depthText,'d',o.d,outer>0?'start':'end');
  else{
@@ -782,11 +785,11 @@ function placeDims(o){
   labels+=tagSvg(x,y,depthText,'d',o.d);
  }
  const rulerX=f.x-outer*Math.max(34*u,(f.right-f.left)/2+22*u);
- if(o.h>0){
+ if(o.h>0&&!o.depthOnly){
   lines+='<path class="dim leader" d="M'+pt(F.x,F.y)+'H'+num(rulerX)+'M'+pt(f.x,o.ky)+'H'+num(rulerX)+'"/>'+vDim(rulerX,F.y,o.ky,'h');
   labels+=tagSvg(rulerX-outer*8*u,(F.y+o.ky)/2,o.h+' cm','h',o.h,outer>0?'end':'start');
  }
- return {lines,labels,knob:knob(o.handle,rulerX,o.ky,'ns-resize',o.label)};
+ return {lines,labels,knob:o.depthOnly?'':knob(o.handle,rulerX,o.ky,'ns-resize',o.label)};
 }
 // A piece's size front to back: along its right side on the top, the handle at the front corner.
 function deepDim(p,handle){
@@ -835,6 +838,8 @@ function handlesSvg(geo){
   m.push({axis:'v',x:f.left-12,y1:camera.at(s.x,deskTop(),s.d??0).y,y2:my+mh,text:gap+' cm',edit:'gap',value:gap,leader:mx-4});
   // Its left-right distance from the room axis, which it defines the screen axis against.
   m.push({axis:'h',x1:500,x2:ax,y:758,text:Math.abs(s.x)+' cm',edit:'x',value:Math.abs(s.x)});
+  // Its depth from the wall, like a light's: the display has its own height and left-right numbers above.
+  add(placeDims({x:s.x,d:s.d??0,h:0,frame:f,axis:ax,mark:camera.floorRadii(10,s.d??0).rx,depthOnly:true}));
   knobs+=knob('mon-size',mx+mw,my+mh,'nwse-resize','Display diagonal');
   diag={x:mx+mw+12,y:my+mh,text:environment.inches+'″',edit:'inches',value:environment.inches};
   chip=chipSvg(cx,my-30,'Display','',[{id:'more',label:'Display'+' settings'}]);
@@ -1654,7 +1659,7 @@ function changeField(key,value){
   // The left-right number is a distance from the room axis: an edit keeps the side.
   const follow=seatStart();
   if(key==='inches')environment.inches=clamp(Math.round(value),...DISPLAY_INCHES);else strip()[key]=key==='x'?(strip().x<0?-1:1)*Math.abs(value):value;
-  clampFixture(strip());seatFollow(follow);
+  clampScreen(strip());seatFollow(follow);
  }else if(l?.kind==='cabinet'){
   keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
  }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}

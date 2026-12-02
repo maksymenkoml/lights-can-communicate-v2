@@ -119,6 +119,12 @@ How depth affects Sync:
     beside the light with extension lines, never over the light, its base, the
     handle or the selection box;
   - height: only when the light's base is above the floor.
+- The display moves like a light: drag moves it in `x` and depth on the floor plane
+  through its middle and keeps its height (5 cm grid). On a desk its depth stays within
+  the desk's footprint (the desk's depth to its depth plus `deep`) and it keeps riding
+  the desk; without a desk it ranges over the room depth (0..300). Its depth shows as
+  a numbers-only tape measure like a light's (typed edits work) beside its own height
+  and left-right numbers. Owner decision 2026-12-01.
 - The monitor strip follows the screen; selecting it shows "Follows the monitor".
 - Furniture: drag moves `x`/`depth`; width, height and `deep` have handles.
 - Floor marks: only the selected light shows its dashed ring on the floor (it stays

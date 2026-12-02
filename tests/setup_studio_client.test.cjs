@@ -3431,6 +3431,95 @@ test('a display left after the desk is removed hangs on the wall',async()=>{
  assert.equal(app.run('environment.screen.d'),15,'undo puts it back on the desk');
 });
 
+// The display moves in depth like a light: on the floor plane through its middle, on the grid.
+const screenAt=app=>json(app,'(({x,h,d})=>({x,h,d}))(strip())');
+const screenGrab=(app,s)=>at(app,s.x,app.run('Math.min(strip().h,PLANE_TOP)'),s.d);
+test('dragging the display moves it left-right and in depth and keeps its height',async()=>{
+ const app=await harness();await app.advance(100);
+ const s=screenAt(app);assert.equal(s.d,15);
+ const node=app.stage.querySelector('[data-select="monitor"]');
+ // A little off the grid: it settles on five centimetres.
+ await dragFrom(app,node,screenGrab(app,s),at(app,s.x+20,app.run('Math.min(strip().h,PLANE_TOP)'),s.d+27),4);
+ await app.advance(300);
+ assert.equal(app.run('selected'),'monitor');
+ assert.deepEqual(screenAt(app),{x:20,h:s.h,d:40});
+ assert.deepEqual(json(app,'[environment.screen.d,lamps.find(l=>l.id==="hue-monitor").d]'),[40,40],'the strip that wraps it follows');
+ assert.equal(app.run('lamps.find(l=>l.id==="hue-monitor").x'),20);
+ assert.equal(app.posts.length,1,'one save');
+ const body=app.posts.at(-1).body;
+ assert.deepEqual(body.screen.positionCm,{x:120,height:s.h,depth:40},'the layout carries the screen depth');
+ assert.equal(body.devices.find(r=>r.id==='hue-monitor').positionCm.depth,40);
+ assert.deepEqual(body.seat,{x:120,depth:155,height:115},'the seat follows the display');
+ app.run('undo()');
+ assert.deepEqual(screenAt(app),s);
+ assert.deepEqual(json(app,'environment.seat'),{x:0,d:130,h:115});
+});
+
+test('the display on a desk stays within the depth of the desk and rides it',async()=>{
+ const app=await harness();await app.advance(100);
+ const node=()=>app.stage.querySelector('[data-select="monitor"]'),h=()=>app.run('Math.min(strip().h,PLANE_TOP)');
+ assert.deepEqual(json(app,'[environment.deskDepth,environment.deskDeep]'),[0,70]);
+ let s=screenAt(app);
+ await dragFrom(app,node(),screenGrab(app,s),at(app,s.x,h(),250));
+ assert.equal(app.run('strip().d'),70,'no deeper than the front edge of the desk');
+ s=screenAt(app);
+ await dragFrom(app,node(),screenGrab(app,s),at(app,s.x,h(),-40));
+ assert.equal(app.run('strip().d'),0,'no nearer than its back edge');
+ // A desk that stands off the wall: the footprint is where the display may stand.
+ await dragFrom(app,app.stage.querySelector('.desk-group .desk-top'),at(app,0,85,70),at(app,0,85,90));
+ assert.deepEqual(json(app,'[environment.deskDepth,strip().d]'),[20,20],'the display rides the desk');
+ s=screenAt(app);
+ await dragFrom(app,node(),screenGrab(app,s),at(app,s.x,h(),0));
+ assert.equal(app.run('strip().d'),20,'the back edge of the desk, not the wall');
+ await dragFrom(app,node(),screenGrab(app,screenAt(app)),at(app,0,h(),200));
+ assert.equal(app.run('strip().d'),90);
+ app.run('select("desk");changeField("deep",40)');
+ assert.equal(app.run('strip().d'),60,'a shallower desk carries the display in');
+});
+
+test('a display without a desk moves over the room depth',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('removeFurniture("desk")');
+ assert.equal(app.run('strip().d'),0);
+ const h=()=>app.run('Math.min(strip().h,PLANE_TOP)'),node=()=>app.stage.querySelector('[data-select="monitor"]');
+ await dragFrom(app,node(),screenGrab(app,screenAt(app)),at(app,0,h(),180));
+ assert.equal(app.run('strip().d'),180);
+ assert.equal(app.run('environment.seat.d'),115+180,'the seat follows');
+ await dragFrom(app,node(),screenGrab(app,screenAt(app)),at(app,0,h(),900));
+ assert.equal(app.run('strip().d'),300,'at most the room depth');
+ await app.advance(300);
+ assert.equal(app.posts.at(-1).body.screen.positionCm.depth,300);
+ assert.equal(app.posts.at(-1).body.screen.on,null);
+ await app.press(node(),'ArrowUp',{shiftKey:true});
+ assert.equal(app.run('strip().d'),295,'toward the wall with the keys');
+});
+
+test('the selected display has a depth tape measure and a typed depth',async()=>{
+ const app=await harness();await app.advance(100);
+ app.run('select("monitor")');
+ const tag=key=>app.stage.querySelector('.handles [data-edit="'+key+'"]');
+ assert.equal(tag('d').textContent,'15 cm');assert.match(tag('d').textContent,/^\d+ cm$/,'numbers only');
+ assert.equal(app.stage.querySelectorAll('.handles [data-edit="x"]').length,1,'one left-right number');
+ assert.equal(app.stage.querySelectorAll('.handles [data-handle="lamp-h"]').length,0,'the gap stays the display\'s own height number');
+ const f=json(app,'frameOf(sceneGeometry())'),box={left:f.left,right:f.right,top:f.top,bottom:f.bottom};
+ assert.ok(!overlaps(tagBox(tag('d')),box),'the depth number is not over the display');
+ const line=app.stage.querySelector('.handles [data-dim="d"]');
+ assert.ok(line,'a depth dimension');
+ const outer=app.run('strip().x')>=0?1:-1,edge=outer>0?box.right:box.left;
+ for(const [x] of pathPoints(line.getAttribute('d')))assert.ok(outer*(x-edge)>0,'the depth line stays outside the display');
+ assert.equal(app.stage.querySelectorAll('.handles [data-dim="d-ext"]').length,2,'two extension lines');
+ // A typed depth: kept on the desk, rounded to the grid.
+ app.run('applyLabelEdit("d",45)');assert.equal(app.run('strip().d'),45);
+ assert.equal(tag('d').textContent,'45 cm');
+ app.run('applyLabelEdit("d",200)');assert.equal(app.run('strip().d'),70,'no deeper than the desk');
+ assert.equal(app.run('environment.seat.d'),130+55,'the seat follows a typed depth');
+ app.run('undo();undo()');
+ assert.equal(app.run('strip().d'),15);
+ // The strip that wraps the display shows no measures of its own.
+ app.run('select("hue-monitor")');
+ assert.equal(app.stage.querySelectorAll('.handles [data-edit]').length,0);
+});
+
 test('the monitor gap is measured at the screen depth',async()=>{
  const app=await harness();await app.advance(100);
  app.run('select("monitor")');
