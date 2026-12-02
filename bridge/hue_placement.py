@@ -52,7 +52,7 @@ def from_hue(position):
             (1 - position["y"]) * (ROOM_DEPTH / 2))
 
 
-def _on_screen(row):
+def on_screen(row):
     return geometry_for(row)["kind"] == "screen"
 
 
@@ -60,7 +60,7 @@ def _places(row, screen, gradient, zones):
     """The (x, height, depth) places a light shows at: the monitor strip from the
     screen's left to its right edge at its middle and depth, a gradient light by its
     first and last zone, any other light at its zone."""
-    if _on_screen(row) and screen is not None:
+    if on_screen(row) and screen is not None:
         center = screen["positionCm"]
         half = screen_size({"screen": screen})[0] / 2
         return [(center["x"] - half, center["height"], center["depth"]),
@@ -90,7 +90,7 @@ def moved(row, before, after):
     """The row's new ``positionCm`` when the app moved the light from ``before`` to
     ``after``, or None when it stays: an echo, a move below the grid step, or the
     monitor strip, which follows the screen."""
-    if _on_screen(row):
+    if on_screen(row):
         return None
     shift = [new - old for old, new in zip(_middle(before), _middle(after))]
     position = row["positionCm"]
@@ -98,6 +98,20 @@ def moved(row, before, after):
               "height": _grid(position["height"] + shift[1], WALL_HEIGHT),
               "depth": _grid(position["depth"] + shift[2], (0, ROOM_DEPTH))}
     return None if result == position else result
+
+
+def advanced(positions, dx, dheight, ddepth=0):
+    """``positions`` moved by ``dx``, ``dheight`` and ``ddepth`` centimeters (left-right,
+    height and depth from the front wall), inside the Hue area: the baseline of an app
+    that is told only the part of its move applied."""
+    def shifted(value, delta):
+        return min(1, max(-1, round(value + delta, 6)))
+
+    return [{**position,
+             "x": shifted(position["x"], 2 * dx / (WALL_X[1] - WALL_X[0])),
+             "y": shifted(position["y"], -ddepth / (ROOM_DEPTH / 2)),
+             "z": shifted(position["z"], 2 * dheight / (WALL_HEIGHT[1] - WALL_HEIGHT[0]))}
+            for position in positions]
 
 
 class InvalidPlacement(ValueError):
