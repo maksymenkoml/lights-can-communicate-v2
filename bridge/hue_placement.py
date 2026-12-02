@@ -49,12 +49,12 @@ def from_hue(position):
             position["z"] * (WALL_HEIGHT[1] - WALL_HEIGHT[0]) / 2 + sum(WALL_HEIGHT) / 2)
 
 
-def _on_screen(row):
+def on_screen(row):
     return geometry_for(row)["kind"] == "screen"
 
 
 def _points(row, screen, gradient, zones):
-    if _on_screen(row) and screen is not None:
+    if on_screen(row) and screen is not None:
         # The monitor strip from the screen's left to its right edge, at its middle.
         center = screen["positionCm"]
         half = screen_size({"screen": screen})[0] / 2
@@ -85,7 +85,7 @@ def moved(row, before, after):
     """The row's new ``positionCm`` when the app moved the light from ``before`` to
     ``after``, or None when it stays: an echo, a move below the grid step, or the
     monitor strip, which follows the screen."""
-    if _on_screen(row):
+    if on_screen(row):
         return None
     (old_x, old_height), (new_x, new_height) = _middle(before), _middle(after)
     position = row["positionCm"]

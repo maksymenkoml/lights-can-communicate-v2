@@ -378,7 +378,9 @@ if include_entertainment:
     def desk_area_api(area):
         result = original_area_api(area)
         if area.id_v2 == GROUP_ID:
-            seen = {}
+            # What the app reads is what it knows: a read of the area keeps it.
+            reader = desk_reader()
+            seen = {} if reader is not None else None
             # Capture anchors stay fixed; physical geometry is projected by the
             # host from Light Studio without changing the Box's stream topology.
             coordinates = CAPTURE_POSITIONS
@@ -392,7 +394,8 @@ if include_entertainment:
                 }
                 # The place the Hue app shows; the channels below stay fixed.
                 place = desk_place(slot)
-                seen[slot] = [dict(position) for position in place]
+                if seen is not None:
+                    seen[slot] = [dict(position) for position in place]
                 locations.append(
                     {
                         "service": dict(service),
@@ -411,8 +414,7 @@ if include_entertainment:
                     )
             result["channels"].sort(key=lambda channel: channel["channel_id"])
             result["locations"] = {"service_locations": locations}
-            reader = desk_reader()
-            if reader is not None:
+            if seen is not None:
                 desk_seen[reader] = seen
         return result
 
@@ -1209,10 +1211,13 @@ def check_desk_placement():
 
 
 def desk_moves(placement, seen):
-    """``{room: {row id: positionCm}}`` for each light the Hue app moved: changed
-    against ``seen``, what the app knows, else against what the bridge shows now (see
-    hue_placement.moved). The move applies to the row's current place."""
-    changes = {}
+    """``(changes, carried)``: ``changes`` is ``{room: {row id: positionCm}}`` for each
+    light the Hue app moved: changed against ``seen``, what the app knows, else against
+    what the bridge shows now (see hue_placement.moved). The move applies to the row's
+    current place. ``carried`` is ``{light: positions}``, the baseline of each light the
+    app changed but whose move was below the grid step: the app's next update is
+    measured against it, so small moves add up."""
+    changes, carried = {}, {}
     for slot, positions in placement.items():
         found = desk_row(slot)
         if found is None:
@@ -1222,7 +1227,9 @@ def desk_moves(placement, seen):
         if position is not None:
             room = layout_store.room_of(desk_rows[slot])
             changes.setdefault(room, {})[desk_rows[slot]] = position
-    return changes
+        elif before != positions and not hue_placement.on_screen(found[0]):
+            carried[slot] = before
+    return changes, carried
 
 
 def move_desk_rows(changes):
@@ -1242,29 +1249,39 @@ def keep_desk_placement(response):
     if not placement or response.status_code != 200:
         return response
     reader = request.headers.get("hue-application-key")
-    with desk_placement_lock, layout_store.editing:
-        rooms_before = None
-        try:
-            changes = desk_moves(placement, desk_seen.get(reader, {}))
-            if changes:
-                rooms_before = layout_store.state()
-                move_desk_rows(changes)
-            hue_placement.save(state, {**desk_placement, **placement})
-        except (OSError, ValueError):
-            # All or nothing: the rooms saved before the failure go back.
-            if rooms_before is not None:
-                try:
-                    layout_store.restore(rooms_before)
-                except (OSError, ValueError) as error:
-                    print(f"Hue placement: the rooms could not be put back: {error}",
-                          file=sys.stderr)
-            return placement_answer("The light placement could not be saved; try again", 503)
-        desk_placement.update(placement)
-        # The app now knows what it sent.
-        desk_seen[reader] = {**desk_seen.get(reader, {}), **placement}
-        area = config["groups"].get("90")
-        for slot in placement:
-            area.locations[config["lights"][slot]] = desk_place(slot)
+    try:
+        # The edit lock opens a file of the state folder, which may not be writable.
+        with desk_placement_lock, layout_store.editing:
+            return apply_desk_placement(placement, reader, response)
+    except OSError:
+        return placement_answer("The light placement could not be saved; try again", 503)
+
+
+def apply_desk_placement(placement, reader, response):
+    """Save a placement the app sent; the caller holds both locks."""
+    rooms_before = None
+    try:
+        changes, carried = desk_moves(placement, desk_seen.get(reader, {}))
+        if changes:
+            rooms_before = layout_store.state()
+            move_desk_rows(changes)
+        hue_placement.save(state, {**desk_placement, **placement})
+    except (OSError, ValueError):
+        # All or nothing: the rooms saved before the failure go back.
+        if rooms_before is not None:
+            try:
+                layout_store.restore(rooms_before)
+            except (OSError, ValueError) as error:
+                print(f"Hue placement: the rooms could not be put back: {error}",
+                      file=sys.stderr)
+        return placement_answer("The light placement could not be saved; try again", 503)
+    desk_placement.update(placement)
+    # The app now knows what it sent, except for the part of a move that did not reach
+    # the grid.
+    desk_seen[reader] = {**desk_seen.get(reader, {}), **placement, **carried}
+    area = config["groups"].get("90")
+    for slot in placement:
+        area.locations[config["lights"][slot]] = desk_place(slot)
     return response
 
 

@@ -546,6 +546,50 @@ class ResourceIntegrityTests(unittest.TestCase):
         self.assertEqual(failed["status"], 503)
         self.assertEqual(self.shown_locations(after), before)
 
+    def test_sub_grid_moves_without_a_read_add_up_to_a_step(self):
+        # Two moves of 2.4 cm each, sent one after the other without a read: each is
+        # below the 5 cm grid, together they are 4.8 cm and move the light one step.
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from hue_placement import to_hue
+        from test_desk_layout import version_seven
+
+        files = {"desk-layout.json": version_seven()}
+        rows = {row["id"]: row for row in version_seven()["devices"]}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        read = self.shown_locations(self.flow("subgrid-read", [get], files)[0])
+
+        def put(shift):
+            sent = {rid: [dict(p) for p in positions] for rid, positions in read.items()}
+            for position in sent["<entertainment:/lights/4>"]:
+                position.update(x=position["x"] + shift)
+            return {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                                "body": self.placement_body(sent)}}
+
+        _, first, second, after = self.flow(
+            "subgrid-moves", [get, put(0.008), put(0.016), get], files)
+        self.assertEqual([first["status"], second["status"]], [200, 200])
+        left = rows["play-left"]["positionCm"]
+        self.assertEqual(self.shown_locations(after)["<entertainment:/lights/4>"],
+                         [to_hue((left["x"] + 5, left["height"]), 0.8)])
+
+    def test_a_placement_whose_room_lock_cannot_be_taken_answers_503(self):
+        sys.path.insert(0, str(ROOT / "bridge"))
+        from rooms import EDIT_LOCK_FILE
+        from test_desk_layout import version_seven
+
+        # A folder where the lock file goes: the lock cannot be opened.
+        files = {"desk-layout.json": version_seven(), EDIT_LOCK_FILE: FOLDER}
+        get = {"request": {"method": "GET", "path": self.AREA, "headers": self.KEY}}
+        before = self.shown_locations(self.flow("lock-read", [get], files)[0])
+        sent = {rid: [dict(p) for p in positions] for rid, positions in before.items()}
+        for position in sent["<entertainment:/lights/4>"]:
+            position.update(x=position["x"] + 0.1)
+        put = {"request": {"method": "PUT", "path": self.AREA, "headers": self.KEY,
+                           "body": self.placement_body(sent)}}
+        failed, after = self.flow("lock-unsaved", [put, get], files)
+        self.assertEqual(failed["status"], 503)
+        self.assertEqual(self.shown_locations(after), before)
+
     def test_a_placement_with_a_key_the_bridge_does_not_know_is_refused_alike(self):
         # The answer must not tell which lights the area holds.
         area = ("/clip/v2/resource/entertainment_configuration/"
