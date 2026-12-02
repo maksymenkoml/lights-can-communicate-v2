@@ -41,6 +41,25 @@ Light Studio now has a control for it.
 - The countdown runs on the page's own clock from the seconds left in the answer, so a
   server clock that differs from the browser's does not matter.
 
+## Apple Home in the card
+
+Apple Home is a connection of our bridge, not an object in the room, so its section
+moved from the Objects panel into the Bridge card. The card has the bridge name and
+address, then **Hue app and Sync Box** (the link-button line, button and countdown),
+then **Apple Home** with its state on the right (Added, Not added, Through Homebridge,
+Moving, Off, Not running). The body of every state, the QR code and setup code, the
+Add as new and Move from Homebridge actions, the hidden `#ah-file` input, the errors,
+the polling and the copy are the same as they were in Objects; only the place changed.
+Objects keeps lamps, furniture, found lamps, the Hue bridge and the Sync Box.
+
+- When Apple Home needs the owner (any state but Added and Off) the Bridge button shows
+  a small attention dot and the tooltip and screen-reader text say "Apple Home needs
+  setup". The card does not open by itself.
+- The card is 320 px wide and scrolls inside when the screen is short (a phone), so the
+  QR code stays readable.
+- The Disconnect warning (`disconnectSub`, `inAppleHome`) reads the same state and is
+  unchanged.
+
 ## API
 
 Both routes follow the Sync Box and Hue bridge routes: local origin only, JSON, empty

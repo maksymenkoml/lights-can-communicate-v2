@@ -2365,7 +2365,8 @@ function hueClick(e){
  return true;
 }
 // Apple Home: the built-in HomeKit bridge says itself whether the Govee lamps are in
-// Apple Home. Until they are, the panel shows its setup code to scan in the Home app;
+// Apple Home. It is a connection of our bridge, so the Bridge card shows it. Until they are
+// added, the card shows the setup code to scan in the Home app;
 // an install with the external Homebridge plugin moves to it with a Homebridge backup.
 let appleHome=null,ahBusy=false,ahError='',ahTimer=null;
 const ahGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
@@ -2378,16 +2379,19 @@ async function refreshAppleHome(){
  appleHome=r.status===200&&AH_STATES.includes(r.body.state)?r.body:null;
  clearTimeout(ahTimer);
  // While the owner scans the code or the move waits, follow the bridge.
- ahTimer=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state)&&panelKind==='list'?setTimeout(()=>refreshAppleHome().then(paintPanel),5000):null;
+ ahTimer=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state)&&bridgeOpen?setTimeout(refreshAppleHome,5000):null;
+ paintBridge();
 }
+// Apple Home needs the owner in every state but Added and Off: the Bridge button shows a dot.
+function appleHomeNeedsAction(){return !!appleHome&&!['added','off'].includes(appleHome.state)}
 async function appleHomeAnswer(r){
  ahBusy=false;
  if(r.status===200&&AH_STATES.includes(r.body.state)){appleHome=r.body;ahError=''}
  else ahError=AH_ERRORS[r.body?.error]||'The core is not answering; try again in a moment.';
- await refreshAppleHome();paintPanel();
+ await refreshAppleHome();
 }
 async function appleHomeMove(file){
- if(ahBusy||!file)return;ahBusy=true;ahError='';paintPanel();
+ if(ahBusy||!file)return;ahBusy=true;ahError='';paintBridge();
  let r;
  try{const res=await fetch('/api/homekit/move',{method:'POST',headers:{'Content-Type':'application/gzip'},body:file});r={status:res.status,body:await res.json().catch(()=>({}))}}
  catch{r={status:0,body:{}}}
@@ -2483,7 +2487,7 @@ function boxRoomClick(e){
  else if(action==='connect'){closePanel();openBoxCard('connect')}
  return true;
 }
-const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-ah','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
  const active=p.contains(document.activeElement)?document.activeElement:null;
@@ -2493,7 +2497,7 @@ function paintPanel(){
   +'<div class="lp-section"><span>Lamps</span></div>'+roomRows()
   +'<div class="lp-section"><span>Furniture</span></div>'+furnitureRows()
   +(found?'<div class="lp-section" id="lp-found"><span>Found</span></div>'+found:'')
-  +boxSection()+hueSection()+appleHomeSection();
+  +boxSection()+hueSection();
  p.scrollTop=top;
  const caret=active?.selectionStart;
  if(focusAttr){const next=p.querySelector('['+focusAttr+(focusValue?'="'+focusValue+'"':'')+']');next?.focus({preventScroll:true});if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret)}
@@ -2545,7 +2549,7 @@ function restoreLamp(id){const l=lamps.find(l=>l.id===id&&l.enabled===false);if(
 function askRemove(id){
  if(id in FURNITURE){const refusal=furnitureRefusal(id);if(refusal){tell(refusal);return}if(!furnitureHere(id))return}
  else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus()}
-function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel);refreshAppleHome().then(paintPanel)}
+function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel)}
 function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null;clearTimeout(hueTimer);hueTimer=null}
 async function refreshDiscovery(session){
  if(panelKind!=='list'||session!==discoverySession||discoveryLoading===session)return;
@@ -2921,7 +2925,7 @@ function tooltipLabelText(node){
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
  if(node.id==='list-toggle')return 'All objects';
  if(node.closest('#bridge-card'))return '';
- if(node.id==='bridge-toggle')return bridgeOpen?'':bridgeLeft()?'Link button pressed':'Press the link button for the Hue app or a Sync Box';
+ if(node.id==='bridge-toggle')return bridgeOpen?'':(bridgeLeft()?'Link button pressed':'Press the link button for the Hue app or a Sync Box')+(appleHomeNeedsAction()?' · Apple Home needs setup':'');
  if(node.dataset.lamp)return '';
  if(node.closest('#stage')&&(['zone','desk','monitor','box'].includes(node.dataset.select)||isCabinet(node.dataset.select)))return '';
  return node.dataset.originalTitle||node.getAttribute('aria-label')||node.textContent.trim().replace(/\s+/g,' ');
@@ -3154,11 +3158,11 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
 $('#object-menu').addEventListener('click',e=>{const b=e.target.closest('[data-menu]');if(!b||b.disabled)return;e.stopPropagation();menuAction(b.dataset.menu)});
 const panel=$('#lamp-panel');
-// The backup picker lives outside the panel, which repaints while the owner chooses.
+// The backup picker lives outside the Bridge card, which repaints while the owner chooses.
 $('#ah-file').addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';appleHomeMove(file)});
 panel.addEventListener('click',e=>{
  if(e.target.closest('[data-close]')){e.stopPropagation();closePanel();return}
- if(hueClick(e)||appleHomeClick(e)||boxRoomClick(e))return;
+ if(hueClick(e)||boxRoomClick(e))return;
  const rm=e.target.closest('[data-remove]');if(rm){e.stopPropagation();askRemove(rm.dataset.remove);return}
  const furnish=e.target.closest('[data-furniture-add]');if(furnish){e.stopPropagation();addFurniture(furnish.dataset.furnitureAdd);return}
  if(e.target.closest('[data-remove-cancel]')){e.stopPropagation();const id=confirmRemove;confirmRemove=null;paintPanel();panel.querySelector('[data-list-lamp="'+id+'"]')?.focus();return}
@@ -3179,7 +3183,7 @@ $('#undo').addEventListener('click',undo);
 $('#redo').addEventListener('click',redo);
 $('#empty-add').addEventListener('click',e=>{e.stopPropagation();openAdd()});
 $('#sync-status').addEventListener('click',()=>{const st=cornerStatus();if(st.lamp)select(st.lamp);else if(['ready','offline','unauthorized'].includes(box.state))boxCard==='info'?closeBoxCard():openBoxCard('info')});
-new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state','data-pairing']});
+new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state','data-pairing','data-attention']});
 document.addEventListener('pointermove',event=>{
  if(event.buttons||drag||pendingDevice){hideTooltip();return}
  const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-tooltip]');queueTooltip(target);
@@ -3391,17 +3395,26 @@ function paintBridge(){
  const toggle=$('#bridge-toggle'),time=toggle.querySelector('.bridge-time'),card=$('#bridge-card');
  toggle.setAttribute('aria-expanded',String(bridgeOpen));
  if(left>0)toggle.dataset.pairing='open';else delete toggle.dataset.pairing;
+ const attention=appleHomeNeedsAction();
+ if(attention)toggle.dataset.attention='apple-home';else delete toggle.dataset.attention;
+ toggle.querySelector('.bridge-attn').hidden=!attention;
  time.hidden=!left;time.textContent=left?bridgeClock(left):'';
  toggle.querySelector('.bridge-word').classList.toggle('bridge-word-sr',left>0);
  card.hidden=!bridgeOpen;
  if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
  else{
   const html='<div class="box-info">'+boxSvg('bridge')+'<div><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div></div>'
-   +'<p class="bridge-copy">Press it when the Hue app or Sync Box asks you to press the button on the bridge.</p>'
+   +'<div class="lp-section"><span>Hue app and Sync Box</span></div><p class="bridge-copy">Press it when the Hue app or Sync Box asks you to press the button on the bridge.</p>'
    +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
-   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="press"></button></div>';
-  // The words change every second; the rest of the card is replaced only when it changes.
-  if(html!==bridgeKeyHtml){bridgeKeyHtml=html;card.innerHTML=html}
+   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="press"></button></div>'
+   +appleHomeSection();
+  // The words change every second; the rest of the card is replaced only when it changes,
+  // and the focus stays on the Apple Home action the owner used.
+  if(html!==bridgeKeyHtml){
+   const had=card.contains(document.activeElement)?document.activeElement.getAttribute('data-ah'):null;
+   bridgeKeyHtml=html;card.innerHTML=html;
+   if(had)card.querySelector('[data-ah="'+had+'"]')?.focus({preventScroll:true});
+  }
   const press=card.querySelector('[data-bridge="press"]');
   press.textContent=left?'Link button pressed · '+bridgeClock(left):'Press link button';
   press.disabled=bridgeBusy;
@@ -3409,13 +3422,13 @@ function paintBridge(){
  if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
 }
 function openBridgeCard(){
- bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();
+ bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();refreshAppleHome();
  const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
  card.querySelector('[data-bridge="press"]')?.focus();
 }
 function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;paintBridge()}
 $('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
-$('#bridge-card').addEventListener('click',e=>{if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
+$('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
 document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
 refreshBridge();

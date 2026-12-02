@@ -2804,16 +2804,17 @@ test('an undragged Sync Box follows the monitor strip when the monitor moves',as
 });
 
 // ------------------------------------------------------------- apple home --
+// Apple Home is a connection of our bridge: its section is in the Bridge card, not in Objects.
 const QR=['1111111','1000001','1011101','1011101','1011101','1000001','1111111'];
 const notAdded={state:'not-added',setupCode:'031-45-154',qr:QR};
 async function appleHomePanel(state,more={}){
  let current=typeof state==='function'?state:()=>state;
- const app=await harness({appleHome:(url,body,type)=>more.post&&url!=='/api/homekit'?more.post(url,body,type):current(),...more.options});
- await app.click(app.$('#list-toggle'));
- return {app,panel:app.$('#lamp-panel'),set:next=>{current=typeof next==='function'?next:()=>next}};
+ const app=await harness({bridge:fakeBridge().api,appleHome:(url,body,type)=>more.post&&url!=='/api/homekit'?more.post(url,body,type):current(),...more.options});
+ await app.click(app.$('#bridge-toggle'));
+ return {app,panel:app.$('#bridge-card'),set:next=>{current=typeof next==='function'?next:()=>next}};
 }
 
-test('Apple Home shows the setup code until the lamps are added',async()=>{
+test('Apple Home shows the setup code in the Bridge card until the lamps are added',async()=>{
  const {app,panel,set}=await appleHomePanel(notAdded);
  assert.match(panel.textContent,/Apple HomeNot added/);
  assert.match(panel.textContent,/Add the Govee lamps to Apple Home/);
@@ -2833,12 +2834,73 @@ test('Apple Home shows the setup code until the lamps are added',async()=>{
  assert.equal(panel.querySelector('svg.ah-qr'),null);
 });
 
+test('the Objects panel no longer shows Apple Home',async()=>{
+ for(const state of [notAdded,{state:'added'},{state:'external'},{state:'off'}]){
+  const app=await harness({bridge:fakeBridge().api,appleHome:()=>state});
+  await app.click(app.$('#list-toggle'));
+  const objects=app.$('#lamp-panel');
+  assert.doesNotMatch(objects.textContent,/Apple Home|Add the Govee lamps|Home app/,state.state);
+  assert.equal(objects.querySelector('[data-ah],svg.ah-qr,.ah-row'),null,state.state);
+  assert.match(objects.textContent,/Lamps/);assert.ok(objects.querySelector('.lp-section'));
+ }
+});
+
+test('the Bridge card has the link button part and the Apple Home part with its state',async()=>{
+ const expected=[[notAdded,'Not added'],[{state:'added'},'Added'],[{state:'external'},'Through Homebridge'],[{state:'waiting'},'Moving'],[{state:'off'},'Off'],[{state:'not-running',reason:'x'},'Not running']];
+ for(const [state,label] of expected){
+  const {panel}=await appleHomePanel(state);
+  const sections=panel.querySelectorAll('.lp-section').map(n=>n.textContent);
+  assert.deepEqual(sections,['Hue app and Sync Box','Apple Home'+label],label);
+  assert.ok(panel.querySelector('[data-bridge="press"]'),'the link button stays above Apple Home');
+ }
+ const {panel}=await appleHomePanel({state:'added'});
+ assert.match(panel.textContent,/Govee lamps are in Apple Home/);
+ assert.match(panel.textContent,/Rooms, scenes and automations live in the Home app/);
+});
+
+test('the Bridge button shows a dot when Apple Home needs setup, and the card does not open by itself',async()=>{
+ const dot=app=>!app.$('#bridge-toggle .bridge-attn').hidden;
+ const needs=[notAdded,{state:'external'},{state:'waiting'},{state:'not-running',reason:'x'}];
+ for(const state of needs){
+  const app=await harness({bridge:fakeBridge().api,appleHome:()=>state});
+  assert.equal(dot(app),true,state.state);
+  assert.equal(app.$('#bridge-card').hidden,true,'the card stays closed');
+  assert.equal(app.$('#bridge-toggle').dataset.attention,'apple-home');
+  assert.match(app.$('#bridge-toggle .bridge-attn').textContent,/Apple Home needs setup/,'an accessible label');
+  app.run('annotateTooltips()');
+  assert.match(app.$('#bridge-toggle').dataset.tooltip,/Apple Home needs setup/);
+ }
+ for(const state of [{state:'added'},{state:'off'}]){
+  const app=await harness({bridge:fakeBridge().api,appleHome:()=>state});
+  assert.equal(dot(app),false,state.state);assert.equal(app.$('#bridge-toggle').dataset.attention,undefined);
+ }
+ // No Apple Home on this install: no dot.
+ assert.equal(dot(await harness({bridge:fakeBridge().api})),false);
+ // The dot goes when the lamps are added in the Home app while the card is open.
+ let state=notAdded;
+ const app=await harness({bridge:fakeBridge().api,appleHome:()=>state});
+ await app.click(app.$('#bridge-toggle'));assert.equal(dot(app),true);
+ state={state:'added'};await app.advance(5000);
+ assert.equal(dot(app),false);assert.match(app.$('#bridge-card').textContent,/Apple HomeAdded/);
+});
+
+test('the Apple Home actions keep the focus in the Bridge card when it repaints',async()=>{
+ const {app,panel}=await appleHomePanel({state:'external'},{post:()=>({status:409,body:{error:'paired'}})});
+ const before=panel.innerHTML;
+ await app.click(panel.querySelector('[data-ah="new"]'));
+ assert.notEqual(panel.innerHTML,before,'the answer repainted the card');
+ assert.match(panel.querySelector('[role="alert"]').textContent,/Apple Home already uses the built-in bridge\./);
+ panel.querySelector('[data-ah="new"]').focus();
+ await app.click(panel.querySelector('[data-ah="new"]'));
+ assert.equal(app.document.activeElement.dataset.ah,'new');
+});
+
 test('Apple Home says when the bridge does not run or HomeKit power is off',async()=>{
  const {app,panel,set}=await appleHomePanel({state:'not-running',reason:'See the container log.'});
  assert.match(panel.textContent,/Apple Home can't reach the lamps/);
  assert.match(panel.textContent,/See the container log\./);
  set({state:'off'});
- await app.click(app.$('#list-toggle'));await app.click(app.$('#list-toggle'));
+ await app.click(app.$('#bridge-toggle'));await app.click(app.$('#bridge-toggle'));
  assert.match(panel.textContent,/Apple Home is off for these lamps/);
  assert.match(panel.textContent,/HomeKit power is off in core\.json/);
 });
@@ -2855,7 +2917,7 @@ test('a plugin install moves to the built-in bridge with a Homebridge backup',as
  assert.ok(panel.querySelector('[data-ah="move"]'),'Move from Homebridge');
  assert.match(panel.querySelector('[data-ah="move"]').textContent,/Move from Homebridge/);
  const file={name:'homebridge-backup.tar.gz',size:155328};
- app.run('paintPanel()');
+ app.run('paintBridge()');
  input.files=[file];app.dispatch(input,'change');await app.settle();
  assert.equal(posts.length,1);
  assert.deepEqual([posts[0].url,posts[0].body,posts[0].type],['/api/homekit/move',file,'application/gzip']);

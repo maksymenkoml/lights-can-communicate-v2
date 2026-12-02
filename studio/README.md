@@ -252,7 +252,8 @@ is not reachable. Removing a row from the layout does not disconnect its light.
 ## Objects panel
 
 The Objects button opens one panel for everything in the room: Lamps, Furniture,
-Found lamps, the Sync Box, the Hue bridge and Apple Home. Pointing at a row marks its object in
+Found lamps, the Sync Box and the Hue bridge. Apple Home is not here: it is a
+connection of our bridge and lives in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
 the room (a lamp's outline; a frame round the desk, a nightstand, the display or
 the Sync Box), and clicking the row selects it. Furniture lists the desk, the
 nightstands (cabinets) and the display with their sizes. The trash on a row, or
@@ -265,19 +266,6 @@ on the selected box) removes it from the room after a confirmation; a box in no
 room is offered to every room with a display ("Add here"). Another room never
 lists it: moving it means removing it there and adding it here.
 
-The Apple Home section shows what the built-in HomeKit bridge reports. Before
-the lamps are in Apple Home, it shows the setup code as a QR code and digits to
-scan in the Home app; then it says that the Govee lamps are in Apple Home. When
-the bridge does not run, it says that Apple Home can't reach the lamps; with
-HomeKit power off in `core.json`, that Apple Home is off for these lamps. An
-install whose Homebridge plugin was paired offers **Move from Homebridge**: the
-owner chooses a Homebridge backup, the core takes the plugin's bridge identity
-from it, and the section asks to remove the plugin from Homebridge. The
-built-in bridge starts once the plugin has stopped for a minute, so the old and
-the new bridge never run together. A refused backup says why; **Add as new**
-gives Apple Home the lamps again without their rooms and scenes. While the
-lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
-Apple Home with its rooms and scenes.
 The display of the Sync Box room cannot be removed ("The Sync Box needs a display
 in its room"). "+ Desk" and "+ Display" add a missing one: the desk at the room
 axis, the display on the desk or hanging at 110 cm. A new room is empty.
@@ -438,6 +426,28 @@ server only, never returned or logged. Routes (local origin only):
 | --- | --- | --- |
 | `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable"}` when the gateway does not answer |
 | `POST /api/bridge/pairing` | `{}` | the same answer with the new `pairing_until`; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
+
+The Bridge card has two parts under the bridge's name and address: **Hue app and
+Sync Box** (the link button above) and **Apple Home**, with its state on the right
+(Added, Not added, Through Homebridge, Moving, Off, Not running). While Apple Home
+needs the owner (any state but Added and Off), the Bridge button shows a small
+attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
+the card never opens by itself. The state is read when the page loads and when the
+card opens, and every 5 s while the card is open and the owner has something to do.
+
+The Apple Home part of the Bridge card shows what the built-in HomeKit bridge reports. Before
+the lamps are in Apple Home, it shows the setup code as a QR code and digits to
+scan in the Home app; then it says that the Govee lamps are in Apple Home. When
+the bridge does not run, it says that Apple Home can't reach the lamps; with
+HomeKit power off in `core.json`, that Apple Home is off for these lamps. An
+install whose Homebridge plugin was paired offers **Move from Homebridge**: the
+owner chooses a Homebridge backup, the core takes the plugin's bridge identity
+from it, and the card asks to remove the plugin from Homebridge. The
+built-in bridge starts once the plugin has stopped for a minute, so the old and
+the new bridge never run together. A refused backup says why; **Add as new**
+gives Apple Home the lamps again without their rooms and scenes. While the
+lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
+Apple Home with its rooms and scenes.
 
 ## Hardware notes
 
