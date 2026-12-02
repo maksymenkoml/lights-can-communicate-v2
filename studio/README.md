@@ -412,10 +412,14 @@ while hidden.
 
 The Hue app and the Hue Sync app ask the owner to press the link button on the
 virtual Hue bridge. The Bridge button at the bottom right, left of undo and redo,
-presses it: its card names the bridge and its LAN address, and Press link button opens
-the gateway's 30-second window (`POST /probe/link`). While the window is open the
-button shows the countdown (for example `0:27`) and the card reads
-`Link button pressed · 0:27`; pressing again gives a fresh 30 s. Closing the card (Esc,
+presses it. The card is a compact list: the bridge's name with its LAN address below,
+then one row per connection (icon, name, and a status or action on the right). The
+row **Hue app, Sync Box** has a small **Link button**, which opens the gateway's
+30-second window (`POST /probe/link`); what it is for ("Press it when the Hue app or
+Sync Box asks you to press the button on the bridge.") is its tooltip and
+description, not text in the card. While the window is open the Bridge button shows
+the countdown (for example `0:27`) and the Link button reads `Pressed · 0:27` and is
+highlighted; pressing again gives a fresh 30 s. Closing the card (Esc,
 an outside click, the button again) leaves the window open. The server keeps the
 window, so a reloaded page still counts down.
 
@@ -427,19 +431,19 @@ server only, never returned or logged. Routes (local origin only):
 | `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable"}` when the gateway does not answer |
 | `POST /api/bridge/pairing` | `{}` | the same answer with the new `pairing_until`; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
-The Bridge card has two parts under the bridge's name and address: **Hue app and
-Sync Box** (the link button above) and **Apple Home**, with its state on the right
-(Added, Not added, Through Homebridge, Moving, Off, Not running). While Apple Home
+The second row is **Apple Home**, with its state on the right (Added, Not added,
+Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
+states what the owner needs shows under the row: the setup code (QR and digits), the
+move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
 needs the owner (any state but Added and Off), the Bridge button shows a small
 attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
 the card never opens by itself. The state is read when the page loads and when the
 card opens, and every 5 s while the card is open and the owner has something to do.
 
-The Apple Home part of the Bridge card shows what the built-in HomeKit bridge reports. Before
-the lamps are in Apple Home, it shows the setup code as a QR code and digits to
-scan in the Home app; then it says that the Govee lamps are in Apple Home. When
-the bridge does not run, it says that Apple Home can't reach the lamps; with
-HomeKit power off in `core.json`, that Apple Home is off for these lamps. An
+The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
+are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home
+app; then its status is Added. When the bridge does not run, the status is Not
+running with the reason; with HomeKit power off in `core.json`, it is Off. An
 install whose Homebridge plugin was paired offers **Move from Homebridge**: the
 owner chooses a Homebridge backup, the core takes the plugin's bridge identity
 from it, and the card asks to remove the plugin from Homebridge. The

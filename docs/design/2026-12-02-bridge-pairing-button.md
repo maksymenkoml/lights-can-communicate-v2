@@ -20,17 +20,21 @@ Light Studio now has a control for it.
 ## Behaviour
 
 - Click the button to open a small card above it, anchored to its right edge. The card
-  shows the bridge name and its LAN address, one line of copy ("Press it when the Hue
-  app or Sync Box asks you to press the button on the bridge.") and the primary button
-  **Press link button**.
+  is a compact list: the bridge name with its LAN address in muted small text below
+  (no icon), then one row per connection in one row style, an icon, a name, and a
+  status or action on the right. No section labels and no sentences. The first row,
+  **Hue app, Sync Box**, has a small secondary button **Link button**; the second is
+  Apple Home (below).
 - The copy follows what the Hue and Hue Sync apps ask for: they show a waiting screen,
   "Press the button on the bridge", keep polling and close it on their own once the
   link button is pressed, so the owner has no other step.
-- Press link button opens the 30-second window. While it is open, the Bridge button
-  shows the countdown (`0:27`) and is highlighted, and the card button reads
-  `Link button pressed · 0:27`. Pressing it again extends the window to a fresh 30 s.
-  When the countdown ends the card button returns to "Press link button" and the Bridge
-  button to its word.
+- The explanation ("Press it when the Hue app or Sync Box asks you to press the button
+  on the bridge.") is the Link button's tooltip and `aria-description`, not visible text.
+- The Link button opens the 30-second window. While it is open, the Bridge button shows
+  the countdown (`0:27`) and is highlighted, and the Link button reads `Pressed · 0:27`
+  and is highlighted. Pressing it again extends the window to a fresh 30 s. When the
+  countdown ends the Link button returns to "Link button" and the Bridge button to its
+  word.
 - The card closes on Esc (focus returns to the button), on an outside click and on a
   second click of the Bridge button. Closing the card does not close the window.
 - Errors show in the card, in its own words: the gateway does not answer ("The bridge
@@ -43,19 +47,20 @@ Light Studio now has a control for it.
 
 ## Apple Home in the card
 
-Apple Home is a connection of our bridge, not an object in the room, so its section
-moved from the Objects panel into the Bridge card. The card has the bridge name and
-address, then **Hue app and Sync Box** (the link-button line, button and countdown),
-then **Apple Home** with its state on the right (Added, Not added, Through Homebridge,
-Moving, Off, Not running). The body of every state, the QR code and setup code, the
-Add as new and Move from Homebridge actions, the hidden `#ah-file` input, the errors,
-the polling and the copy are the same as they were in Objects; only the place changed.
-Objects keeps lamps, furniture, found lamps, the Hue bridge and the Sync Box.
+Apple Home is a connection of our bridge, not an object in the room, so it moved from
+the Objects panel into the Bridge card, as the second row with its state on the right
+(Added, Not added, Through Homebridge, Moving, Off, Not running). Added is only the
+status. In the other states what the owner needs shows compactly under the row: the
+QR code and setup code with "Scan it in the Home app"; the move hint with Add as new
+and Move from Homebridge (the hidden `#ah-file` input is unchanged); the move hint
+while Moving; the reason for Off and Not running; and refusals (`AH_ERRORS`). The API
+calls and the polling are unchanged. Objects keeps lamps, furniture, found lamps, the
+Hue bridge and the Sync Box.
 
 - When Apple Home needs the owner (any state but Added and Off) the Bridge button shows
   a small attention dot and the tooltip and screen-reader text say "Apple Home needs
   setup". The card does not open by itself.
-- The card is 320 px wide and scrolls inside when the screen is short (a phone), so the
+- The card is 280 px wide and scrolls inside when the screen is short (a phone), so the
   QR code stays readable.
 - The Disconnect warning (`disconnectSub`, `inAppleHome`) reads the same state and is
   unchanged.

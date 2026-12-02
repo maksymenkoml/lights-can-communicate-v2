@@ -2817,7 +2817,6 @@ async function appleHomePanel(state,more={}){
 test('Apple Home shows the setup code in the Bridge card until the lamps are added',async()=>{
  const {app,panel,set}=await appleHomePanel(notAdded);
  assert.match(panel.textContent,/Apple HomeNot added/);
- assert.match(panel.textContent,/Add the Govee lamps to Apple Home/);
  assert.match(panel.textContent,/Scan it in the Home app/);
  assert.equal(panel.querySelector('.ah-code').textContent,'031-45-154');
  const qr=panel.querySelector('svg.ah-qr');
@@ -2830,7 +2829,7 @@ test('Apple Home shows the setup code in the Bridge card until the lamps are add
  set({state:'added'});
  await app.advance(5000);
  assert.match(panel.textContent,/Apple HomeAdded/);
- assert.match(panel.textContent,/Govee lamps are in Apple Home/);
+ assert.doesNotMatch(panel.textContent,/Govee lamps|Rooms, scenes/,'Added is only a status');
  assert.equal(panel.querySelector('svg.ah-qr'),null);
 });
 
@@ -2845,17 +2844,18 @@ test('the Objects panel no longer shows Apple Home',async()=>{
  }
 });
 
-test('the Bridge card has the link button part and the Apple Home part with its state',async()=>{
+test('the Bridge card is a list of connections: a row for the link button and one for Apple Home',async()=>{
  const expected=[[notAdded,'Not added'],[{state:'added'},'Added'],[{state:'external'},'Through Homebridge'],[{state:'waiting'},'Moving'],[{state:'off'},'Off'],[{state:'not-running',reason:'x'},'Not running']];
  for(const [state,label] of expected){
   const {panel}=await appleHomePanel(state);
-  const sections=panel.querySelectorAll('.lp-section').map(n=>n.textContent);
-  assert.deepEqual(sections,['Hue app and Sync Box','Apple Home'+label],label);
-  assert.ok(panel.querySelector('[data-bridge="press"]'),'the link button stays above Apple Home');
+  const rows=panel.querySelectorAll('.bridge-row').map(n=>n.textContent.replace(/\s+/g,' ').trim());
+  assert.deepEqual(rows,['Hue app, Sync BoxLink button','Apple Home'+label],label);
+  assert.equal(panel.querySelector('.lp-section,.bridge-copy'),null,'no section labels or sentences');
+  assert.ok(panel.querySelector('.bridge-row [data-bridge="press"]'),'the link button is on the right of its row');
  }
  const {panel}=await appleHomePanel({state:'added'});
- assert.match(panel.textContent,/Govee lamps are in Apple Home/);
- assert.match(panel.textContent,/Rooms, scenes and automations live in the Home app/);
+ assert.equal(panel.querySelectorAll('.bridge-row').length,2);
+ assert.doesNotMatch(panel.textContent,/Govee lamps|Rooms, scenes|Press it when/);
 });
 
 test('the Bridge button shows a dot when Apple Home needs setup, and the card does not open by itself',async()=>{
@@ -2897,18 +2897,21 @@ test('the Apple Home actions keep the focus in the Bridge card when it repaints'
 
 test('Apple Home says when the bridge does not run or HomeKit power is off',async()=>{
  const {app,panel,set}=await appleHomePanel({state:'not-running',reason:'See the container log.'});
- assert.match(panel.textContent,/Apple Home can't reach the lamps/);
+ assert.match(panel.textContent,/Apple HomeNot running/);
  assert.match(panel.textContent,/See the container log\./);
  set({state:'off'});
  await app.click(app.$('#bridge-toggle'));await app.click(app.$('#bridge-toggle'));
- assert.match(panel.textContent,/Apple Home is off for these lamps/);
+ assert.match(panel.textContent,/Apple HomeOff/);
  assert.match(panel.textContent,/HomeKit power is off in core\.json/);
 });
 
 test('a plugin install moves to the built-in bridge with a Homebridge backup',async()=>{
  const posts=[];let state={state:'external'};
  const {app,panel}=await appleHomePanel(()=>state,{post:(url,body,type)=>{posts.push({url,body,type});state={state:'waiting'};return state}});
- assert.match(panel.textContent,/Govee lamps are in Apple Home through Homebridge/);
+ assert.match(panel.textContent,/Apple HomeThrough Homebridge/);
+ assert.match(panel.textContent,/Homebridge, Settings, Backup: download a backup and choose it here/);
+ app.run('annotateTooltips()');
+ assert.equal(panel.querySelector('[data-ah="new"]').dataset.tooltip,'Apple Home gets the lamps again, without their rooms and scenes');
  // One picker outside the panel: the panel repaints while the owner chooses the file.
  const input=app.$('input[type="file"]#ah-file');
  assert.ok(input,'a backup picker');
@@ -4561,12 +4564,18 @@ test('the card names the bridge, its address and the link button it presses',asy
  await app.click(bridgeToggle(app));
  assert.equal(app.$('#bridge-card').hidden,false);
  assert.equal(bridgeToggle(app).getAttribute('aria-expanded'),'true');
- assert.equal(app.$('#bridge-card .box-info b').textContent,'Lights can communicate');
- assert.equal(app.$('#bridge-card .box-info span').textContent,'192.168.1.40');
- assert.match(cardText(app),/Press it when the Hue app or Sync Box asks you to press the button on the bridge\./);
- assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ assert.equal(app.$('#bridge-card .bridge-head b').textContent,'Lights can communicate');
+ assert.equal(app.$('#bridge-card .bridge-head span').textContent,'192.168.1.40');
+ // The explanation is the button's tooltip and description, not text in the card.
+ const hint='Press it when the Hue app or Sync Box asks you to press the button on the bridge.';
+ assert.doesNotMatch(cardText(app),/Press it when/);
+ assert.equal(app.$('#bridge-card .bridge-head').querySelector('svg'),null,'no icon in the header');
+ assert.equal(pressButton(app).getAttribute('aria-description'),hint);
+ app.run('annotateTooltips()');assert.equal(pressButton(app).dataset.tooltip,hint);
+ assert.deepEqual(app.$('#bridge-card').querySelectorAll('.bridge-row').map(n=>n.querySelector('.bridge-name').textContent),['Hue app, Sync Box']);
+ assert.equal(pressButton(app).textContent.trim(),'Link button');
  assert.equal(app.$('#bridge-card').getAttribute('aria-label'),'Bridge link button');
- assert.ok(pressButton(app).classList.contains('primary'));
+ assert.ok(pressButton(app).classList.contains('sm')&&!pressButton(app).classList.contains('primary'),'a small secondary button');
  assert.equal(app.document.activeElement,pressButton(app),'focus moves into the card');
  assert.ok(fake.calls.filter(c=>c.url==='/api/bridge').length>=2,'read on load and again when the card opens');
  assert.equal(fake.calls.some(c=>c.url==='/api/bridge/pairing'),false,'opening the card presses nothing');
@@ -4575,20 +4584,20 @@ test('the card names the bridge, its address and the link button it presses',asy
 test('names from the bridge are escaped',async()=>{
  const {app}=await bridgeApp({name:'<img src=x>',ip:'<b>1</b>'});
  await app.click(bridgeToggle(app));
- assert.equal(app.$('#bridge-card img'),null);assert.equal(app.$('#bridge-card .box-info b').textContent,'<img src=x>');
+ assert.equal(app.$('#bridge-card img'),null);assert.equal(app.$('#bridge-card .bridge-head b').textContent,'<img src=x>');
 });
 
-test('Press link button opens a 30 s window that counts down on the button and in the card',async()=>{
+test('The Link button opens a 30 s window that counts down on the button and in the card',async()=>{
  const {app,fake}=await bridgeApp();
  await app.click(bridgeToggle(app));await app.click(pressButton(app));
  assert.deepEqual(fake.calls.filter(c=>c.url==='/api/bridge/pairing').map(c=>c.body),[{}]);
- assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:30');
+ assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:30');
  assert.equal(toggleText(app),'0:30');assert.equal(bridgeToggle(app).dataset.pairing,'open','highlighted');
  await app.advance(3000);
- assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:27');assert.equal(toggleText(app),'0:27');
+ assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:27');assert.equal(toggleText(app),'0:27');
  await app.advance(26000);assert.equal(toggleText(app),'0:01');
  await app.advance(1000);
- assert.equal(pressButton(app).textContent.trim(),'Press link button');assert.equal(toggleText(app),'Bridge');
+ assert.equal(pressButton(app).textContent.trim(),'Link button');assert.equal(toggleText(app),'Bridge');
  assert.equal(bridgeToggle(app).dataset.pairing,undefined);
  assert.equal(app.$('#bridge-card').hidden,false,'the card stays open');
 });
@@ -4616,7 +4625,7 @@ test('a reload inside the window shows the countdown without opening the card',a
  assert.equal(app.$('#bridge-card').hidden,true);
  await app.advance(4000);assert.equal(toggleText(app),'0:08');
  await app.advance(8000);assert.equal(toggleText(app),'Bridge');
- await app.click(bridgeToggle(app));assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ await app.click(bridgeToggle(app));assert.equal(pressButton(app).textContent.trim(),'Link button');
 });
 
 test('the countdown follows the server clock, not the page clock',async()=>{
@@ -4639,7 +4648,7 @@ test('the card closes on Escape, on an outside click and on a second click; the 
  assert.equal(app.$('#bridge-card').hidden,false,'a click inside the card keeps it');
  await app.click(bridgeToggle(app));assert.equal(app.$('#bridge-card').hidden,true);
  await app.advance(5000);assert.equal(toggleText(app),'0:25');
- await open();assert.equal(pressButton(app).textContent.trim(),'Link button pressed · 0:25','the open window shows when the card returns');
+ await open();assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:25','the open window shows when the card returns');
 });
 
 test('a bridge that does not answer is explained in the card and opens no window',async()=>{
@@ -4648,7 +4657,7 @@ test('a bridge that does not answer is explained in the card and opens no window
  const note=app.$('#bridge-card .note.bad');
  assert.ok(note&&note.getAttribute('role')==='alert');
  assert.match(note.textContent,/The bridge did not answer\. Try again in a moment\./);
- assert.equal(toggleText(app),'Bridge');assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ assert.equal(toggleText(app),'Bridge');assert.equal(pressButton(app).textContent.trim(),'Link button');
  assert.equal(pressButton(app).disabled,false,'it can be tried again');
  fake.fail=null;await app.click(pressButton(app));
  assert.equal(app.$('#bridge-card .note.bad'),null,'the message goes with the next success');
@@ -4667,14 +4676,14 @@ test('an older server without the bridge route still opens the card with a clear
  assert.equal(toggleText(app),'Bridge');
  await app.click(bridgeToggle(app));
  assert.match(cardText(app),/The bridge did not answer/);
- assert.equal(pressButton(app).textContent.trim(),'Press link button');
+ assert.equal(pressButton(app).textContent.trim(),'Link button');
 });
 
-test('the Bridge button has a tooltip that adds to its label and none inside the card',async()=>{
+test('the Bridge button has a tooltip that adds to its label; inside the card only the button has one',async()=>{
  const {app}=await bridgeApp();
  app.run('annotateTooltips()');
  assert.equal(bridgeToggle(app).dataset.tooltip,'Press the link button for the Hue app or a Sync Box');
  await app.click(bridgeToggle(app));app.run('annotateTooltips()');
  assert.equal(bridgeToggle(app).dataset.tooltip,undefined);
- assert.deepEqual(app.$('#bridge-card').querySelectorAll('[data-tooltip]').map(n=>n.dataset.tooltip),[]);
+ assert.deepEqual(app.$('#bridge-card').querySelectorAll('[data-tooltip]').map(n=>n.dataset.bridge),['press'],'the Link button says what it is for');
 });

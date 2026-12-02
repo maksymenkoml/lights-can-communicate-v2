@@ -2406,22 +2406,22 @@ function qrSvg(rows,code){
  rows.forEach((row,y)=>{for(let x=0;x<n;x++)if(row[x]==='1')d+='M'+(x+4)+' '+(y+4)+'h1v1h-1z'});
  return '<svg class="ah-qr" viewBox="0 0 '+size+' '+size+'" role="img" aria-label="Apple Home setup code '+esc(code)+'" shape-rendering="crispEdges"><rect width="'+size+'" height="'+size+'" fill="#fff"/><path fill="#000" d="'+d+'"/></svg>';
 }
-function appleHomeSection(){
+// Apple Home in the Bridge card: one row with its state on the right; what the owner needs
+// to do (the code to scan, the move, the reason) shows compactly under the row.
+function appleHomeRows(){
  const h=appleHome;if(!h)return '';
- const error=ahError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
- const head=state=>'<div class="lp-section"><span>Apple Home</span><span>'+state+'</span></div>';
- const row=(name,sub)=>'<div class="lp-row found ah-row"><span class="lp-glyph">'+ahGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span><span></span></div>';
- if(h.state==='off')return head('Off')+row('Apple Home is off for these lamps','HomeKit power is off in core.json');
- if(h.state==='added')return head('Added')+row('Govee lamps are in Apple Home','Rooms, scenes and automations live in the Home app');
- if(h.state==='not-running')return head('Not running')+row("Apple Home can't reach the lamps",esc(h.reason||''));
- if(h.state==='waiting')return head('Moving')+row('Remove the plugin from Homebridge to finish the move','The built-in bridge starts a minute after the plugin stops')+error;
+ const error=ahError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
+ const rowOf=(status,detail='')=>bridgeRow(ahGlyph,'Apple Home','<span class="bridge-status">'+status+'</span>')+detail;
+ const hint=text=>'<p class="bridge-hint">'+text+'</p>';
+ if(h.state==='off')return rowOf('Off',hint('HomeKit power is off in core.json'));
+ if(h.state==='added')return rowOf('Added');
+ if(h.state==='not-running')return rowOf('Not running',h.reason?hint(esc(h.reason)):'');
+ if(h.state==='waiting')return rowOf('Moving',hint('Remove the plugin from Homebridge to finish the move. The built-in bridge starts a minute after the plugin stops.')+error);
  if(h.state==='external'){
-  // The actions get a line of their own: the panel is too narrow for them beside the text.
-  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
-  return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here')+actions+error;
+  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
+  return rowOf('Through Homebridge',hint('Homebridge, Settings, Backup: download a backup and choose it here')+actions+error);
  }
- return head('Not added')+row('Add the Govee lamps to Apple Home','Scan it in the Home app')
-  +'<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<span class="ah-code">'+esc(h.setupCode||'')+'</span></div>'+error;
+ return rowOf('Not added','<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<div><span class="ah-code">'+esc(h.setupCode||'')+'</span><span class="bridge-hint">Scan it in the Home app</span></div></div>'+error);
 }
 function appleHomeClick(e){
  const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
@@ -2924,6 +2924,8 @@ function tooltipLabelText(node){
  if(node.id==='undo')return node.disabled?'Nothing to undo':'Undo · ⌘Z';
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
  if(node.id==='list-toggle')return 'All objects';
+ if(node.dataset.bridge==='press')return BRIDGE_HINT;
+ if(node.dataset.ah==='new')return 'Apple Home gets the lamps again, without their rooms and scenes';
  if(node.closest('#bridge-card'))return '';
  if(node.id==='bridge-toggle')return bridgeOpen?'':(bridgeLeft()?'Link button pressed':'Press the link button for the Hue app or a Sync Box')+(appleHomeNeedsAction()?' · Apple Home needs setup':'');
  if(node.dataset.lamp)return '';
@@ -3358,6 +3360,9 @@ document.addEventListener('visibilitychange',()=>{++boxGeneration;clearTimeout(b
 // or a Sync Box. The server keeps the window; the page counts down on its own clock from
 // the seconds left when the answer arrived, so a different clock on the server does not matter.
 const BRIDGE_TICK_MS=250;
+// Said by the button's tooltip and description, not as text in the card.
+const BRIDGE_HINT='Press it when the Hue app or Sync Box asks you to press the button on the bridge.';
+const bridgeRow=(icon,name,end)=>'<div class="bridge-row">'+icon+'<span class="bridge-name">'+name+'</span>'+end+'</div>';
 const bridgeErrors={token:"Light Studio has no access to the bridge's link button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
 let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='';
 async function bridgeCall(route,body){
@@ -3403,11 +3408,10 @@ function paintBridge(){
  card.hidden=!bridgeOpen;
  if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
  else{
-  const html='<div class="box-info">'+boxSvg('bridge')+'<div><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div></div>'
-   +'<div class="lp-section"><span>Hue app and Sync Box</span></div><p class="bridge-copy">Press it when the Hue app or Sync Box asks you to press the button on the bridge.</p>'
+  const html='<div class="bridge-head"><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div>'
+   +bridgeRow(boxSvg('bridge'),'Hue app, Sync Box','<button type="button" class="btn sm" data-bridge="press" aria-description="'+esc(BRIDGE_HINT)+'"></button>')
    +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
-   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="press"></button></div>'
-   +appleHomeSection();
+   +appleHomeRows();
   // The words change every second; the rest of the card is replaced only when it changes,
   // and the focus stays on the Apple Home action the owner used.
   if(html!==bridgeKeyHtml){
@@ -3416,7 +3420,8 @@ function paintBridge(){
    if(had)card.querySelector('[data-ah="'+had+'"]')?.focus({preventScroll:true});
   }
   const press=card.querySelector('[data-bridge="press"]');
-  press.textContent=left?'Link button pressed · '+bridgeClock(left):'Press link button';
+  press.textContent=left?'Pressed · '+bridgeClock(left):'Link button';
+  press.classList.toggle('on',left>0);
   press.disabled=bridgeBusy;
  }
  if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
