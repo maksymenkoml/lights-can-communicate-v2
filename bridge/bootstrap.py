@@ -347,6 +347,30 @@ def desk_place(slot, found=None):
     return [dict(zip(("x", "y", "z"), CAPTURE_POSITIONS[channel])) for channel in endpoints]
 
 
+def desk_service(slot):
+    return {"rtype": "entertainment",
+            "rid": str(uuid.uuid5(uuid.NAMESPACE_URL,
+                                  config["lights"][slot].id_v2 + "entertainment"))}
+
+
+def desk_locations(places):
+    """The ``service_locations`` of the area for ``places``, ``{slot: positions}``."""
+    return [{"service": desk_service(slot), "positions": place, "position": place[0],
+             "equalization_factor": 1}
+            for slot, place in places.items()]
+
+
+def desk_snapshot(reader):
+    """``(places, seen, updates)``: where the app is shown each desk light, what a read
+    of them teaches ``reader`` (see desk_seen), and the number of updates ``reader`` has
+    had accepted. The caller holds the placement lock, under which an update is
+    accepted: all three come from one state."""
+    places = {slot: desk_place(slot) for slot in SLOT_CHANNELS}
+    updates = desk_updates.get(reader, 0)
+    seen = {slot: (hue_placement.baseline(place), {}, None) for slot, place in places.items()}
+    return places, seen, updates
+
+
 if include_entertainment:
     if not include_strip or not include_hue_play:
         raise RuntimeError("Desk Entertainment requires all six virtual lights")
@@ -393,30 +417,14 @@ if include_entertainment:
         if area.id_v2 == GROUP_ID:
             # What the app reads is what it knows: a read of the area keeps it.
             reader = desk_reader()
-            seen = {} if reader is not None else None
+            with desk_placement_lock:
+                places, seen, updates = desk_snapshot(reader)
             # Capture anchors stay fixed; physical geometry is projected by the
             # host from Light Studio without changing the Box's stream topology.
             coordinates = CAPTURE_POSITIONS
             result["channels"] = []
-            locations = []
             for slot, channels in SLOT_CHANNELS.items():
-                lamp = config["lights"][slot]
-                service = {
-                    "rtype": "entertainment",
-                    "rid": str(uuid.uuid5(uuid.NAMESPACE_URL, lamp.id_v2 + "entertainment")),
-                }
-                # The place the Hue app shows; the channels below stay fixed.
-                place = desk_place(slot)
-                if seen is not None:
-                    seen[slot] = (hue_placement.baseline(place), {}, None)
-                locations.append(
-                    {
-                        "service": dict(service),
-                        "positions": place,
-                        "position": place[0],
-                        "equalization_factor": 1,
-                    }
-                )
+                service = desk_service(slot)
                 for index, channel in enumerate(channels):
                     result["channels"].append(
                         {
@@ -426,10 +434,10 @@ if include_entertainment:
                         }
                     )
             result["channels"].sort(key=lambda channel: channel["channel_id"])
-            result["locations"] = {"service_locations": locations}
-            if seen is not None:
+            result["locations"] = {"service_locations": desk_locations(places)}
+            if reader is not None:
                 # Kept only if the answer sent holds the desk area (see keep_desk_read).
-                g.desk_read = (reader, seen, result["id"], desk_updates.get(reader, 0))
+                g.desk_read = (reader, seen, result["id"], updates)
         return result
 
     EntertainmentConfiguration.EntertainmentConfiguration.getV2Api = desk_area_api
@@ -1277,19 +1285,26 @@ def keep_desk_read(response):
     """What the app reads is what it knows: kept only when the answer holds the desk
     area (a lookup of another area is answered from the listing, which serializes it
     without sending it). Registered before ``find_listed_resource``, so it sees the
-    final answer."""
+    final answer. An update the app's key has had accepted since the area was serialized
+    has made the positions in the answer stale: they are replaced by the current ones,
+    which are what is kept, so the app echoes what the bridge holds."""
     read = g.pop("desk_read", None)
     if read is None or response.status_code != 200 or response.is_streamed:
         return response
     answer = response.get_json(silent=True)
     data = answer.get("data") if isinstance(answer, dict) else None
-    if isinstance(data, list) and any(
-            isinstance(item, dict) and item.get("id") == read[2] for item in data):
-        reader, seen, _, updates = read
-        with desk_placement_lock:
-            # An update accepted since the area was serialized has made this read stale.
-            if desk_updates.get(reader, 0) == updates:
-                desk_seen[reader] = seen
+    areas = [item for item in data if isinstance(item, dict) and item.get("id") == read[2]
+             ] if isinstance(data, list) else []
+    if not areas:
+        return response
+    reader, seen, _, updates = read
+    with desk_placement_lock:
+        if desk_updates.get(reader, 0) != updates:
+            places, seen, _ = desk_snapshot(reader)
+            for item in areas:
+                item["locations"] = {"service_locations": desk_locations(places)}
+            response.set_data(json.dumps(answer))
+        desk_seen[reader] = seen
     return response
 
 

@@ -68,13 +68,17 @@ class CaptureCompositionTests(unittest.TestCase):
 
         lights = {slot:SimpleNamespace(id_v2=str(uuid.uuid5(uuid.NAMESPACE_DNS, slot)))
                   for slot in SLOT_CHANNELS}
+        import hue_placement
+
         ns = {'original_area_api':lambda _:{}, 'GROUP_ID':'area', 'uuid':uuid,
               'desk_place':lambda _:[{'x':0,'y':0,'z':0}],'desk_reader':lambda:None,
               'CAPTURE_POSITIONS':CAPTURE_POSITIONS,'SLOT_CHANNELS':SLOT_CHANNELS,
-              'config':{'lights':lights},
+              'config':{'lights':lights}, 'hue_placement':hue_placement,
+              'desk_placement_lock':threading.Lock(), 'desk_updates':{},
               'layout_store':SimpleNamespace(snapshot=lambda:(_ for _ in ()).throw(
                   AssertionError('Capture read physical geometry')))}
-        exec(bootstrap_functions('desk_area_api'), ns)
+        exec(bootstrap_functions('desk_service','desk_locations','desk_snapshot',
+                                 'desk_area_api'), ns)
         data = ns['desk_area_api'](SimpleNamespace(id_v2='area'))
         self.assertEqual([x['channel_id'] for x in data['channels']],
                          list(range(len(CAPTURE_POSITIONS))))

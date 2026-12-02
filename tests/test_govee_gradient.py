@@ -2,6 +2,7 @@ import ast
 import importlib.util
 import os
 import sys
+import threading
 import unittest
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 FOLDER = Path(__file__).resolve().parents[1] / "bridge"
 sys.path.insert(0, str(FOLDER))
+import hue_placement  # noqa: E402
 from gradient_profile import configure_hue_gradient, configure_signe, validate_gradient  # noqa: E402
 
 
@@ -153,12 +155,16 @@ class GradientStreamTests(unittest.TestCase):
     def test_bridge_area_lists_channels_in_id_order_with_correct_members(self):
         stream = gradient_stream()
         tree = ast.parse((FOLDER / "bootstrap.py").read_text())
-        function = next(
+        functions = [
             node
             for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == "desk_area_api"
-        )
+            if isinstance(node, ast.FunctionDef)
+            and node.name in ("desk_service", "desk_locations", "desk_snapshot", "desk_area_api")
+        ]
         namespace = {
+            "hue_placement": hue_placement,
+            "desk_placement_lock": threading.Lock(),
+            "desk_updates": {},
             "original_area_api": lambda area: {},
             "desk_place": lambda slot: [{"x": 0, "y": 0, "z": 0}],
             # Outside a Hue app request.
@@ -177,7 +183,7 @@ class GradientStreamTests(unittest.TestCase):
             },
         }
         exec(
-            compile(ast.Module(body=[function], type_ignores=[]), "bootstrap.py", "exec"), namespace
+            compile(ast.Module(body=functions, type_ignores=[]), "bootstrap.py", "exec"), namespace
         )
         area = namespace["desk_area_api"](SimpleNamespace(id_v2=stream.GROUP_ID))
         self.assertEqual([channel["channel_id"] for channel in area["channels"]], list(range(18)))

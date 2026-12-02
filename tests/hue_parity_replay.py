@@ -120,25 +120,53 @@ def replay(g):
 
     def during(sent, other):
         """``(answer to sent, answer to other)``: ``other`` is sent in the middle of
-        ``sent``, on its own thread, once the desk area has been serialized."""
+        ``sent``, on its own thread: once the desk area is serialized (the default), or
+        (``"at": "positions"``) as soon as the first place of a desk light is read, so
+        it meets the read in the middle of collecting the places. It is accepted before
+        the read's answer is finished either way."""
+        answers = []
         area_class = g["EntertainmentConfiguration"].EntertainmentConfiguration
-        original, answers = area_class.getV2Api, []
+        original_area = area_class.getV2Api
+        original_place, original_locations = g["desk_place"], g["desk_locations"]
+        worker = threading.Thread(
+            target=lambda: answers.__setitem__(0, exchange(other["request"])))
+
+        def start():
+            if not answers:
+                answers.append(None)
+                worker.start()
 
         def serialize(area):
-            result = original(area)
-            if not answers and area.id_v2 == g["GROUP_ID"]:
-                answers.append(None)
-                worker = threading.Thread(
-                    target=lambda: answers.__setitem__(0, exchange(other["request"])))
-                worker.start()
+            result = original_area(area)
+            if area.id_v2 == g["GROUP_ID"]:
+                start()
+                # The update is accepted before the answer is sent.
                 worker.join(timeout=30)
             return result
 
-        area_class.getV2Api = serialize
+        def place(*arguments):
+            result = original_place(*arguments)
+            if other.get("at") == "positions":
+                start()
+            return result
+
+        def locations(*arguments):
+            # The places are collected: the update, held at the lock until now, runs.
+            if worker.is_alive():
+                worker.join(timeout=30)
+            return original_locations(*arguments)
+
+        if other.get("at") == "positions":
+            g["desk_place"], g["desk_locations"] = place, locations
+        else:
+            area_class.getV2Api = serialize
         try:
-            return exchange(sent), answers[0]
+            answer = exchange(sent)
         finally:
-            area_class.getV2Api = original
+            area_class.getV2Api = original_area
+            g["desk_place"], g["desk_locations"] = original_place, original_locations
+        worker.join(timeout=30)
+        return answer, answers[0]
 
     for step in fixture["steps"]:
         if "studio" in step:
