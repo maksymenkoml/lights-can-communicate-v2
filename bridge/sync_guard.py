@@ -4,7 +4,9 @@ A restart of the bridge (an update, a crash, Docker) while the box streams makes
 the box stop Sync, or leaves it reporting Sync on while no frame arrives; while
 the bridge warms up the box also drops a new Start. Only a new Start from the
 box recovers it. The guard does that, a few times with growing pauses, and never
-overrides a Stop: Sync stopped while the bridge runs undisturbed stays off.
+overrides a Stop: Sync stopped while the bridge runs undisturbed stays off. While
+every Sync light is off nothing can take frames, so that is no stall: the guard waits
+and counts a stall only from the moment a light can take frames again.
 """
 
 import threading
@@ -31,6 +33,34 @@ RESTART_AFTER = 6.0
 TICK_SECONDS = 5.0
 # Stream states that mean no frames: the adapter answers and nobody else streams.
 STALLED = ("waiting", "off")
+# The stream state while Sync waits for frames only because every Sync light is off.
+BLOCKED = "blocked"
+# Sync blocker codes of a light that is off and takes no frames.
+OFF_CODES = ("owner_off", "native_off")
+
+
+def stream_state_of(live):
+    """Return the stream state the guard judges, from Light Studio's live status.
+
+    Light Studio's "waiting" turns into "blocked" when every light that takes part
+    in Sync is off (the owner's Off or the light's own): no frame can show on any of
+    them, so waiting for frames is not a stall. A light with an unknown state counts
+    as able, so a real stall is never hidden.
+    """
+    sync = live.get("sync") if isinstance(live, dict) else None
+    if not isinstance(sync, dict):
+        return None
+    state = sync.get("state")
+    if state != "waiting":
+        return state
+    lamps = live.get("lamps")
+    lamps = lamps if isinstance(lamps, dict) else {}
+    taking_part = {light for light, lamp in lamps.items()
+                   if isinstance(lamp, dict) and lamp.get("included") is True}
+    blockers = sync.get("blockers")
+    off = {item.get("role") for item in blockers if isinstance(item, dict)
+           and item.get("code") in OFF_CODES} if isinstance(blockers, list) else set()
+    return BLOCKED if taking_part and taking_part <= off else state
 
 
 class SyncGuard:
@@ -126,7 +156,9 @@ class SyncGuard:
         if syncing:
             stream = self.stream_state()
             with self.lock:
-                if stream == "active":
+                if stream in ("active", BLOCKED):
+                    # Frames flow, or no light can take any: nothing to recover. The
+                    # tries and the stall clock begin anew when lights can take frames.
                     self.stalled_since = None
                     self.attempts = 0
                     self.retrying = False

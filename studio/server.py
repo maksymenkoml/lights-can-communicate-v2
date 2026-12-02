@@ -33,7 +33,7 @@ from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
 from rooms import RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
-from sync_guard import SyncGuard  # noqa: E402
+from sync_guard import SyncGuard, stream_state_of  # noqa: E402
 from sync_health import derive as derive_sync_health  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -862,8 +862,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         return 200, {"accepted": True, **rooms_payload()}
 
     def stream_state():
-        sync = live().get("sync")
-        return sync.get("state") if isinstance(sync, dict) else None
+        return stream_state_of(live())
 
     def bridge_frames():
         data = _read_local_json(bridge_url + "/probe/status", 0.5)
