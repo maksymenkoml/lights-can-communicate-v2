@@ -69,6 +69,10 @@ CALIBRATION_ROUTES = {"/api/calibration": "/calibration",
                       "/api/calibration/end": "/calibration/end"}
 HUE_BRIDGE_ROUTES = ("/api/hue-bridge/find", "/api/hue-bridge/pair",
                      "/api/hue-bridge/cancel")
+# The virtual Hue bridge's link button: GET /api/bridge reads it, this route presses it.
+BRIDGE_ROUTES = ("/api/bridge/pairing",)
+# The gateway keeps the link button down for this long (bridge/bootstrap.py /probe/link).
+PAIRING_SECONDS = 30
 HOMEBRIDGE_ROUTES = ("/api/homebridge/code", "/api/homebridge/pair",
                      "/api/homebridge/revoke")
 APPLE_HOME_ROUTES = ("/api/homekit/move", "/api/homekit/new")
@@ -501,7 +505,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 bridge_url="http://127.0.0.1", identify_post=None, calibration_post=None,
                 sync_box=None, hosts=(), lights_post=None, hue_bridge=None,
                 hue_config=None, power_post=None, pairing=None, homekit=None,
-                homekit_reachable=hap_reachable):
+                homekit_reachable=hap_reachable, bridge_address=None, clock=time.time):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
 
     # One staging at a time: the pending check and the staged files go together.
@@ -686,6 +690,62 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             return 409, {"accepted": False,
                          "reason": reason if reason in IDENTIFY_REASONS else "refused"}
         return 503, {"accepted": False, "reason": "adapter unavailable"}
+
+    # The gateway does not report its link button, so the window Light Studio opened is
+    # kept here: a page that reloads inside it still counts down.
+    link = {"until": None}
+    linking = threading.Lock()
+
+    def bridge_window():
+        now = clock()
+        with linking:
+            until = link["until"]
+            if until is not None and until <= now:
+                until = link["until"] = None
+        return {"pairing_until": until, "now": now}
+
+    def bridge_status():
+        """The virtual bridge's name, its LAN address and the open pairing window."""
+        try:
+            data = _read_local_json(bridge_url + "/probe/status", 1)
+        except Exception as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            return 503, {"error": "bridge unavailable", "reason": "unavailable"}
+        name = data.get("name") if isinstance(data, dict) else None
+        if not isinstance(name, str) or not 1 <= len(name) <= 80:
+            name = None
+        return 200, {"name": name, "ip": bridge_address, **bridge_window()}
+
+    def press_link_button():
+        """Press the bridge's link button with the probe token, which stays on this side."""
+        try:
+            with open(state_dir / "probe-token", "rb") as stream:
+                token = stream.read(257).decode("ascii").strip()
+            if not 0 < len(token) <= 256:
+                raise ValueError("Invalid probe token")
+        except (OSError, ValueError):
+            return 503, {"error": "bridge token missing", "reason": "token"}
+        try:
+            status, answer = _post_local_json(bridge_url + "/probe/link", {}, 3,
+                                              {"X-Probe-Token": token})
+        except Exception as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            return 503, {"error": "bridge unavailable", "reason": "unavailable"}
+        if status == 403:
+            return 503, {"error": "bridge refused the token", "reason": "token"}
+        if status != 200:
+            return 503, {"error": "bridge unavailable", "reason": "unavailable"}
+        seconds = answer.get("pairing_window_seconds") if isinstance(answer, dict) else None
+        if type(seconds) is not int or not 1 <= seconds <= 300:
+            seconds = PAIRING_SECONDS
+        with linking:
+            link["until"] = clock() + seconds
+        # The button is down even when the name cannot be read just now.
+        code, body = bridge_status()
+        return 200, body if code == 200 else {"name": None, "ip": bridge_address,
+                                              **bridge_window()}
 
     def calibrate(route, body):
         """Forward a calibration request to the adapter; return (status, public body)."""
@@ -951,6 +1011,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, box_status())
             if path == "/api/hue-bridge":
                 return self.respond(200, bridge.status())
+            if path == "/api/bridge":
+                return self.respond(*bridge_status())
             if path == "/api/homekit" and homekit is not None:
                 return self.respond(200, apple_home())
             if path == "/api/homebridge" and pairing is not None:
@@ -961,8 +1023,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         def do_POST(self):
             path = urlsplit(self.path).path
             if path not in ("/api/layout", "/api/identify", "/api/power", *CALIBRATION_ROUTES,
-                            *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *LIGHT_ROUTES,
-                            *ROOM_ROUTES, *HOMEBRIDGE_ROUTES, *APPLE_HOME_ROUTES):
+                            *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *BRIDGE_ROUTES,
+                            *LIGHT_ROUTES, *ROOM_ROUTES, *HOMEBRIDGE_ROUTES,
+                            *APPLE_HOME_ROUTES):
                 return self.respond(405, {"error": "unsupported write route"})
             if not self.local_request():
                 return self.respond(403, {"error": "local origin required"})
@@ -980,6 +1043,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.sync_box(path.rsplit("/", 1)[1])
             if path in HUE_BRIDGE_ROUTES:
                 return self.hue_bridge(path.rsplit("/", 1)[1])
+            if path in BRIDGE_ROUTES:
+                return self.bridge_pairing()
             if path in LIGHT_ROUTES:
                 return self.lights(LIGHT_ROUTES[path])
             if path in ROOM_ROUTES:
@@ -1185,6 +1250,17 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except OSError:
                 return self.respond(503, {"error": "Hue bridge unavailable"})
 
+        def bridge_pairing(self):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 256:
+                    return self.respond(413, {"error": "bridge payload too large"})
+                if json.loads(self.rfile.read(size)) != {}:
+                    raise ValueError("Expected an empty object")
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid bridge request"})
+            return self.respond(*press_link_button())
+
         def move_bridge(self):
             """Stage the plugin's bridge identity from an uploaded Homebridge backup."""
             if homekit is None:
@@ -1329,11 +1405,12 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
 def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
           adapter_url="http://127.0.0.1:19880", bridge_url="http://127.0.0.1",
-          hosts=(), hue_config=None, power_key_file=None, homekit=None):
+          hosts=(), hue_config=None, power_key_file=None, homekit=None, bridge_address=None):
     """Serve until interrupted; SIGTERM handling belongs to the caller.
 
     ``homekit`` describes the built-in HomeKit bridge: ``directory``, ``authority``
-    and ``address`` (the LAN address it advertises on).
+    and ``address`` (the LAN address it advertises on). ``bridge_address`` is the LAN
+    address of the virtual Hue bridge, shown where the owner pairs a Hue app.
     """
     pairing = None
     if power_key_file is not None:
@@ -1342,7 +1419,8 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
                                     forbidden_file=token_file, studio_port=port)
     handler = handler_for(
         Path(token_file), Path(state_dir), adapter_url=adapter_url, bridge_url=bridge_url,
-        hosts=hosts, hue_config=hue_config, pairing=pairing, homekit=homekit)
+        hosts=hosts, hue_config=hue_config, pairing=pairing, homekit=homekit,
+        bridge_address=bridge_address)
     server = ThreadingHTTPServer((bind, port), handler)
     stop = threading.Event()
     threading.Thread(target=handler.guard.run, args=(stop,), daemon=True).start()

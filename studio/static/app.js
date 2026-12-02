@@ -2920,6 +2920,8 @@ function tooltipLabelText(node){
  if(node.id==='undo')return node.disabled?'Nothing to undo':'Undo · ⌘Z';
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
  if(node.id==='list-toggle')return 'All objects';
+ if(node.closest('#bridge-card'))return '';
+ if(node.id==='bridge-toggle')return bridgeOpen?'':bridgeLeft()?'Pairing is open':'Pair the Hue app or a Sync Box';
  if(node.dataset.lamp)return '';
  if(node.closest('#stage')&&(['zone','desk','monitor','box'].includes(node.dataset.select)||isCabinet(node.dataset.select)))return '';
  return node.dataset.originalTitle||node.getAttribute('aria-label')||node.textContent.trim().replace(/\s+/g,' ');
@@ -2928,6 +2930,7 @@ function tooltipLabel(node){const label=tooltipLabelText(node);return repeatsTex
 function annotateTooltips(){
  document.querySelectorAll('#app button,#app [role="button"],#app [title],#app [data-tooltip]').forEach(node=>{
   const label=tooltipLabel(node);if(label&&node.dataset.tooltip!==label)node.dataset.tooltip=label;
+  else if(!label&&node.dataset.tooltip!==undefined)delete node.dataset.tooltip;
  });
  if(tooltipTarget&&!tooltipTarget.isConnected)hideTooltip();else if(tooltipTarget&&!$('#ui-tooltip').hidden&&$('#ui-tooltip').textContent!==tooltipTarget.dataset.tooltip)revealTooltip(tooltipTarget);
 }
@@ -3176,7 +3179,7 @@ $('#undo').addEventListener('click',undo);
 $('#redo').addEventListener('click',redo);
 $('#empty-add').addEventListener('click',e=>{e.stopPropagation();openAdd()});
 $('#sync-status').addEventListener('click',()=>{const st=cornerStatus();if(st.lamp)select(st.lamp);else if(['ready','offline','unauthorized'].includes(box.state))boxCard==='info'?closeBoxCard():openBoxCard('info')});
-new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state']});
+new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state','data-pairing']});
 document.addEventListener('pointermove',event=>{
  if(event.buttons||drag||pendingDevice){hideTooltip();return}
  const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-tooltip]');queueTooltip(target);
@@ -3195,6 +3198,7 @@ window.addEventListener('blur',hideTooltip);window.addEventListener('resize',hid
 const BOX_POLL_MS=3000,BOX_FAST_MS=1000,BOX_PAIR_S=30,BOX_RING=119.4,BOX_SAY_MS=4000;
 const boxIcons={
  box:'<rect x="3" y="7" width="14" height="6.5" rx="1.6"/><path d="M6 10.2h.01M14 10.2h2"/>',
+ bridge:'<rect x="3" y="10.5" width="14" height="6" rx="2"/><path d="M6.5 13.5h.01M7 7.8a4.2 4.2 0 0 1 6 0M4.8 5.4a7.5 7.5 0 0 1 10.4 0"/>',
  link:'<path d="M8.5 11.5l3-3M7 9l-1.8 1.8a2.6 2.6 0 0 0 3.7 3.7L10.7 13M13 11l1.8-1.8a2.6 2.6 0 0 0-3.7-3.7L9.3 7"/>',
  play:'<path d="M7 5.2v9.6L15 10z" fill="currentColor"/>',
  stop:'<rect x="6" y="6" width="8" height="8" rx="1.3" fill="currentColor"/>',
@@ -3344,6 +3348,77 @@ $('#sync-box').addEventListener('keydown',e=>{if(e.target.id==='box-ip'&&e.key==
 document.addEventListener('pointerdown',e=>{if(boxCard==='info'&&!e.target.closest('#sync-box,#stage [data-select="box"]'))closeBoxCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&boxCard){e.preventDefault();e.stopImmediatePropagation();closeBoxCard();$('#sync-box .box-bar button')?.focus()}},true);
 document.addEventListener('visibilitychange',()=>{++boxGeneration;clearTimeout(boxTimer);if(!document.hidden)refreshBox()});
+
+// ---------------------------------------------------------------- bridge --
+// The Bridge button opens the virtual Hue bridge's link-button window (30 s) for the Hue app
+// or a Sync Box. The server keeps the window; the page counts down on its own clock from
+// the seconds left when the answer arrived, so a different clock on the server does not matter.
+const BRIDGE_TICK_MS=250;
+const bridgeErrors={token:"Light Studio has no access to the bridge's pairing button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
+let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='';
+async function bridgeCall(route,body){
+ try{
+  const r=await fetch('/api/bridge'+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+  return {status:r.status,body:await r.json().catch(()=>({}))};
+ }catch{return {status:0,body:{}}}
+}
+function bridgeLeft(){return bridgeEnd===null?0:Math.max(0,Math.ceil((bridgeEnd-performance.now())/1000))}
+const bridgeClock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+function takeBridge(next){
+ if(!next||typeof next.now!=='number'){bridge=null;bridgeEnd=null;return}
+ bridge={name:typeof next.name==='string'?next.name:'',ip:typeof next.ip==='string'?next.ip:''};
+ const left=typeof next.pairing_until==='number'?next.pairing_until-next.now:0;
+ bridgeEnd=left>0?performance.now()+left*1000:null;
+}
+async function refreshBridge(){
+ const r=await bridgeCall('');
+ if(r.status===200){takeBridge(r.body);bridgeError=''}
+ else{bridge=null;bridgeEnd=null;bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable}
+ paintBridge();
+}
+async function allowPairing(){
+ if(bridgeBusy)return;
+ bridgeBusy=true;bridgeError='';paintBridge();
+ const r=await bridgeCall('/pairing',{});
+ bridgeBusy=false;
+ if(r.status===200){takeBridge(r.body);bridgeError=''}
+ else bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
+ paintBridge();
+}
+function paintBridge(){
+ clearTimeout(bridgeTimer);bridgeTimer=null;
+ const left=bridgeLeft();if(left===0)bridgeEnd=null;
+ const toggle=$('#bridge-toggle'),time=toggle.querySelector('.bridge-time'),card=$('#bridge-card');
+ toggle.setAttribute('aria-expanded',String(bridgeOpen));
+ if(left>0)toggle.dataset.pairing='open';else delete toggle.dataset.pairing;
+ time.hidden=!left;time.textContent=left?bridgeClock(left):'';
+ toggle.querySelector('.bridge-word').classList.toggle('bridge-word-sr',left>0);
+ card.hidden=!bridgeOpen;
+ if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
+ else{
+  const html='<div class="box-info">'+boxSvg('bridge')+'<div><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div></div>'
+   +'<p class="bridge-copy">Pair the Hue app or a Sync Box with this bridge.</p>'
+   +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
+   +'<div class="card-foot"><span class="card-gap"></span><button type="button" class="btn primary" data-bridge="allow"></button></div>';
+  // The words change every second; the rest of the card is replaced only when it changes.
+  if(html!==bridgeKeyHtml){bridgeKeyHtml=html;card.innerHTML=html}
+  const allow=card.querySelector('[data-bridge="allow"]');
+  allow.textContent=left?'Pairing open · '+bridgeClock(left):'Allow pairing';
+  allow.disabled=bridgeBusy;
+ }
+ if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
+}
+function openBridgeCard(){
+ bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();
+ const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
+ card.querySelector('[data-bridge="allow"]')?.focus();
+}
+function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;paintBridge()}
+$('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
+$('#bridge-card').addEventListener('click',e=>{if(e.target.closest('[data-bridge="allow"]'))allowPairing()});
+document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
+refreshBridge();
 
 // ----------------------------------------------------------------- rooms --
 // The room name opens the room cards: each card draws its room small, the current one

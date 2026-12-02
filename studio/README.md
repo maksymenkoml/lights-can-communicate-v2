@@ -420,6 +420,25 @@ Routes (local origin only; answers never contain the token or the certificate):
 The page polls the state every 3 s (every second while connecting) and stops
 while hidden.
 
+## Bridge pairing
+
+The Hue app and the Hue Sync app ask the owner to press the link button on the
+virtual Hue bridge. The Bridge button at the bottom right, left of undo and redo,
+presses it: its card names the bridge and its LAN address, and Allow pairing opens
+the gateway's 30-second window (`POST /probe/link`). While the window is open the
+button shows the countdown (for example `0:27`) and the card reads
+`Pairing open · 0:27`; pressing again gives a fresh 30 s. Closing the card (Esc,
+an outside click, the button again) leaves the window open. The server keeps the
+window, so a reloaded page still counts down.
+
+The probe token (`probe-token` in the gateway's state directory) is read by the
+server only, never returned or logged. Routes (local origin only):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable"}` when the gateway does not answer |
+| `POST /api/bridge/pairing` | `{}` | the same answer with the new `pairing_until`; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
+
 ## Hardware notes
 
 The H6076 floor lamps have seven physically verified zones behind three Signe

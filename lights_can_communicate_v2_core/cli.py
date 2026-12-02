@@ -209,6 +209,7 @@ def _setup(config):
         bridge_url=urls["bridge"],
         hosts=(config.container.core_address, *config.container.studio_hosts),
         hue_config=config.hue_config_file,
+        bridge_address=config.gateway.lan_ip,
         power_key_file=config.power_owner_token_file,
         homekit={"directory": homekit_directory(config), "authority": config.power_authority,
                  "address": config.gateway.lan_ip},

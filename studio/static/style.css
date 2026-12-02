@@ -532,6 +532,35 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .box-info b{font-weight:600}
 .box-info span{color:var(--muted);font-size:var(--fs-small)}
 
+/* Bridge: bottom right, directly left of undo and redo (the group is 90 px wide). It looks
+   like Objects; while pairing is open it shows the countdown and is highlighted. The card
+   opens above it, anchored to its right edge. */
+.bridge-control{position:absolute;right:128px;bottom:25px;z-index:6}
+.bridge-toggle{display:flex;align-items:center;gap:10px;height:51px;padding:0 15px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui);white-space:nowrap;transition:border-color .15s ease,background .15s ease,color .15s ease}
+.bridge-toggle svg{width:17px;height:17px;color:var(--muted)}
+.bridge-toggle:hover,.bridge-toggle[aria-expanded=true]{border-color:var(--accent)}
+.bridge-toggle[data-pairing=open]{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.bridge-toggle[data-pairing=open] svg{color:var(--accent)}
+.bridge-time{min-width:3ch;font-weight:600;font-variant-numeric:tabular-nums}
+.bridge-word-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bridge-card{position:absolute;right:0;bottom:calc(100% + 8px);z-index:8;width:300px;max-width:calc(100vw - 24px);border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui);overflow:hidden}
+.bridge-card[hidden]{display:none}
+.bridge-card.opening{animation:card-in .18s cubic-bezier(.2,.8,.2,1) both}
+.bridge-card svg{width:16px;height:16px;flex:none}
+.bridge-card svg path,.bridge-card svg rect{fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.bridge-copy{margin:0;padding:6px 14px 4px;color:var(--muted);line-height:1.4}
+.bridge-card .note{padding:4px 14px 0}
+.bridge-card .card-foot{display:flex;align-items:center;gap:6px;padding:12px 14px 14px}
+.bridge-card .card-gap{flex:1}
+@media(max-width:850px){.bridge-control{right:116px}}
+@media(max-width:550px){
+ .bridge-control{right:88px;bottom:20px}
+ .bridge-toggle{min-width:43px;height:45px;padding:0 12px;justify-content:center;gap:8px}
+ .bridge-toggle .bridge-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ .bridge-card{right:-76px}
+}
+@media (prefers-reduced-motion:reduce){.bridge-card.opening{animation:none}.bridge-toggle{transition:none}}
+
 /* Rooms: the room name opens the room cards. */
 /* The room button sits in the top-right corner and looks like the Objects button. */
 .room-switch{display:flex;align-items:center;gap:10px;height:51px;padding:0 15px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font:inherit;font-size:var(--fs-ui);font-weight:400}
