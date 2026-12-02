@@ -831,6 +831,24 @@ current lights are byte-identical. `scene_fade` uses the same geometry. Every ro
 is optional: a migrated light without a row has no entry in either, and an empty
 layout gives an empty composition.
 
+Since layout version 9 each light also has a depth, and the profile carries it in
+`spreads` (one smoothing half-width per zone, in each `lights` entry) and
+`play_spreads` (the same for each Play role). Both are derived from the row's
+`positionCm.depth`:
+
+- Seat projection. A zone point is seen from the seat's eye (`seat`) and projected
+  onto the front wall (depth 0), and that point goes through the usual screen
+  mapping. A point at depth 0 is unchanged. A point at or behind the seat's depth
+  has no wall to meet, so only its left-right and up-down direction from the eye
+  counts and it takes that side's screen edge. The vertical fade stays at the
+  light's own place. The `hue-monitor` strip is exempt: it keeps its anchors and
+  has no spread. Without a screen nothing is projected or smoothed.
+- Window smoothing. The sample is the mean of nine evenly spaced samples of the
+  capture perimeter over a window centred on the projected point, wrapping around
+  the perimeter. Its half-width is `0.5 * depth / 300` perimeter units (the
+  perimeter is 4), so it is a quarter of the perimeter at 300 cm; a zero spread
+  is the plain sample, so a light at depth 0 gets the earlier samples and gains.
+
 ## Room furniture (layout version 8)
 
 Not every room has a desk and a monitor (design:

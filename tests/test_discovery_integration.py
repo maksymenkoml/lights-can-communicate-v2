@@ -40,7 +40,9 @@ class DiscoveryIntegrationTests(unittest.TestCase):
         except ValueError as error:
             self.fail("Valid identity-bound placement was rejected: " + str(error))
         # A row without a without-Sync correction gets a copy of the Sync one.
-        self.assertEqual(saved["devices"][-1], {**added, "sceneScale": added["scale"]})
+        self.assertEqual(saved["devices"][-1], {
+            **added, "positionCm": {**added["positionCm"], "depth": 30},
+            "sceneScale": added["scale"]})
         self.assertEqual(positions(saved), existing_positions)
         for change in [
             {"id": "device-injected"},

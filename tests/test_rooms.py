@@ -219,8 +219,10 @@ class RoomManagementTests(unittest.TestCase):
     def with_display(self, room):
         """Hang a display in ``room``, which the Sync Box needs."""
         layout = self.rooms.store(room).snapshot()
-        self.rooms.save(room, {**layout, "screen": {"positionCm": {"x": 100, "height": 110},
-                                                    "inches": 32, "on": None}})
+        self.rooms.save(room, {**layout, "screen": {"positionCm": {"x": 100, "height": 110,
+                                                                  "depth": 0},
+                                                    "inches": 32, "on": None},
+                             "seat": {"x": 100, "depth": 130, "height": 115}})
         return room
 
     def refused(self, reason, call, *args):
@@ -238,7 +240,7 @@ class RoomManagementTests(unittest.TestCase):
         # A new room is empty: no furniture, no display, no rows.
         layout = self.rooms.store(room).snapshot()
         self.assertEqual((layout["room"], layout["version"], layout["furniture"],
-                          layout["devices"]), ("Bedroom", 8, [], []))
+                          layout["devices"]), ("Bedroom", 9, [], []))
         self.assertNotIn("screen", layout)
         self.assertEqual(self.rooms.index()["sync"], FIRST_ROOM)
         for name in ("", "   ", "x" * 41, 5):
@@ -337,7 +339,7 @@ class RoomManagementTests(unittest.TestCase):
         self.assertEqual(self.rooms.index(), before)
         # The Sync room cannot lose its screen either; another room can.
         screenless = {key: value for key, value in self.rooms.store(FIRST_ROOM).snapshot()
-                      .items() if key != "screen"}
+                      .items() if key not in ("screen", "seat")}
         self.refused("no_screen", self.rooms.save, FIRST_ROOM, screenless)
         self.assertIn("screen", self.rooms.store(FIRST_ROOM).snapshot())
         self.rooms.place_sync_box(None)

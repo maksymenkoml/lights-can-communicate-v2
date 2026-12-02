@@ -30,6 +30,8 @@ matters.
   it shows at the cube's edge, because the app refuses a position outside it.
 - Depth. Light Studio knows the front wall only. The Hue depth axis `y` is kept as
   the app last set it (`state/hue-placement.json`), 0.8 by default.
+  Update: depth now travels both ways and the stored `y` is replaced by the
+  layout depth (`y = 1 - depth / 150`); see `2026-12-01-light-studio-depth.md`.
 - What the app sees. A gradient light gets two positions, its first and last Sync
   zone (`light_geometry.zone_points`); the monitor strip its left and right screen
   edge at the screen's middle height; any other light one position at its zone.

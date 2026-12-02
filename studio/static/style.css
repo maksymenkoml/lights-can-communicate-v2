@@ -24,8 +24,12 @@ h1,h2,p{margin:0}
 .header button{pointer-events:auto}
 .stage{position:absolute;inset:80px 40px 95px;width:calc(100% - 80px);height:calc(100% - 175px);touch-action:none;overflow:visible}
 .scene-background{position:absolute;inset:0;z-index:-1}
-.floor{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
-.desk-group,.monitor-group,.box-group{cursor:pointer;outline:none}.cabinet-group{cursor:grab;outline:none}.cabinet-group:active{cursor:grabbing}
+.floor-grid{fill:none;stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.room-edge{fill:none;stroke:var(--edge);stroke-width:1.2;opacity:.6;vector-effect:non-scaling-stroke}
+/* Under each light, over the objects: a line down to it and, for the selected light, its place on the floor. */
+.floor-mark{fill:var(--ink);fill-opacity:.08;stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3;opacity:.7;vector-effect:non-scaling-stroke}
+.drop-line{fill:none;stroke:var(--accent);stroke-width:1;stroke-dasharray:2 4;opacity:.55;vector-effect:non-scaling-stroke}
+.monitor-group,.box-group{cursor:pointer;outline:none}.desk-group,.desk-back,.cabinet-group{cursor:grab;outline:none}.desk-group:active,.desk-back:active,.cabinet-group:active{cursor:grabbing}
 .box-body{fill:#1c2431;stroke:#465468;stroke-width:1}
 .box-led{fill:#3b4657;transition:fill .3s ease}
 .box-group[data-led="ready"] .box-led{fill:#a7b6c8}
@@ -45,10 +49,17 @@ h1,h2,p{margin:0}
 .history{position:absolute;right:30px;bottom:25px;display:flex;padding:6px;gap:2px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);z-index:6}
 .history button{height:37px;width:37px;display:grid;place-items:center;color:var(--muted)}
 .history button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+/* Zoom: a column of icon buttons above undo and redo, right edges aligned. */
+.zoom{position:absolute;right:30px;bottom:84px;display:flex;flex-direction:column;gap:4px;padding:4px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);z-index:6}
+.zoom button{height:32px;width:32px;display:grid;place-items:center;color:var(--muted)}
+.zoom button:hover:not(:disabled){background:var(--soft);color:var(--accent)}
+.zoom svg{width:18px;height:18px}
+.stage:focus:not(:focus-visible){outline:none}.stage.pointer-focus:focus-visible{outline:none}
+.app.panning,.app.panning .stage{cursor:grabbing}
 .toast{position:absolute;bottom:95px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--text);border:1px solid var(--line);padding:11px 16px;box-shadow:var(--shadow);z-index:12;opacity:0;pointer-events:none;transition:opacity .15s}
 .toast.show{opacity:1}
-@media(max-width:850px){.stage{inset:80px 15px 100px;width:calc(100% - 30px);height:calc(100% - 180px)}.list-control{left:18px}.history{right:18px}}
-@media(max-width:550px){.app{min-height:650px}.mark{gap:2px}.mark i{width:2px}.stage{inset:94px 0 105px;width:100%;height:calc(100% - 199px)}.list-control{left:12px;bottom:20px}.list-toggle{width:43px;height:45px;padding:0;justify-content:center}.list-toggle .count,.list-toggle .list-word{display:none}.sync-bar{bottom:20px}.history{bottom:20px;right:12px;padding:4px;gap:0}.history button{height:35px;width:29px}.history button svg{width:15px;height:15px}.toast{bottom:158px;max-width:calc(100% - 30px);white-space:nowrap}}
+@media(max-width:850px){.stage{inset:80px 15px 100px;width:calc(100% - 30px);height:calc(100% - 180px)}.list-control{left:18px}.history,.zoom{right:18px}}
+@media(max-width:550px){.app{min-height:650px}.mark{gap:2px}.mark i{width:2px}.stage{inset:94px 0 105px;width:100%;height:calc(100% - 199px)}.list-control{left:12px;bottom:20px}.list-toggle{width:43px;height:45px;padding:0;justify-content:center}.list-toggle .count,.list-toggle .list-word{display:none}.sync-bar{bottom:20px}.history{bottom:20px;right:12px;padding:4px;gap:0}.zoom{bottom:73px;right:12px}.history button{height:35px;width:29px}.history button svg{width:15px;height:15px}.toast{bottom:158px;max-width:calc(100% - 30px);white-space:nowrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Live light eases between Sync updates (about 20 a second), so colour changes read as motion, not steps. */
 @property --beam{syntax:'<color>';inherits:true;initial-value:#b5c7e6}
@@ -58,14 +69,19 @@ h1,h2,p{margin:0}
    clips, so overlapping warm whites do not burn out into a white spot. */
 #wash-layer{isolation:isolate}
 #wash-layer>.lamp-wash{mix-blend-mode:screen}
+#floor-light{isolation:isolate}
+#floor-light>.lamp-pool{mix-blend-mode:screen}
+#lens-glow>.lamp-glow{mix-blend-mode:screen}
+.lamp.lamp-pool,.lamp.lamp-glow{transition:--beam 120ms linear,opacity .28s ease}
 .lamp.lamp-wash{transition:--beam 120ms linear,opacity .28s ease}
-[data-sync-power],.lamp-wash>g{transition:opacity 120ms linear}
+[data-sync-power],.lamp-wash>g,.lamp-pool>g,.lamp-glow>g{transition:opacity 120ms linear}
 .lamp [data-beam] stop,#screen-colors stop{transition:stop-color 120ms linear,stop-opacity 120ms linear}
 .scene-snapshot{position:absolute;inset:0;z-index:2;pointer-events:none}
 .app .scene-snapshot.snapshot-light .stage{--edge:#8994a5;--line:#dce1e8;--muted:#9299a5}
 
 .lamp .render-emission{fill:none;stroke:var(--beam);stroke-linecap:round;stroke-linejoin:round}
 .lamp .render-wash{fill:var(--beam);filter:url(#wall-wash);pointer-events:none}
+.lamp .render-pool{fill:var(--beam);filter:url(#floor-glow);pointer-events:none}
 .lamp .render-bloom{fill:none;stroke:var(--beam);filter:url(#bloom);stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .lamp .contact-shadow{fill:#172334;opacity:.12;filter:url(#bloom);pointer-events:none}
 .lamp .object-edge{stroke:#ffffff;stroke-opacity:.5;stroke-width:1;fill:none;pointer-events:none}
@@ -83,7 +99,7 @@ h1,h2,p{margin:0}
 .ui-tooltip{position:fixed;z-index:1000;max-width:min(270px,calc(100vw - 20px));padding:8px 11px;border:1px solid #ffffff17;font-weight:400;letter-spacing:0;pointer-events:none;opacity:0;transition:opacity 100ms ease;white-space:normal}
 .ui-tooltip.visible{opacity:1}
 
-.lamp,.desk-group,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
+.lamp,.desk-group,.desk-back,.cabinet-group,.monitor-group,.box-group{transition:opacity .28s ease}
 .handles{pointer-events:none}
 .handle{pointer-events:all;outline:none}
 .handle .knob{fill:var(--surface);stroke:var(--accent);vector-effect:non-scaling-stroke}
@@ -109,7 +125,7 @@ h1,h2,p{margin:0}
 
 
 .dim{fill:none;stroke:var(--accent);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.8}
-.dim.leader{stroke-dasharray:2 3}
+.dim.leader{stroke-dasharray:2 3}.dim.ext{opacity:.6}
 .tag-hit{fill:transparent}
 .tag-text{fill:var(--tag-text);font-variant-numeric:tabular-nums;paint-order:stroke;stroke:var(--halo);stroke-width:4px;stroke-linejoin:round}
 .tag.editable{pointer-events:all;cursor:text}
@@ -123,6 +139,7 @@ h1,h2,p{margin:0}
 .stage{--zone-off:#a3abb8}
 
 .ray{fill:none;stroke-width:1.2;opacity:.75;vector-effect:non-scaling-stroke}
+.sync-window{fill:none;stroke-width:6;stroke-linecap:round;stroke-linejoin:round;opacity:.45;vector-effect:non-scaling-stroke}
 .sample{stroke:#fff;stroke-width:1.5;vector-effect:non-scaling-stroke}
 .zone-tick{stroke:var(--halo);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .zone-off{fill:var(--zone-off)}
@@ -193,8 +210,8 @@ body{font-family:Commissioner,system-ui,sans-serif;font-size:var(--fs-ui);font-f
 .tag-text{font-size:var(--fs-small)}
 
 /* Radii: panels 8, controls 5, pills 3 */
-.list-toggle,.history,.object-menu,.toast{border-radius:var(--r-panel)}
-.history button,.placement-hint,.card .card-name,.card .card-alert,.ui-tooltip,.dim-input{border-radius:var(--r-ctl)}
+.list-toggle,.history,.zoom,.object-menu,.toast{border-radius:var(--r-panel)}
+.history button,.zoom button,.placement-hint,.card .card-name,.card .card-alert,.ui-tooltip,.dim-input{border-radius:var(--r-ctl)}
 .switch,.switch i{border-radius:3px}
 .obj-chip>rect{rx:5px;ry:5px;stroke:#0e223533}
 .lamp .outline,.furniture-select{rx:4px;ry:4px}
@@ -248,9 +265,10 @@ body{font-family:Commissioner,system-ui,sans-serif;font-size:var(--fs-ui);font-f
 
 
 
-/* Light scene in half-tone: glow reads as light */
-.app>.scene-background,.app .scene-snapshot.snapshot-light .scene-background{background-color:#c9d3db}
-.app #stage,.app .scene-snapshot.snapshot-light .stage{--halo:#c9d3db;--canvas:#c9d3db;--zone-off:#8e9cab}
+/* One dimmed dusk scene: a cool wall, a darker floor, navy ink and a deep teal accent, so
+   light from the lamps reads as light. Labels sit on a wall-coloured halo at 4.5:1 or more. */
+.app>.scene-background,.app .scene-snapshot.snapshot-light .scene-background{background-color:#c1ccd6}
+.app #stage,.app .scene-snapshot.snapshot-light .stage{--wall:#a9b7c4;--wall-top:#b4c0cb;--wall-side:#97a6b4;--floor-far:#9aa9b7;--floor-near:#8796a6;--ink:#0e2235;--text:#0e2235;--tag-text:#0e2235;--accent:#064a52;--muted:#2c3f53;--line:rgba(14,34,53,.15);--edge:rgba(14,34,53,.38);--halo:#a9b7c4;--canvas:#a9b7c4;--zone-off:#7a8998}
 .app #stage .lamp .render-wash,.app .scene-snapshot.snapshot-light .lamp .render-wash{opacity:calc(var(--wash-a,.7)*var(--wash-boost,1));filter:url(#wall-wash) saturate(1.5) brightness(1.15)}
 .app #stage .lamp .render-bloom,.app .scene-snapshot.snapshot-light .lamp .render-bloom{opacity:calc(var(--wash-a,.38)*var(--wash-boost,1));filter:url(#bloom) saturate(1.5) brightness(1.15)}
 
@@ -420,8 +438,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .calibrating #stage .cal-keep [data-sync-power],.calibrating #stage [data-wash-for].cal-keep,.calibrating #stage [data-wash-for].cal-keep>g{opacity:1!important}
 .calibrating #stage .cal-keep linearGradient stop{stop-color:#ffe6c4!important;stop-opacity:1!important}
 .calibrating #stage .cal-keep [data-beam],.calibrating #stage [data-wash-for].cal-keep{--beam:#ffe6c4!important}
-.calibrating #stage,.calibrating #sync-box,.calibrating .list-control,.calibrating .history{pointer-events:none}
-.calibrating #sync-box,.calibrating .list-control,.calibrating .history{opacity:.35}
+.calibrating #stage,.calibrating #sync-box,.calibrating .list-control,.calibrating .history,.calibrating .zoom{pointer-events:none}
+.calibrating #sync-box,.calibrating .list-control,.calibrating .history,.calibrating .zoom{opacity:.35}
 
 #object-menu .card-select select:focus{outline:none}
 #object-menu .card-select select:focus-visible{box-shadow:0 0 0 2px var(--soft)}
@@ -448,7 +466,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 
 /* Sync bar at the bottom centre: the Sync status and Start/Stop. The bar keeps its size;
    messages and the card (box details, connect steps) pop up above it on their own. */
-.sync-bar{position:absolute;left:0;right:0;bottom:25px;margin:0 auto;width:max-content;max-width:calc(100% - 24px);z-index:6;padding:7px!important}
+/* Above the zoom group: at phone width the open Sync card reaches under it. */
+.sync-bar{position:absolute;left:0;right:0;bottom:25px;margin:0 auto;width:max-content;max-width:calc(100% - 24px);z-index:7;padding:7px!important}
 
 .sync-pop{position:absolute;left:50%;translate:-50% 0;bottom:calc(100% + 8px);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .sync-pop>*{pointer-events:auto}
@@ -535,7 +554,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .rc-pick::after{content:'';position:absolute;inset:0;z-index:1}
 .rc-card .field,.rc-card .confirm,.rc-note{position:relative;z-index:2}
 .rc-thumb{display:block;width:100%;height:auto}
-.rc-floor{stroke:var(--line);stroke-width:1}.rc-desk{fill:#c8a77f}.rc-cabinet{fill:#c8a77f;opacity:.85}.rc-leg{stroke:#8f9aa8;stroke-width:1.5;fill:none}
+.rc-floor{stroke:var(--line);stroke-width:1}.rc-room{fill:#e3e9ee;stroke:var(--line);stroke-width:1}.rc-top{fill:#dcc3a2}.rc-desk{fill:#c8a77f}.rc-cabinet{fill:#c8a77f;opacity:.85}.rc-leg{stroke:#8f9aa8;stroke-width:1.5;fill:none}
 .rc-screen{fill:#7d90aa}.rc-lamp{fill:#f2c46d;stroke:#a9802f;stroke-width:1}
 .rc-foot{display:flex;align-items:center;gap:8px;padding:8px 10px}
 .rc-box{position:absolute;top:8px;left:8px;width:20px;height:20px;color:var(--muted)}.rc-box svg{width:20px;height:20px}

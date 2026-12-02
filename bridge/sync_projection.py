@@ -27,6 +27,11 @@ _ROLES = {
 _PLAY_CHANNELS = {"play-left": 11, "play-center": 12, "play-right": 13}
 _DESK_CENTER_CM = 100
 _EDGE_FADE_CM = 15
+# Depth (cm) at which the smoothing window spans a quarter of the perimeter, and the
+# distance factor that stands for "far along the direction" beside the seat.
+_SPREAD_DEPTH_CM = 300
+_FAR = 1e4
+_WINDOW_STEPS = 9
 # Clockwise perimeter distance from the bottom-left corner; coordinates have v up.
 _PALETTE = (
     (0, 2), (0.5, 3), (1, 4), (1.25, 5), (1.5, 6), (1.75, 7),
@@ -71,6 +76,32 @@ def _segment_visibility(low, high, desk_height, fade):
             max(low, min(high, (m1 - m0) / area)))
 
 
+def spread_for(depth):
+    """Half-width of the smoothing window, in perimeter units (the perimeter is 4)."""
+    return 0.5 * depth / _SPREAD_DEPTH_CM
+
+
+def seat_projection(point, depth, seat):
+    """Project a zone point ``(x, height)`` at ``depth`` from the seat's eye onto the wall.
+
+    A point at depth 0 stays where it is. A point at or past the seat's depth has no
+    wall to meet on the ray, so only its left-right and up-down direction counts: it goes
+    far along that direction and the screen mapping picks that side's edge or corner.
+    Returns None for a point exactly at the eye, which has no direction.
+    """
+    x, height = point
+    if depth <= 0:
+        return x, height
+    eye_x, eye_depth, eye_height = seat["x"], seat["depth"], seat["height"]
+    if depth < eye_depth:
+        scale = min(eye_depth / (eye_depth - depth), _FAR)
+    elif x == eye_x and height == eye_height:
+        return None
+    else:
+        scale = _FAR
+    return eye_x + (x - eye_x) * scale, eye_height + (height - eye_height) * scale
+
+
 def _attenuate(rgb, gain):
     if type(gain) not in (int, float) or not math.isfinite(gain) or not 0 <= gain <= 1:
         raise ValueError('Invalid Sync visibility gain')
@@ -102,6 +133,8 @@ class _Projector:
                  fade_default=True):
         # A room without a screen has no Sync; its scene fade needs only the zone.
         self.screen = validated_layout.get("screen")
+        # The seat belongs to a room with a screen; without one nothing is projected.
+        self.seat = validated_layout.get("seat") if self.screen is not None else None
         self.zone = zone_points(validated_layout, zone_key)
         self.fade_on = validated_layout.get(fade_key, fade_default)
         self.visibility = _visibility_function(self.zone, self.fade_on)
@@ -121,6 +154,14 @@ class _Projector:
 
         self.screen_point = screen_point
 
+    def seen_point(self, x, physical_height, depth):
+        """Return the screen sample of a point at ``depth`` as the seat sees it."""
+        if self.seat is None or depth <= 0:
+            return self.screen_point(x, physical_height)
+        projected = seat_projection((x, physical_height), depth, self.seat)
+        # A point at the eye has no direction: it takes the middle of the top edge.
+        return (0.5, 1) if projected is None else self.screen_point(*projected)
+
     def light(self, row, zones=1):
         """Return ``samples`` (None where hidden) and ``gains`` of a row.
 
@@ -129,6 +170,11 @@ class _Projector:
         """
         kind = geometry_for(row)["kind"]
         x = row["positionCm"]["x"]
+        # The monitor strip follows the screen and is exempt from depth. Without a
+        # screen (and so a seat) nothing is projected or smoothed.
+        depth = (0 if kind == "screen" or self.screen is None
+                 else row["positionCm"].get("depth", 0))
+        spread = spread_for(depth)
         if kind == "segmented-floor":
             bounds = (vertical_bounds(self.zone, x)
                       if self.fade_on and self.zone is not None else None)
@@ -137,17 +183,18 @@ class _Projector:
             zones = [_segment_visibility(low, high, bounds[1], fade) if bounds is not None
                      else (1, (low + high) / 2) for low, high in segment_spans(row)]
             gains = [gain for gain, _ in zones]
-            samples = [self.screen_point(x, center) if center is not None else None
+            samples = [self.seen_point(x, center, depth) if center is not None else None
                        for _, center in zones]
-            return {"samples": samples, "gains": gains, "fade_cm": fade}
+            return {"samples": samples, "gains": gains, "fade_cm": fade,
+                    "spreads": [spread] * len(samples)}
         points = light_geometry.zone_points(row, self.screen, zones)
         gains = [self.visibility(px, ph) for px, ph in points]
-        samples = [self.screen_point(px, ph) for px, ph in points]
+        samples = [self.seen_point(px, ph, depth) for px, ph in points]
         if kind == "screen" and self.screen is not None:
             # Its anchors lie on the capture channels; drop the rounding noise of
             # the round trip through centimeters so they hit those channels exactly.
             samples = [tuple(round(value, 9) for value in point) for point in samples]
-        return {"samples": samples, "gains": gains}
+        return {"samples": samples, "gains": gains, "spreads": [spread] * len(samples)}
 
 
 def light_entry(row, validated_layout):
@@ -195,6 +242,7 @@ def sync_profile(validated_layout, native=None, migrated=None):
         "govee": {},
         "plays": {},
         "play_gains": {},
+        "play_spreads": {},
         "zone": zone_points(validated_layout),
     }
     for key, side in (("govee-left", "left"), ("govee-right", "right")):
@@ -206,11 +254,13 @@ def sync_profile(validated_layout, native=None, migrated=None):
             "visible": [sample is not None for sample in entry["samples"]],
             "gains": entry["gains"],
             "fade_cm": entry["fade_cm"],
+            "spreads": entry["spreads"],
         }
     for key, role in _ROLES.items():
         if role in _PLAY_CHANNELS and key in entries:
             profile["plays"][role] = entries[key]["samples"][0]
             profile["play_gains"][role] = entries[key]["gains"][0]
+            profile["play_spreads"][role] = entries[key]["spreads"][0]
     if "hue-monitor" in entries:
         profile["strip_gains"] = entries["hue-monitor"]["gains"]
     encoded = json.dumps(profile, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -249,16 +299,19 @@ def _validate_frame(frame):
             raise ValueError("Expected integer RGB16 capture colors")
 
 
-def _sample(frame, point):
+def _perimeter_distance(point):
     u, v = point
     if u == 0:
-        distance = v
-    elif v == 1:
-        distance = 1 + u
-    elif u == 1:
-        distance = 3 - v
-    else:
-        distance = 4 - u
+        return v
+    if v == 1:
+        return 1 + u
+    if u == 1:
+        return 3 - v
+    return 4 - u
+
+
+def _sample_at(frame, distance):
+    """The capture colour at a perimeter distance in [0, 4]."""
     for (start, first), (end, last) in zip(_PALETTE, _PALETTE[1:]):
         if start <= distance <= end:
             fraction = (distance - start) / (end - start)
@@ -267,12 +320,38 @@ def _sample(frame, point):
     raise ValueError("Expected a screen-perimeter sample")
 
 
-def _project_zones(frame, samples, gains):
-    """Return the attenuated sample of every zone, black where the zone is hidden."""
+def _sample(frame, point):
+    return _sample_at(frame, _perimeter_distance(point))
+
+
+def _window_sample(frame, point, spread):
+    """Average the perimeter over a window of half-width ``spread`` centred on a point.
+
+    The mean of nine evenly spaced samples; the perimeter wraps modulo 4. A zero spread
+    is the plain sample.
+    """
+    if spread <= 0:
+        return _sample(frame, point)
+    centre = _perimeter_distance(point)
+    colors = [_sample_at(frame, (centre - spread + 2 * spread * step / (_WINDOW_STEPS - 1)) % 4)
+              for step in range(_WINDOW_STEPS)]
+    return tuple(round(sum(color[channel] for color in colors) / _WINDOW_STEPS)
+                 for channel in range(3))
+
+
+def _project_zones(frame, samples, gains, spreads=None):
+    """Return the attenuated sample of every zone, black where the zone is hidden.
+
+    ``spreads`` holds the smoothing half-width of each zone; missing means none.
+    """
     if len(samples) != len(gains):
         raise ValueError("Expected one visibility gain per projected zone")
-    return [_attenuate(_sample(frame, point), gain) if point is not None else (0, 0, 0)
-            for point, gain in zip(samples, gains)]
+    if spreads is None:
+        spreads = [0] * len(samples)
+    if len(spreads) != len(samples):
+        raise ValueError("Expected one smoothing spread per projected zone")
+    return [_attenuate(_window_sample(frame, point, spread), gain) if point is not None
+            else (0, 0, 0) for point, gain, spread in zip(samples, gains, spreads)]
 
 
 def project_light_frame(frame, light_id, profile):
@@ -281,7 +360,7 @@ def project_light_frame(frame, light_id, profile):
     entry = profile.get("lights", {}).get(light_id)
     if entry is None:
         raise ValueError("Expected a light that takes part in the Sync composition")
-    return _project_zones(frame, entry["samples"], entry["gains"])
+    return _project_zones(frame, entry["samples"], entry["gains"], entry.get("spreads"))
 
 
 def project_native_frame(frame, profile):
@@ -297,8 +376,10 @@ def project_native_frame(frame, profile):
             result[index] = _attenuate(frame[index], gain)
     for role, channel in _PLAY_CHANNELS.items():
         if role in profile["native_roles"]:
-            result[channel] = _attenuate(_sample(frame, profile["plays"][role]),
-                                         profile.get('play_gains', {}).get(role, 1))
+            result[channel] = _attenuate(
+                _window_sample(frame, profile["plays"][role],
+                               profile.get("play_spreads", {}).get(role, 0)),
+                profile.get('play_gains', {}).get(role, 1))
     return result
 
 
@@ -313,4 +394,4 @@ def project_govee_frame(frame, side, profile):
     gains = row.get('gains', [1] * 7)
     if len(row['samples']) != 7 or len(gains) != 7:
         raise ValueError('Expected seven projected segments')
-    return _project_zones(frame, row['samples'], gains)
+    return _project_zones(frame, row['samples'], gains, row.get('spreads'))

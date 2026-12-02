@@ -7,18 +7,20 @@ or more of your gradient lights aren't set up yet"). The stream channels and the
 positions stay fixed.
 
 ``state/hue-placement.json`` holds ``{light id_v1: [positions]}`` as the app last
-sent it; diyHue does not keep the positions of an Entertainment area update.
+sent it; diyHue does not keep the positions of an Entertainment area update. A light
+without a Light Studio row is shown from it.
 
 A light with a Light Studio row is shown where Light Studio places it, and a move
 in the app moves its row (see docs/design/2026-12-01-hue-placement-sync.md). The
 Hue area's left-right axis ``x`` spans the Light Studio wall from -200 to 400 cm,
-its height ``z`` 0 to 300 cm; its depth ``y`` is the one the app last set. An end of
+its height ``z`` 0 to 300 cm; its depth ``y`` runs from the front wall (1) to 300 cm
+(-1): ``y = 1 - depth / 150``. A light's place is its row's ``positionCm``. An end of
 a light past the wall shows at the area's edge.
 """
 
 import json
 
-from desk_layout import screen_size
+from desk_layout import ROOM_DEPTH, screen_size
 from hue_identity import _replace
 from light_geometry import geometry_for, zone_points
 
@@ -26,58 +28,63 @@ FILE = "hue-placement.json"
 AXES = ("x", "y", "z")
 # Light Studio wall (cm): x from -200 to 400, height from 0 to 300.
 WALL_X, WALL_HEIGHT = (-200, 400), (0, 300)
-DEPTH = 0.8
 GRID_CM = 5
 # A move of an axis below this (centimeters) is the same number sent again.
 SAME_CM = 0.05
-# Each axis of a row's ``positionCm`` with the range it moves in.
-AXIS_RANGES = (("x", WALL_X), ("height", WALL_HEIGHT))
 
 
-def _area(value, bounds):
+def _area(value):
     # A light's end can reach past the wall (a strip along a screen at its edge); the
     # Hue area ends at 1, and the app refuses a position beyond it.
-    return min(1, max(-1, round((2 * value - sum(bounds)) / (bounds[1] - bounds[0]), 6)))
+    return min(1, max(-1, round(value, 6)))
 
 
-def to_hue(point, depth):
-    """A Hue position from a Light Studio (x, height) point in centimeters, inside the
-    Hue area."""
-    x, height = point
-    return {"x": _area(x, WALL_X), "y": depth, "z": _area(height, WALL_HEIGHT)}
+def to_hue(x, height, depth):
+    """A Hue position from a Light Studio place in centimeters, inside the Hue area:
+    the wall point (``x``, ``height``) and the ``depth`` from the front wall."""
+    return {"x": _area((2 * x - sum(WALL_X)) / (WALL_X[1] - WALL_X[0])),
+            "y": _area(1 - depth / (ROOM_DEPTH / 2)),
+            "z": _area((2 * height - sum(WALL_HEIGHT)) / (WALL_HEIGHT[1] - WALL_HEIGHT[0]))}
 
 
 def from_hue(position):
-    """The Light Studio (x, height) point in centimeters of a Hue position."""
+    """The Light Studio (x, height, depth) place in centimeters of a Hue position."""
     return (position["x"] * (WALL_X[1] - WALL_X[0]) / 2 + sum(WALL_X) / 2,
-            position["z"] * (WALL_HEIGHT[1] - WALL_HEIGHT[0]) / 2 + sum(WALL_HEIGHT) / 2)
+            position["z"] * (WALL_HEIGHT[1] - WALL_HEIGHT[0]) / 2 + sum(WALL_HEIGHT) / 2,
+            (1 - position["y"]) * (ROOM_DEPTH / 2))
 
 
 def on_screen(row):
     return geometry_for(row)["kind"] == "screen"
 
 
-def _points(row, screen, gradient, zones):
+def _places(row, screen, gradient, zones):
+    """The (x, height, depth) places a light shows at: the monitor strip from the
+    screen's left to its right edge at its middle and depth, a gradient light by its
+    first and last zone, any other light at its zone."""
     if on_screen(row) and screen is not None:
-        # The monitor strip from the screen's left to its right edge, at its middle.
         center = screen["positionCm"]
         half = screen_size({"screen": screen})[0] / 2
-        return [(center["x"] - half, center["height"]), (center["x"] + half, center["height"])]
+        return [(center["x"] - half, center["height"], center["depth"]),
+                (center["x"] + half, center["height"], center["depth"])]
+    depth = row["positionCm"]["depth"]
     points = zone_points(row, screen, zones)
-    return [points[0], points[-1]] if gradient else [points[len(points) // 2]]
+    points = [points[0], points[-1]] if gradient else [points[len(points) // 2]]
+    return [(x, height, depth) for x, height in points]
 
 
-def shown(row, screen, gradient, zones, depths=None):
-    """Where the Hue app shows a light of Light Studio ``row``: a gradient light by
-    its first and last zone, any other light at its zone."""
-    depths = depths or []
-    return [to_hue(point, depths[index] if index < len(depths) else DEPTH)
-            for index, point in enumerate(_points(row, screen, gradient, zones))]
+def shown(row, screen, gradient, zones):
+    """Where the Hue app shows a light of Light Studio ``row``."""
+    return [to_hue(*place) for place in _places(row, screen, gradient, zones)]
 
 
 def _middle(positions):
-    points = [from_hue(position) for position in positions]
-    return tuple(sum(axis) / len(points) for axis in zip(*points))
+    places = [from_hue(position) for position in positions]
+    return tuple(sum(axis) / len(places) for axis in zip(*places))
+
+
+# Each axis of a row's ``positionCm`` with the range it moves in.
+AXIS_RANGES = (("x", WALL_X), ("height", WALL_HEIGHT), ("depth", (0, ROOM_DEPTH)))
 
 
 def _wall(value, bounds):

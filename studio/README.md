@@ -23,9 +23,11 @@ files and credentials are never served. The page makes no external requests.
   saved. Under the name, "by Mykola Maksymenko" links to the author's GitHub
   profile. The room button ("Office ⌄") is in the top-right corner and opens the
   room cards (see Rooms). Bottom panels: Objects (left), the Sync bar (centre;
-  see Sync Box), undo/redo (right). The room is always drawn in the light scene.
-- Select an object to edit it in place: name chip above, height on the left,
-  offset from the screen centre at the floor and resize knobs on its edges.
+  see Sync Box), undo/redo (right). The room is one dimmed dusk scene.
+- Select an object to edit it in place: name chip above, height beside it (on
+  the side toward the screen axis for a light or the seat, on the left for a
+  piece of furniture), offset from the screen centre at the floor and resize
+  knobs on its edges.
   Click a dimension to type an exact value. Positions snap to 5 cm. Every edit, including undo, saves after
   300 ms; there is no Save button.
 - The page shows and edits the settings of the current Sync state: the Sync view
@@ -40,6 +42,33 @@ files and credentials are never served. The page makes no external requests.
   of the current view, Rotate 90° for a Play bar, and Remove. Removal always asks inline; removed lamps
   return through "Found".
 - The view is not stored: neither in the layout nor in the browser.
+
+## Depth
+
+- The room is a 3D view from the front: the monitor wall faces you, the floor
+  runs toward you with a grid, and the side walls are faint. Every light and
+  piece of furniture has a depth, 0 to 300 cm from the front wall.
+- Drag a light or a piece on the floor to move it left-right and in depth; a
+  light keeps its height. A handle on a selected light sets its height. Shift +
+  Up or Down moves the selected object in depth (Down away from the wall); the
+  arrows alone move it left-right and up or down. Dimension lines show the
+  distances as numbers: left-right from the screen centre, depth from the wall,
+  and height when the light is above the floor. The monitor strip follows the
+  screen ("Follows the monitor").
+- The seat is the chair at the owner's eye. Drag it on the floor; its handle sets
+  the eye height. A room has a seat only with a screen. Sync reads each light as
+  seen from the seat, and a light farther from the wall takes a smoother average
+  of the screen edge (see `core/README.md`, "Screen object and per-light
+  projection").
+- A light hidden by the desk, cabinet or monitor shows again as a see-through
+  outline in its colour (X-ray); it can be selected and dragged.
+- Drag on empty space to pan. The wheel or a pinch zooms around the pointer, from
+  the whole room to 4x; the page opens on the desk. The buttons at the bottom
+  right are Zoom in, Zoom out and Show the whole room, with the keys +, - and 0.
+  A double click on empty space switches between the whole room and the desk.
+- In the Sync view a ray from each lit zone ends at its sample point on the
+  screen; for a light away from the wall a band on the screen edge shows the
+  stretch that is averaged.
 
 ## Rooms
 
@@ -70,7 +99,7 @@ room without `room`). `POST /api/layout` takes the
 whole layout with `If-Match: "<revision>"` (`""` when nothing is saved yet). A
 missing header returns 428 and a stale revision returns 409; the client then
 refetches and merges its changes field by field. Writes must use the current
-layout version (5); older versions are refused. The browser keeps a
+layout version (9); older versions are refused. The browser keeps a
 draft per room (`light-studio-grid-v3` for the first room and
 `light-studio-grid-v3:<room>` for the others, each with `-base` and `-pending`): offline edits are retried
 every 3 s, and the first load imports a browser draft when the server has none.
@@ -108,10 +137,11 @@ like `syncZone`; omitted fade switches mean their defaults. Version 6 adds an
 optional `calibration` on the two Govee rows: `{"warmth": -100..100, "tint":
 -100..100, "lowLight": 0..100}` (integers; missing controls are 0, an all-zero
 calibration is not stored). Versions 3-5 load as version 6, so their revision
-changes and pages opened before the upgrade must refetch. Version 8 (current)
+changes and pages opened before the upgrade must refetch. Version 8
 stores the desk as a piece in `furniture` and the display standing on it or
-hanging (see `core/README.md`, "Room furniture"); older files load as version 8,
-and writes must use it. Writes accept geometry and corrections only: no power,
+hanging (see `core/README.md`, "Room furniture"). Version 9 (current) adds depth:
+`positionCm.depth` on lights and the screen, `depth` and `deep` on pieces and the
+`seat`; older files load as version 9 with default depths, and writes must use it. Writes accept geometry and corrections only: no power,
 physical identifiers or commands (power has its own route, see "Power").
 
 ## Calibrate
