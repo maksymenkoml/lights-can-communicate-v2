@@ -159,7 +159,8 @@ class ShownTests(unittest.TestCase):
         self.assertEqual(hue_placement.shown(PLAY, None, False, 1),
                          [hue_placement.to_hue(60, 100, 20)])
         before = hue_placement.shown(PLAY, None, False, 1)
-        self.assertEqual(hue_placement.moved(PLAY, before, moved_by(before, dy=-0.1))[0],
+        self.assertEqual(hue_placement.moved(PLAY, hue_placement.baseline(before),
+                                           moved_by(before, dy=-0.1))[0],
                          {"x": 60, "height": 100, "depth": 35})
 
     def test_a_light_at_the_room_edge_shows_inside_the_hue_area(self):
@@ -187,7 +188,8 @@ class ShownTests(unittest.TestCase):
 class MovedTests(unittest.TestCase):
     def check(self, row, gradient, zones, screen=SCREEN, **move):
         shown = hue_placement.shown(row, screen, gradient=gradient, zones=zones)
-        return hue_placement.moved(row, shown, moved_by(shown, **move))[0]
+        return hue_placement.moved(
+            row, hue_placement.baseline(shown), moved_by(shown, **move))[0]
 
     def test_an_echo_of_the_shown_placement_moves_nothing(self):
         self.assertIsNone(self.check(PLAY, False, 1))
@@ -225,8 +227,9 @@ class MovedTests(unittest.TestCase):
         # The top zone shows at the area's top; an echo stays, a move down moves.
         top = {**GOVEE, "positionCm": {"x": 400, "height": 300, "depth": 30}}
         shown = hue_placement.shown(top, SCREEN, gradient=True, zones=3)
-        self.assertIsNone(hue_placement.moved(top, shown, shown)[0])
-        self.assertEqual(hue_placement.moved(top, shown, moved_by(shown, dx=-0.1, dz=-0.2))[0],
+        read = hue_placement.baseline(shown)
+        self.assertIsNone(hue_placement.moved(top, read, shown)[0])
+        self.assertEqual(hue_placement.moved(top, read, moved_by(shown, dx=-0.1, dz=-0.2))[0],
                          {"x": 370, "height": 270, "depth": 30})
 
     def test_the_monitor_strip_follows_the_screen_not_the_app(self):
@@ -236,138 +239,189 @@ class MovedTests(unittest.TestCase):
         self.assertIsNone(self.check(MONITOR, True, 9, dy=-0.3))
 
 
+class App:
+    """A Hue app that read a light's placement and sends updates without a new read."""
+
+    def __init__(self, row, gradient=False, zones=1):
+        self.row = row
+        self.sent = hue_placement.shown(row, SCREEN, gradient, zones)
+        self.baseline = hue_placement.baseline(self.sent)
+        self.remainder = {}
+
+    def send(self, positions=None, **move):
+        """Send ``positions``, or the last sent ones moved by ``move``; the answer is
+        the row's new place, or None."""
+        after = positions or moved_by(self.sent, **move)
+        position, self.remainder, self.baseline = hue_placement.moved(
+            self.row, self.baseline, after, self.remainder)
+        self.sent = after
+        if position is not None:
+            self.studio(**position)
+        return position
+
+    def studio(self, **place):
+        """Light Studio moves the row."""
+        self.row = {**self.row, "positionCm": {**self.row["positionCm"], **place}}
+
+
+START = {"x": 100, "height": 100, "depth": 100}
+
+
+def desk_light(**place):
+    return {**PLAY, "positionCm": {**START, **place}}
+
+
+# An axis: its move of ``cm`` centimeters in Hue units (depth is Hue y, which falls as
+# the light moves away from the front wall).
+MOVES = {"x": lambda cm: dict(dx=cm / 300), "height": lambda cm: dict(dz=cm / 150),
+         "depth": lambda cm: dict(dy=-cm / 150)}
+
+
 class RemainderTests(unittest.TestCase):
     """What the grid step leaves of a move carries to the next update of the app."""
 
-    def row(self, **place):
-        return {**PLAY, "positionCm": {"x": 100, "height": 100, "depth": 100, **place}}
-
-    def send(self, row, shown, remainder, **move):
-        after = moved_by(shown, **move)
-        position, remainder, baseline = hue_placement.moved(row, shown, after, remainder)
-        return position, remainder, baseline
-
     def test_the_same_coordinates_again_never_move_a_light(self):
-        # 17.5 cm snaps from x=100 to 120: the remainder is -2.5. A Hue baseline of
+        # 17.5 cm snaps from x=100 to 120: the remainder is -2.5. A Hue baseline at
         # 120.0001 cm (the old rounding) made the same update move back to 115.
-        row = self.row()
-        shown = hue_placement.shown(row, SCREEN, False, 1)
-        position, remainder, sent = self.send(row, shown, {}, dx=17.5 / 300)
-        self.assertEqual(position, {"x": 120, "height": 100, "depth": 100})
-        again, kept, _ = hue_placement.moved({**row, "positionCm": position},
-                                             sent, sent, remainder)
-        self.assertIsNone(again)
-        self.assertAlmostEqual(kept["x"], -2.5)
+        app = App(desk_light())
+        self.assertEqual(app.send(dx=17.5 / 300), {**START, "x": 120})
+        self.assertIsNone(app.send(app.sent))
+        self.assertAlmostEqual(app.remainder["x"][1], -2.5)
 
     def test_the_same_height_and_depth_again_never_move_a_light(self):
-        for move, expected in ((dict(dz=17.6 / 150), {"height": 120}),
-                               (dict(dy=-17.6 / 150), {"depth": 120})):
-            with self.subTest(move=move):
-                row = self.row()
-                shown = hue_placement.shown(row, SCREEN, False, 1)
-                position, remainder, sent = self.send(row, shown, {}, **move)
-                self.assertEqual(position, {**row["positionCm"], **expected})
-                self.assertIsNone(hue_placement.moved(
-                    {**row, "positionCm": position}, sent, sent, remainder)[0])
+        for name in ("height", "depth"):
+            with self.subTest(axis=name):
+                app = App(desk_light())
+                self.assertEqual(app.send(**MOVES[name](17.6)), {**START, name: 120})
+                self.assertIsNone(app.send(app.sent))
 
     def test_the_remainder_is_under_half_a_step_and_adds_up(self):
-        row = self.row()
-        shown = hue_placement.shown(row, SCREEN, False, 1)
         # Two 2 cm moves, the second measured from the first, make one 5 cm step.
-        position, remainder, first = self.send(row, shown, {}, dx=2 / 300)
-        self.assertIsNone(position)
-        self.assertAlmostEqual(remainder["x"], 2)
-        position, remainder, _ = self.send(row, first, remainder, dx=2 / 300)
-        self.assertEqual(position, {"x": 105, "height": 100, "depth": 100})
-        self.assertAlmostEqual(remainder["x"], -1)
+        for name in MOVES:
+            with self.subTest(axis=name):
+                app = App(desk_light())
+                self.assertIsNone(app.send(**MOVES[name](2)))
+                self.assertAlmostEqual(app.remainder[name][1], 2)
+                self.assertEqual(app.send(**MOVES[name](2)), {**START, name: 105})
+                self.assertAlmostEqual(app.remainder[name][1], -1)
 
     def test_a_move_the_wall_blocks_is_dropped(self):
-        # A move of 30 cm stops at the wall; moving 5 cm back then moves the light at
-        # once. The same holds for the height and the depth.
-        for name, place, move, back, limit in (
-                ("x", 390, dict(dx=30 / 300), dict(dx=-5 / 300), 400),
-                ("height", 290, dict(dz=30 / 150), dict(dz=-5 / 150), 300),
-                ("depth", 290, dict(dy=-30 / 150), dict(dy=5 / 150), 300)):
+        # From 10 cm before the wall a move of 30 cm stops at the wall; moving 5 cm
+        # back then moves the light at once.
+        for name, place, wall in (("x", 390, 400), ("height", 290, 300), ("depth", 290, 300)):
             with self.subTest(axis=name):
-                row = self.row(**{name: place})
-                shown = hue_placement.shown(row, SCREEN, False, 1)
-                position, remainder, sent = self.send(row, shown, {}, **move)
-                self.assertEqual(position, {**row["positionCm"], name: limit})
-                self.assertAlmostEqual(remainder[name], 0)
-                position, _, _ = self.send({**row, "positionCm": position},
-                                           sent, remainder, **back)
-                self.assertEqual(position, {**row["positionCm"], name: limit - 5})
+                app = App(desk_light(**{name: place}))
+                self.assertEqual(app.send(**MOVES[name](30))[name], wall)
+                self.assertAlmostEqual(app.remainder[name][1], 0)
+                self.assertEqual(app.send(**MOVES[name](-5))[name], wall - 5)
 
 
 class AxesAreIndependentTests(unittest.TestCase):
     """An axis the app did not move keeps Light Studio's place and its remainder."""
 
-    START = {"x": 100, "height": 100, "depth": 100}
-    # One axis: its move in Hue units for 17.6 cm and for 10 cm (depth is Hue y, which
-    # falls as the light moves away from the front wall).
-    MOVES = {"x": lambda cm: dict(dx=cm / 300), "height": lambda cm: dict(dz=cm / 150),
-             "depth": lambda cm: dict(dy=-cm / 150)}
-
-    def check(self, first, second):
-        """The app moves the axis ``first`` by 17.6 cm (the grid applies 20 and leaves
-        -2.4); Light Studio then puts the light 25 cm along on the other axes; the app
-        moves only the axis ``second`` by 10 cm."""
-        row = {**PLAY, "positionCm": dict(self.START)}
-        shown = hue_placement.shown(row, SCREEN, False, 1)
-        sent = moved_by(shown, **self.MOVES[first](17.6))
-        position, remainder, baseline = hue_placement.moved(row, shown, sent, {})
-        self.assertEqual(position, {**self.START, first: 120})
-        studio = {axis: 125 for axis in self.START if axis != first} | {first: 120}
-        again = moved_by(baseline, **self.MOVES[second](10))
-        result, kept, _ = hue_placement.moved({**row, "positionCm": studio}, baseline,
-                                              again, remainder)
-        self.assertEqual(result, {**studio, second: studio[second] + 10})
-        # The remainder of the axis the app did not move waits for its next move.
-        self.assertAlmostEqual(kept[first], remainder[first])
-
     def test_an_update_of_one_axis_keeps_a_studio_edit_of_the_others(self):
+        # The app moves ``first`` by 17.6 cm (the grid applies 20 and leaves -2.4);
+        # Light Studio then puts the light 25 cm along on the other axes; the app moves
+        # only ``second`` by 10 cm.
         for first, second in (("x", "height"), ("height", "x"), ("depth", "x"),
                               ("x", "depth"), ("height", "depth"), ("depth", "height")):
             with self.subTest(first=first, second=second):
-                self.check(first, second)
+                app = App(desk_light())
+                self.assertEqual(app.send(**MOVES[first](17.6)), {**START, first: 120})
+                studio = {axis: 125 for axis in START if axis != first}
+                app.studio(**studio)
+                remainder = app.remainder[first]
+                self.assertEqual(app.send(**MOVES[second](10)),
+                                 {**studio, first: 120, second: 135})
+                # The remainder of the axis the app did not move waits.
+                self.assertEqual(app.remainder[first], remainder)
 
     def test_a_depth_update_keeps_a_studio_edit_of_x_and_height(self):
-        row = {**PLAY, "positionCm": dict(self.START)}
-        shown = hue_placement.shown(row, SCREEN, False, 1)
-        first = moved_by(shown, dx=17.5 / 300)
-        position, remainder, baseline = hue_placement.moved(row, shown, first, {})
-        self.assertEqual(position["x"], 120)
-        studio = {"x": 125, "height": 110, "depth": 100}
-        result, _, _ = hue_placement.moved({**row, "positionCm": studio}, baseline,
-                                           moved_by(baseline, dy=-10 / 150), remainder)
-        self.assertEqual(result, {"x": 125, "height": 110, "depth": 110})
+        app = App(desk_light())
+        app.send(dx=17.5 / 300)
+        app.studio(x=125, height=110)
+        self.assertEqual(app.send(dy=-10 / 150), {"x": 125, "height": 110, "depth": 110})
 
     def test_a_resent_number_that_differs_by_noise_moves_nothing(self):
-        row = {**PLAY, "positionCm": dict(self.START)}
-        shown = hue_placement.shown(row, SCREEN, False, 1)
-        noisy = moved_by(shown, dx=1e-9, dy=1e-9, dz=-1e-9)
-        left = {"x": 2.5, "height": -2.5, "depth": 1}
-        self.assertEqual(hue_placement.moved(row, shown, noisy, left), (None, left, shown))
+        app = App(desk_light())
+        app.remainder = {"x": (100, 2.5), "height": (100, -2.5), "depth": (100, 1)}
+        before, left = dict(app.baseline), dict(app.remainder)
+        self.assertIsNone(app.send(dx=1e-9, dy=1e-9, dz=-1e-9))
+        self.assertEqual((app.remainder, app.baseline), (left, before))
 
     def test_many_moves_below_the_threshold_add_up_per_axis(self):
         # 100 updates, each 0.03 cm further than the one before and none after a read:
         # 3 cm together, one grid step.
-        for name, move in (("x", lambda cm: dict(dx=cm / 300)),
-                           ("height", lambda cm: dict(dz=cm / 150)),
-                           ("depth", lambda cm: dict(dy=-cm / 150))):
+        for name in MOVES:
             with self.subTest(axis=name):
-                row = {**PLAY, "positionCm": dict(self.START)}
-                read = hue_placement.shown(row, SCREEN, False, 1)
-                baseline, remainder = read, {}
+                app = App(desk_light())
+                read = app.sent
                 for count in range(1, 101):
-                    sent = moved_by(read, **move(0.03 * count))
-                    position, remainder, baseline = hue_placement.moved(
-                        row, baseline, sent, remainder)
-                    if position is not None:
-                        row = {**row, "positionCm": position}
-                self.assertEqual(row["positionCm"], {**self.START, name: 105})
+                    app.send(moved_by(read, **MOVES[name](0.03 * count)))
+                self.assertEqual(app.row["positionCm"], {**START, name: 105})
                 # Sending the last update again moves nothing.
-                self.assertIsNone(hue_placement.moved(row, baseline, sent, remainder)[0])
+                self.assertIsNone(app.send(app.sent))
+
+
+class StudioMoveTests(unittest.TestCase):
+    """A light Light Studio moved owes the app nothing of the grid step."""
+
+    def test_a_remainder_ends_when_light_studio_moves_the_light_on_that_axis(self):
+        # 17.5 cm snaps x to 120 and leaves -2.5; Light Studio moves the light to 200;
+        # the app's next 10 cm are 10 cm from there, not 7.5 (which would snap to 205).
+        for name, first in (("x", 17.5), ("height", 17.6), ("depth", 17.6)):
+            with self.subTest(axis=name):
+                app = App(desk_light())
+                self.assertEqual(app.send(**MOVES[name](first))[name], 120)
+                app.studio(**{name: 200})
+                self.assertEqual(app.send(**MOVES[name](10))[name], 210)
+
+    def test_a_remainder_stays_while_the_light_is_where_the_grid_put_it(self):
+        app = App(desk_light())
+        app.send(dx=2 / 300)
+        app.studio(x=100)
+        self.assertEqual(app.send(dx=2 / 300), {**START, "x": 105})
+
+
+class PointCountTests(unittest.TestCase):
+    """The app measures a light by the middle of its positions, whatever their number."""
+
+    def test_a_change_of_the_number_of_positions_moves_nothing_and_is_not_a_move_later(self):
+        # Two ends around the middle, then one position at the middle: the app moves
+        # nothing, and sending that again must not move the row either (it once did,
+        # by 60 cm, against a baseline of one of the old ends).
+        def spot(x, y, z):
+            return {"x": x, "y": y, "z": z}
+
+        for name, ends in (("x", [spot(-0.2, 0, 0), spot(0.2, 0, 0)]),
+                           ("height", [spot(0, 0, -0.2), spot(0, 0, 0.2)]),
+                           ("depth", [spot(0, -0.2, 0), spot(0, 0.2, 0)])):
+            with self.subTest(axis=name):
+                app = App(desk_light(), gradient=True, zones=2)
+                app.baseline, app.sent = hue_placement.baseline(ends), ends
+                self.assertIsNone(app.send([spot(0, 0, 0)]))
+                self.assertIsNone(app.send([spot(0, 0, 0)]))
+                self.assertEqual(app.row["positionCm"], START)
+
+    def test_a_read_then_a_change_of_the_number_of_positions(self):
+        app = App(desk_light(), gradient=True, zones=3)
+        middle = hue_placement.baseline(app.sent)
+        one = [{axis: sum(p[axis] for p in app.sent) / 2 for axis in "xyz"}]
+        self.assertEqual(hue_placement.baseline(one), middle)
+        self.assertIsNone(app.send(one))
+        self.assertIsNone(app.send(one))
+        # A move of that one position moves the row as it would have the two.
+        self.assertEqual(app.send(moved_by(one, dx=0.1, dy=-0.1, dz=0.2)),
+                         {"x": 130, "height": 130, "depth": 115})
+
+    def test_a_gradient_light_at_the_wall_moves_back_from_it_at_once(self):
+        # The floor lamp stands at the right wall: the app cannot push it beyond the
+        # area, and the move back is a move of the light.
+        app = App({**GOVEE, "positionCm": {"x": 400, "height": 100, "depth": 30}},
+                  gradient=True, zones=3)
+        pushed = [{**p, "x": min(1, p["x"] + 0.1)} for p in app.sent]
+        self.assertIsNone(app.send(pushed))
+        self.assertEqual(app.send(moved_by(pushed, dx=-0.1))["x"], 370)
 
 
 if __name__ == "__main__":
