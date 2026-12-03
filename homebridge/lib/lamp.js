@@ -55,10 +55,15 @@ export class Lamp {
 
     this.service = accessory.getService(Service.Lightbulb) || accessory.addService(Service.Lightbulb);
     // The Lightbulb ConfiguredName is what Apple Home writes when the owner
-    // renames the lamp. It is the one identifier beyond the Govee plugin's.
+    // renames the lamp. It is the one identifier beyond the Govee plugin's. A new one
+    // takes the name Home already shows (the AccessoryInformation ConfiguredName), so a
+    // clean install does not push a different name to Apple Home.
     if (!this.service.testCharacteristic(Characteristic.ConfiguredName)) {
       this.service.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.service.setCharacteristic(Characteristic.ConfiguredName, accessory.displayName);
+      const shown = info.getCharacteristic(Characteristic.ConfiguredName).value;
+      this.service.setCharacteristic(
+        Characteristic.ConfiguredName,
+        typeof shown === 'string' && shown !== '' ? shown : accessory.displayName);
     }
     for (const service of [info, this.service]) {
       const configured = service.getCharacteristic(Characteristic.ConfiguredName);

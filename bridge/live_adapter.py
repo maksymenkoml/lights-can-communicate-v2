@@ -1243,7 +1243,10 @@ def main(argv=None, service_info=None):
     # first start seeds it from the role names of an older layout, so it opens before any
     # server thread can save the layout in the new format (which drops those names).
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=layout_store.legacy_role_names)
-    lamp_names.names()
+    try:
+        lamp_names.names()
+    except OSError as error:
+        print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
     # Enrolling or removing a light restarts the adapter (see light_enrollment), so
     # the names of removed lights are dropped here, after the seed, at every start.
     try:

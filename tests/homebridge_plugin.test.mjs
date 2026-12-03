@@ -442,6 +442,18 @@ test('the Lightbulb ConfiguredName always exists; Name follows only where the ac
   assert.equal(lamp.service.getCharacteristic(Characteristic.ConfiguredName).value, 'Left floor');
 });
 
+test('a new Lightbulb ConfiguredName takes the AccessoryInformation name Home already shows', async () => {
+  const cached = new PlatformAccessory('Govee name', hap.uuid.generate(LEFT));
+  cached.getService(hap.Service.AccessoryInformation)
+    .setCharacteristic(hap.Characteristic.ConfiguredName, 'Desk left');
+  cached.addService(hap.Service.Lightbulb);
+  const { platform } = harness({ cached: [cached] });
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  assert.equal(lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Desk left');
+  assert.equal(lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Desk left');
+});
+
 test('a Home rename of the Lightbulb ConfiguredName is sent to the core', async () => {
   const { platform, client } = harness();
   await platform.start();
