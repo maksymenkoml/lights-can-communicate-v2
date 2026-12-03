@@ -5,7 +5,7 @@ import { isIPv4 } from 'node:net';
 export const CREDENTIAL_FILE = 'lights-can-communicate-v2.json';
 
 /** Version of the signed /homekit API. */
-export const CORE_API = 3;
+export const CORE_API = 4;
 
 /** Read the private core endpoint and owner credential from Homebridge storage. */
 export function readCredentials(path) {

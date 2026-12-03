@@ -59,6 +59,7 @@ export function rehearse(saved, lamps) {
     const ignored = key => key.endsWith('|nextIID');
     return {
       name: accessory.displayName,
+      uuid: prefix,
       known: prefix in saved,
       aid: accessory._associatedHAPAccessory.aid,
       added: Object.keys(used).filter(key => own(key) && !ignored(key) && !(key in saved)),
@@ -76,5 +77,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const saved = JSON.parse(readFileSync(cacheFile, 'utf8')).cache;
   const report = rehearse(saved, JSON.parse(readFileSync(lampsFile, 'utf8')));
   console.log(JSON.stringify(report, null, 2));
-  process.exit(report.every(item => item.known && !item.added.length && !item.unused.length) ? 0 : 1);
+  // The Lightbulb ConfiguredName (writable Home rename) is the one expected new identifier.
+  const expected = item => `${item.uuid}|${hap.Service.Lightbulb.UUID}|${hap.Characteristic.ConfiguredName.UUID}`;
+  const clean = item => item.known && !item.unused.length
+    && item.added.every(key => key === expected(item));
+  process.exit(report.every(clean) ? 0 : 1);
 }

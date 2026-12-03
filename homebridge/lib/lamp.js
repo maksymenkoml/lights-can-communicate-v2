@@ -54,6 +54,15 @@ export class Lamp {
     }
 
     this.service = accessory.getService(Service.Lightbulb) || accessory.addService(Service.Lightbulb);
+    // The Lightbulb ConfiguredName is what Apple Home writes when the owner
+    // renames the lamp. It is the one identifier beyond the Govee plugin's.
+    if (!this.service.testCharacteristic(Characteristic.ConfiguredName)) {
+      this.service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+      this.service.setCharacteristic(Characteristic.ConfiguredName, accessory.displayName);
+    }
+    for (const service of [info, this.service]) {
+      service.getCharacteristic(Characteristic.ConfiguredName).onSet(name => this.setName(name));
+    }
     const characteristic = (type) => this.service.getCharacteristic(type);
     characteristic(Characteristic.On).onSet(value => this.send({ on: value === true }));
     characteristic(Characteristic.Brightness)
@@ -97,12 +106,31 @@ export class Lamp {
   }
 
   /**
-   * Show the owner's name from Light Studio. Only display names change: UUID,
-   * AID and IID stay, so rooms, scenes and automations survive. The
-   * AccessoryInformation Name and ConfiguredName follow; Name and
-   * ConfiguredName on the Lightbulb are updated only where the accessory
-   * already has them, so no characteristic (and no IID) is added. Apple Home
-   * may keep a name that the owner edited in the Home app.
+   * A rename written in Apple Home goes to the core, which stores it for Light
+   * Studio and the other bridges. The name is shown only after the core took
+   * it; a name the core pushed itself is not sent back.
+   */
+  async setName(name) {
+    const value = typeof name === 'string' ? name.trim() : '';
+    if (!value || value.length > NAME_MAX) {
+      throw new this.hap.HapStatusError(this.hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
+    }
+    if (value === this.appliedName) return;
+    try {
+      await this.client.set({ device: this.deviceId, name: value });
+    } catch (error) {
+      this.log.warn(`${this.accessory.displayName}: ${error.message}`);
+      throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    }
+    this.rename(value);
+  }
+
+  /**
+   * Show the owner's name from Light Studio or from a Home rename. Only
+   * display names change: UUID, AID and IID stay, so rooms, scenes and
+   * automations survive. Both ConfiguredNames and the AccessoryInformation
+   * Name follow; the Lightbulb Name is updated only where the accessory
+   * already has it, so no further characteristic (and no IID) is added.
    */
   rename(name) {
     const value = typeof name === 'string' ? name.trim() : '';
