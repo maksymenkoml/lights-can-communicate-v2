@@ -67,7 +67,7 @@ export class Lamp {
     }
     for (const service of [info, this.service]) {
       const configured = service.getCharacteristic(Characteristic.ConfiguredName);
-      configured.onSet(name => this.setName(name, configured));
+      configured.onSet(name => this.setName(name));
     }
     const characteristic = (type) => this.service.getCharacteristic(type);
     characteristic(Characteristic.On).onSet(value => this.send({ on: value === true }));
@@ -114,24 +114,33 @@ export class Lamp {
   /**
    * A rename written in Apple Home goes to the core, which stores it for Light
    * Studio and the other bridges. The name is shown only after the core took
-   * it; a name the core pushed itself is not sent back.
+   * it; a name the core pushed itself is not sent back, but a padded write of it
+   * is still put back trimmed.
    */
-  async setName(name, written) {
+  async setName(name) {
     const value = typeof name === 'string' ? name.trim() : '';
     if (!value || value.length > NAME_MAX) {
       throw new this.hap.HapStatusError(this.hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
     }
-    if (value === this.appliedName) return;
-    try {
-      await this.client.set({ device: this.deviceId, name: value });
-    } catch (error) {
-      this.log.warn(`${this.accessory.displayName}: ${error.message}`);
-      throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    if (value !== this.appliedName) {
+      try {
+        await this.client.set({ device: this.deviceId, name: value });
+      } catch (error) {
+        this.log.warn(`${this.accessory.displayName}: ${error.message}`);
+        throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+      }
+      this.rename(value);
     }
-    this.rename(value);
     // HAP stores the raw written string once this handler returns (ConfiguredName
-    // has no write response), so put the trimmed name back right after.
-    if (written && name !== value) setImmediate(() => written.updateValue(value));
+    // has no write response), so put the trimmed name back on both right after.
+    if (name !== value) {
+      const { ConfiguredName } = this.hap.Characteristic;
+      setImmediate(() => {
+        for (const service of [this.info, this.service]) {
+          service.updateCharacteristic(ConfiguredName, value);
+        }
+      });
+    }
   }
 
   /**

@@ -534,9 +534,20 @@ test('a name the core pushed is not sent back', async () => {
   const lamp = platform.lamps.get(LEFT);
   client.lights[LEFT] = { on: true, name: 'Desk' };
   await platform.poll();
-  await lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).handleSetRequest('Desk');
-  await lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName).handleSetRequest(' Desk ');
+  const configured = lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName);
+  const infoConfigured = lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await configured.handleSetRequest('Desk');
+  await infoConfigured.handleSetRequest(' Desk ');
   assert.deepEqual(client.sent, []);
+  // The padded echo is not sent, but both ConfiguredNames still show the trimmed name.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(infoConfigured.value, 'Desk');
+  assert.equal(configured.value, 'Desk');
+  await configured.handleSetRequest('Desk  ');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(client.sent, []);
+  assert.equal(configured.value, 'Desk');
+  assert.equal(infoConfigured.value, 'Desk');
 });
 
 test('an unusable core name is ignored; Homebridge updateDisplayName is preferred', async () => {
