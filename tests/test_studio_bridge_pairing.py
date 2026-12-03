@@ -125,10 +125,20 @@ class BridgePairingRouteTests(unittest.TestCase):
     def test_the_route_presses_the_link_button_with_the_probe_token(self):
         status, body = self.ask("/api/bridge/pairing", {})
         self.assertEqual(status, 200)
-        self.assertEqual(body["pairing_until"], 1030.0)
-        self.assertEqual(body["name"], "Lights can communicate")
-        self.assertEqual(body["ip"], "192.168.1.40")
+        self.assertEqual(body, {"pairing_until": 1030.0, "now": 1000.0})
         self.assertIn(("POST", "/probe/link", TOKEN), self.gateway.calls)
+        # The card already has the name and address: the press asks nothing else.
+        self.assertEqual([call for call in self.gateway.calls if call[0] == "GET"], [])
+
+    def test_an_open_window_is_kept_when_the_gateway_stops_answering(self):
+        self.ask("/api/bridge/pairing", {})
+        self.gateway.close()
+        self.now = 1010.0
+        status, body = self.ask("/api/bridge")
+        self.assertEqual(status, 503)
+        self.assertEqual(body, {"error": "bridge unavailable", "reason": "unavailable",
+                                "ip": "192.168.1.40", "pairing_until": 1030.0,
+                                "now": 1010.0})
 
     def test_the_window_survives_a_reload_and_ends_after_thirty_seconds(self):
         self.ask("/api/bridge/pairing", {})

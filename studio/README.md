@@ -428,8 +428,8 @@ server only, never returned or logged. Routes (local origin only):
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable"}` when the gateway does not answer |
-| `POST /api/bridge/pairing` | `{}` | the same answer with the new `pairing_until`; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
+| `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable", "ip", "pairing_until", "now"}` when the gateway does not answer: the window Light Studio opened still counts down |
+| `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
 The second row is **Apple Home**, with its state on the right (Added, Not added,
 Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
@@ -438,7 +438,9 @@ move hint with Add as new and Move from Homebridge, a refusal, or the reason. Wh
 needs the owner (any state but Added and Off), the Bridge button shows a small
 attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
 the card never opens by itself. The state is read when the page loads and when the
-card opens, and every 5 s while the card is open and the owner has something to do.
+card opens, every 5 s while the card is open and the owner has something to do, and
+every 30 s while the card is closed and the dot shows, so the dot goes once Apple Home
+needs nothing.
 
 The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
 are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home

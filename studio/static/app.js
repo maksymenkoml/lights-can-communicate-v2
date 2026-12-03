@@ -2378,8 +2378,10 @@ async function refreshAppleHome(){
  const r=await hueCall('/api/homekit');
  appleHome=r.status===200&&AH_STATES.includes(r.body.state)?r.body:null;
  clearTimeout(ahTimer);
- // While the owner scans the code or the move waits, follow the bridge.
- ahTimer=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state)&&bridgeOpen?setTimeout(refreshAppleHome,5000):null;
+ // While the owner scans the code or the move waits, follow the bridge; with the card
+ // closed, follow it slower so the Bridge button's dot goes when nothing is left to do.
+ const follow=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state);
+ ahTimer=follow&&bridgeOpen?setTimeout(refreshAppleHome,5000):appleHomeNeedsAction()?setTimeout(refreshAppleHome,30000):null;
  paintBridge();
 }
 // Apple Home needs the owner in every state but Added and Off: the Bridge button shows a dot.
@@ -3364,7 +3366,7 @@ const BRIDGE_TICK_MS=250;
 const BRIDGE_HINT='Press it when the Hue app or Sync Box asks you to press the button on the bridge.';
 const bridgeRow=(icon,name,end)=>'<div class="bridge-row">'+icon+'<span class="bridge-name">'+name+'</span>'+end+'</div>';
 const bridgeErrors={token:"Light Studio has no access to the bridge's link button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
-let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='';
+let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='',bridgePresses=0;
 async function bridgeCall(route,body){
  try{
   const r=await fetch('/api/bridge'+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
@@ -3373,24 +3375,26 @@ async function bridgeCall(route,body){
 }
 function bridgeLeft(){return bridgeEnd===null?0:Math.max(0,Math.ceil((bridgeEnd-performance.now())/1000))}
 const bridgeClock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
-function takeBridge(next){
- if(!next||typeof next.now!=='number'){bridge=null;bridgeEnd=null;return}
- bridge={name:typeof next.name==='string'?next.name:'',ip:typeof next.ip==='string'?next.ip:''};
+// The window Light Studio keeps, on the server's clock; an answer without one changes nothing.
+function takeWindow(next){
+ if(typeof next?.now!=='number')return;
  const left=typeof next.pairing_until==='number'?next.pairing_until-next.now:0;
  bridgeEnd=left>0?performance.now()+left*1000:null;
 }
 async function refreshBridge(){
- const r=await bridgeCall('');
- if(r.status===200){takeBridge(r.body);bridgeError=''}
- else{bridge=null;bridgeEnd=null;bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable}
+ const presses=bridgePresses,r=await bridgeCall('');
+ if(r.status===200){bridge={name:typeof r.body.name==='string'?r.body.name:'',ip:typeof r.body.ip==='string'?r.body.ip:''};bridgeError=''}
+ else{bridge=null;bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable}
+ // A read sent before a press may say the window is closed: the press's answer is newer.
+ if(presses===bridgePresses)takeWindow(r.body);
  paintBridge();
 }
 async function pressLinkButton(){
  if(bridgeBusy)return;
- bridgeBusy=true;bridgeError='';paintBridge();
+ bridgeBusy=true;bridgeError='';bridgePresses++;paintBridge();
  const r=await bridgeCall('/pairing',{});
  bridgeBusy=false;
- if(r.status===200){takeBridge(r.body);bridgeError=''}
+ if(r.status===200){takeWindow(r.body);bridgeError=''}
  else bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
  paintBridge();
 }
@@ -3404,7 +3408,6 @@ function paintBridge(){
  if(attention)toggle.dataset.attention='apple-home';else delete toggle.dataset.attention;
  toggle.querySelector('.bridge-attn').hidden=!attention;
  time.hidden=!left;time.textContent=left?bridgeClock(left):'';
- toggle.querySelector('.bridge-word').classList.toggle('bridge-word-sr',left>0);
  card.hidden=!bridgeOpen;
  if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
  else{
@@ -3413,11 +3416,12 @@ function paintBridge(){
    +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
    +appleHomeRows();
   // The words change every second; the rest of the card is replaced only when it changes,
-  // and the focus stays on the Apple Home action the owner used.
+  // and the focus stays on the Link button or the Apple Home action the owner is on.
   if(html!==bridgeKeyHtml){
-   const had=card.contains(document.activeElement)?document.activeElement.getAttribute('data-ah'):null;
+   const active=card.contains(document.activeElement)?document.activeElement:null;
+   const had=active?.hasAttribute('data-ah')?'[data-ah="'+active.getAttribute('data-ah')+'"]':active?.hasAttribute('data-bridge')?'[data-bridge="'+active.getAttribute('data-bridge')+'"]':null;
    bridgeKeyHtml=html;card.innerHTML=html;
-   if(had)card.querySelector('[data-ah="'+had+'"]')?.focus({preventScroll:true});
+   if(had)card.querySelector(had)?.focus({preventScroll:true});
   }
   const press=card.querySelector('[data-bridge="press"]');
   press.textContent=left?'Pressed · '+bridgeClock(left):'Link button';
@@ -3436,6 +3440,7 @@ $('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():op
 $('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
 document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
+$('#bridge-toggle').insertAdjacentHTML('afterbegin',boxSvg('bridge'));
 refreshBridge();
 
 // ----------------------------------------------------------------- rooms --

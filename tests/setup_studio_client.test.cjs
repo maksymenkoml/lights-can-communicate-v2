@@ -2896,6 +2896,17 @@ test('the Bridge button shows a dot when Apple Home needs setup, and the card do
  assert.equal(dot(app),false);assert.match(app.$('#bridge-card').textContent,/Apple HomeAdded/);
 });
 
+test('the Apple Home dot goes when the lamps are added while the card is closed',async()=>{
+ let state=notAdded,reads=0;
+ const app=await harness({bridge:fakeBridge().api,appleHome:()=>{reads++;return state}});
+ assert.equal(app.$('#bridge-toggle .bridge-attn').hidden,false);
+ state={state:'added'};await app.advance(30000);
+ assert.equal(app.$('#bridge-toggle .bridge-attn').hidden,true);
+ assert.equal(app.$('#bridge-card').hidden,true,'the card stays closed');
+ const after=reads;await app.advance(120000);
+ assert.equal(reads,after,'nothing to follow once the lamps are added');
+});
+
 test('the Apple Home actions keep the focus in the Bridge card when it repaints',async()=>{
  const {app,panel}=await appleHomePanel({state:'external'},{post:()=>({status:409,body:{error:'paired'}})});
  const before=panel.innerHTML;
@@ -4562,6 +4573,8 @@ test('the Bridge button sits beside undo and redo and keeps its card closed unti
  assert.equal(bridgeToggle(app).parentNode.parentNode,app.$('#app'),'a control of the stage, not of a panel');
  assert.equal(toggleText(app),'Bridge');
  assert.ok(bridgeToggle(app).querySelector('svg'),'a bridge icon');
+ assert.equal(bridgeToggle(app).querySelector('path').getAttribute('d'),app.run("boxSvg('bridge')").match(/<path d="([^"]+)"/)[1],'the icon the card uses');
+ assert.doesNotMatch(fs.readFileSync(path.join(STATIC,'index.html'),'utf8'),/<rect x="3" y="10\.5"/,'drawn once, in app.js');
  assert.equal(bridgeToggle(app).getAttribute('aria-expanded'),'false');
  assert.equal(bridgeToggle(app).getAttribute('aria-controls'),'bridge-card');
  assert.equal(app.$('#bridge-card').hidden,true);
@@ -4605,6 +4618,7 @@ test('The Link button opens a 30 s window that counts down on the button and in 
  assert.deepEqual(fake.calls.filter(c=>c.url==='/api/bridge/pairing').map(c=>c.body),[{}]);
  assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:30');
  assert.equal(toggleText(app),'0:30');assert.equal(bridgeToggle(app).dataset.pairing,'open','highlighted');
+ assert.match(fs.readFileSync(path.join(STATIC,'style.css'),'utf8'),/\.bridge-toggle\[data-pairing="open"\] \.bridge-word\{position:absolute/,'the word gives way to the countdown but is still read out');
  await app.advance(3000);
  assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:27');assert.equal(toggleText(app),'0:27');
  await app.advance(26000);assert.equal(toggleText(app),'0:01');
@@ -4674,6 +4688,46 @@ test('a bridge that does not answer is explained in the card and opens no window
  fake.fail=null;await app.click(pressButton(app));
  assert.equal(app.$('#bridge-card .note.bad'),null,'the message goes with the next success');
  assert.equal(toggleText(app),'0:30');
+});
+
+// The bridge answers the card's status read only when the test lets it.
+async function heldBridgeApp(options){
+ const fake=fakeBridge(options);let hold=null,reads=0;
+ const app=await harness({bridge:(url,body)=>url==='/api/bridge'&&++reads===2?new Promise(resolve=>{hold=resolve}):fake.api(url,body)});
+ fake.clock=app.now;
+ return {app,fake,answer:async body=>{hold(body);await app.settle()}};
+}
+
+test('a status read sent before a press does not end its countdown',async()=>{
+ const {app,answer}=await heldBridgeApp();
+ await app.click(bridgeToggle(app));await app.click(pressButton(app));
+ assert.equal(toggleText(app),'0:30');
+ await answer({name:'Lights can communicate',ip:'192.168.1.40',pairing_until:null,now:1000});
+ assert.equal(toggleText(app),'0:30');assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:30');
+ await app.advance(2000);assert.equal(toggleText(app),'0:28');
+});
+
+test('the Link button keeps the focus when the card fills in',async()=>{
+ const {app,answer}=await heldBridgeApp();
+ await app.click(bridgeToggle(app));
+ assert.equal(app.document.activeElement,pressButton(app));
+ await answer({name:'Living room bridge',ip:'192.168.1.41',pairing_until:null,now:1000});
+ assert.equal(app.$('#bridge-card .bridge-head b').textContent,'Living room bridge');
+ assert.equal(app.document.activeElement,pressButton(app));
+});
+
+test('a status read that fails keeps the countdown',async()=>{
+ // The server still knows the window it opened when the gateway does not answer.
+ const app=await harness({bridge:()=>({status:503,body:{error:'bridge unavailable',reason:'unavailable',ip:'192.168.1.40',pairing_until:1012,now:1000}})});
+ assert.equal(toggleText(app),'0:12');
+ await app.click(bridgeToggle(app));
+ assert.match(cardText(app),/The bridge did not answer/);
+ assert.equal(pressButton(app).textContent.trim(),'Pressed · 0:12');
+ // An answer without a window, from a lost connection, leaves the countdown as it is.
+ const {app:other,fake}=await bridgeApp({left:12});
+ fake.fail='unavailable';await other.click(bridgeToggle(other));
+ assert.match(cardText(other),/The bridge did not answer/);
+ assert.equal(toggleText(other),'0:12');
 });
 
 test('a missing or refused token is reported in its own words',async()=>{

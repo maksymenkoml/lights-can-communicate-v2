@@ -711,7 +711,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         except Exception as error:
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
-            return 503, {"error": "bridge unavailable", "reason": "unavailable"}
+            # The window is Light Studio's own: it still counts down without the name.
+            return 503, {"error": "bridge unavailable", "reason": "unavailable",
+                         "ip": bridge_address, **bridge_window()}
         name = data.get("name") if isinstance(data, dict) else None
         if not isinstance(name, str) or not 1 <= len(name) <= 80:
             name = None
@@ -742,10 +744,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             seconds = PAIRING_SECONDS
         with linking:
             link["until"] = clock() + seconds
-        # The button is down even when the name cannot be read just now.
-        code, body = bridge_status()
-        return 200, body if code == 200 else {"name": None, "ip": bridge_address,
-                                              **bridge_window()}
+        # The card already has the name and address from GET /api/bridge.
+        return 200, bridge_window()
 
     def calibrate(route, body):
         """Forward a calibration request to the adapter; return (status, public body)."""

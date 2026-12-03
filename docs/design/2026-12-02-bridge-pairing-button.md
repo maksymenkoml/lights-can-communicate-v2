@@ -74,10 +74,12 @@ object body for the write.
   gateway's `GET /probe/status`; the LAN address is `gateway.lan_ip` of the service
   configuration, passed by the core to Light Studio. `pairing_until` is epoch seconds
   or `null`; `now` is the server clock. 503 `{"reason": "unavailable"}` when the
-  gateway does not answer.
+  gateway does not answer, still with `ip`, `pairing_until` and `now`, so an open
+  window keeps counting down.
 - `POST /api/bridge/pairing` presses the link button through the gateway's
-  `POST /probe/link` with the probe token and returns the same answer with the new
-  `pairing_until`. 503 with `reason` `token` or `unavailable`; no window is recorded
+  `POST /probe/link` with the probe token and returns `{pairing_until, now}`; the card
+  keeps the name and address from its read. A read sent before a press does not change
+  the window the press opened. 503 with `reason` `token` or `unavailable`; no window is recorded
   on a failure.
 
 ## Token and state

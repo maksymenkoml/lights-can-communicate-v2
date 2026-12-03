@@ -538,7 +538,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .bridge-toggle[data-pairing=open] svg{color:var(--accent)}
 .bridge-time{min-width:3ch;font-weight:600;font-variant-numeric:tabular-nums}
 .bridge-attn i{position:absolute;top:-4px;right:-4px;width:10px;height:10px;border-radius:50%;background:var(--wait);box-shadow:0 0 0 2px var(--surface)}
-.bridge-sr,.bridge-word-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bridge-sr,.bridge-toggle[data-pairing="open"] .bridge-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .bridge-card{position:absolute;right:0;bottom:calc(100% + 8px);z-index:8;width:280px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 130px);padding-bottom:4px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui);overflow:auto}
 .bridge-card[hidden]{display:none}
 .bridge-card.opening{animation:card-in .18s cubic-bezier(.2,.8,.2,1) both}
