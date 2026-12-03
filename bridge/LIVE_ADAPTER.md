@@ -137,7 +137,13 @@ fresh status shows it (brightness within 1; RGB within 2 per channel or colour
 temperature within 50 K). Segment targets cannot be read back and use only the
 two-refresh bound. After that, a change by another writer, such as a scene
 chosen in the Govee app, is left alone until a new target arrives. DreamView
-frames keep the 30-second refresh.
+frames keep the 30-second refresh. A status counts only when it arrived after
+the send, and an RGB target is not shown while the lamp reports a colour
+temperature. A new explicit command whose target equals the last one sent
+re-takes the lamp when the fresh status no longer shows it, and arms the
+two refreshes again; the same command repeated while the lamp shows the target
+sends nothing. A refresh attempt uses its retry and 30-second delay even when
+a command was not delivered.
 
 A power-only resume (a state with `_changed` equal to `["on"]`, sent when Home
 turns a lamp on, a Sync hold ends or the gateway starts) is validated and

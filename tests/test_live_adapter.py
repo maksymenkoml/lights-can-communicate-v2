@@ -829,6 +829,79 @@ class LiveAdapterTests(unittest.TestCase):
                 "on": True, "bri": 999, "colormode": "rgb", "rgb": [1, 2, 3],
                 "_changed": ["on"]}))
 
+    def test_a_status_older_than_the_send_does_not_confirm_the_target(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(5, colormode="rgb", rgb=[0, 200, 0])
+        # No new status arrives: the cached sample (seen at 5) is not newer than the send.
+        self.now = 5.4
+        self.controller.render()
+        self.assertIn("govee-left", self.controller.unconfirmed)
+        # A status received after the send confirms it.
+        self.refresh_tick(6)
+        self.assertNotIn("govee-left", self.controller.unconfirmed)
+
+    def test_a_colour_target_is_not_confirmed_in_white_temperature_mode(self):
+        self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
+                            "colorTemInKelvin": 4000}
+        self.assertEqual(len(self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])), 2)
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        self.assertEqual(self.refresh_tick(90), [])
+        self.assertFalse(adapter.shows_target(self.status_left, {"brightness": 65,
+                                                                 "rgb": (0, 200, 0)}))
+        self.assertTrue(adapter.shows_target({**self.status_left, "colorTemInKelvin": 0},
+                                             {"brightness": 65, "rgb": (0, 200, 0)}))
+
+    def test_the_same_colour_requested_again_after_an_app_scene_is_sent(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(self.refresh_tick(1), [])
+        self.assertNotIn("govee-left", self.controller.unconfirmed)
+        # A repeated identical command while the lamp shows the target sends nothing.
+        self.assertEqual(self.refresh_tick(2, colormode="rgb", rgb=[0, 200, 0]), [])
+        self.assertEqual(self.refresh_tick(3, colormode="rgb", rgb=[0, 200, 0]), [])
+        # The owner picks an app scene; the same colour requested again is sent and re-armed.
+        self.status_left = scene
+        self.assertEqual(self.refresh_tick(10), [])
+        sent = self.refresh_tick(20, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc"])
+        self.assertEqual(len(self.refresh_tick(50)), 2)
+        self.assertEqual(len(self.refresh_tick(80)), 2)
+        self.assertEqual(self.refresh_tick(110), [])
+
+    def test_a_power_only_resume_does_not_retake_the_lamp_after_an_app_scene(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.status_left = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        self.assertEqual(self.refresh_tick(10, colormode="rgb", rgb=[0, 200, 0],
+                                           _changed=["on"]), [])
+
+    def test_a_failed_refresh_batch_still_uses_its_retry_and_delay(self):
+        self.status_left = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        failing = {"on": True}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            return not (failing["on"] and name == "brightness")
+
+        self.controller.sender = flaky
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        # The failed batch counted: no resend before another 30 s.
+        self.assertEqual(self.refresh_tick(31), [])
+        self.assertEqual(self.refresh_tick(59), [])
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        # Two refreshes are used up, whatever their outcome.
+        self.assertEqual(self.refresh_tick(90), [])
+        self.assertEqual(self.refresh_tick(120), [])
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}
@@ -902,7 +975,8 @@ class LiveAdapterTests(unittest.TestCase):
         # Brightness two away is no match either.
         self.status_left = {"brightness": 63, "color": {"r": 0, "g": 180, "b": 0},
                             "colorTemInKelvin": 0}
-        self.assertEqual(len(self.refresh_tick(300, colormode="rgb", rgb=[0, 180, 0])), 1)
+        # A new command also sends the brightness the lamp does not show.
+        self.assertEqual(len(self.refresh_tick(300, colormode="rgb", rgb=[0, 180, 0])), 2)
         self.assertEqual(len(self.refresh_tick(330)), 2)
 
     def test_a_segment_target_uses_only_the_refresh_bound(self):

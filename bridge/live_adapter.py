@@ -213,8 +213,11 @@ def shows_target(status, target):
         return False
     if "kelvin" in target:
         kelvin = status.get("colorTemInKelvin")
-        return (type(kelvin) is int and not isinstance(kelvin, bool)
-                and abs(kelvin - target["kelvin"]) <= CONFIRM_KELVIN)
+        return type(kelvin) is int and abs(kelvin - target["kelvin"]) <= CONFIRM_KELVIN
+    kelvin = status.get("colorTemInKelvin")
+    if type(kelvin) is int and kelvin != 0:
+        # The lamp is in white-temperature mode, so it does not show an RGB colour.
+        return False
     color = status.get("color")
     if not isinstance(color, dict):
         return False
@@ -291,6 +294,11 @@ class GoveeController:
         # Light -> {"target", "sent", "refreshes"} for the last target sent outside
         # DreamView until a fresh status shows it or its refreshes are used up.
         self.unconfirmed = {}
+        # Light -> counter of explicit commands that created or replaced its job, and
+        # the counter value at the last completed send. A newer command re-takes the
+        # lamp even when its target equals the last one sent.
+        self.command_marks = {}
+        self.sent_marks = {}
         self.ids = {lan.device_key(item) for item in self.targets}
         if len(self.ids) != len(self.targets):
             raise ValueError("Pinned IDs must be distinct")
@@ -325,6 +333,7 @@ class GoveeController:
                 self.streaming = bool(active)
                 self.last_sent.clear()
                 self.unconfirmed.clear()
+                self.sent_marks.clear()
                 self.stream_brightness.clear()
                 # A ptReal slot can lie seconds ahead; it must not hold the stream.
                 self.next_send.clear()
@@ -414,7 +423,7 @@ class GoveeController:
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
             for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send,
-                       self.unconfirmed):
+                       self.unconfirmed, self.sent_marks):
                 values.pop(light, None)
 
     def target(self, light):
@@ -496,6 +505,7 @@ class GoveeController:
                         scale *= sum(gains) / len(gains)
                     if base and scale:
                         initial["brightness"] *= base / scale
+            self.command_marks[light] = self.command_marks.get(light, 0) + 1
             self.jobs[light] = {
                 "from": initial,
                 "to": desired,
@@ -575,13 +585,24 @@ class GoveeController:
                 if target is None:
                     continue
                 old = self.last_sent.get(light, {})
+                mark = self.command_marks.get(light, 0)
+                retake = False
+                if (not self.streaming and old and mark != self.sent_marks.get(light, mark)
+                        and "segments" not in target):
+                    # A newer explicit command: the lamp may have left the target
+                    # (a Govee app scene) since it was last sent, so check it again.
+                    if shows_target(status, target):
+                        self.sent_marks[light] = mark
+                    else:
+                        retake = True
                 updates = []
                 stream = self.streaming and "segments" in target
                 if stream:
                     refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
                 else:
                     pending = self.unconfirmed.get(light)
-                    if pending is not None and shows_target(status, pending["target"]):
+                    if (pending is not None and seen > pending["sent"]
+                            and shows_target(status, pending["target"])):
                         # The lamp shows the target: later changes are not ours to undo.
                         self.unconfirmed.pop(light)
                         pending = None
@@ -626,6 +647,15 @@ class GoveeController:
                             else (old.get("rgb"), old.get("kelvin"), old.get("segments"))
                             != (target.get("rgb"), target.get("kelvin"), target.get("segments"))
                         )
+                        if retake and not changed:
+                            # Resend what the fresh status does not show.
+                            reading = status.get("brightness")
+                            if name == "brightness":
+                                changed = (type(reading) is not int or abs(
+                                    reading - target["brightness"]) > CONFIRM_BRIGHTNESS)
+                            else:
+                                changed = not shows_target(
+                                    status, {**target, "brightness": reading})
                     if changed or refresh:
                         updates.append((name, data))
                     fresh_target = fresh_target or changed
@@ -687,6 +717,11 @@ class GoveeController:
                                 "kelvin": data["colorTemInKelvin"],
                             }
                         )
+                if (not stream and refresh and updates and light in self.unconfirmed):
+                    # An attempted refresh uses its retry and restarts the delay,
+                    # whether or not every command was delivered.
+                    self.unconfirmed[light]["sent"] = now
+                    self.unconfirmed[light]["refreshes"] += 1
                 if updates and rate is not None:
                     interval = len(updates) / rate
                     previous = self.next_send.get(light)
@@ -698,15 +733,14 @@ class GoveeController:
                         self.next_send[light] = now + interval
                 if complete:
                     self.last_sent[light] = target
+                    if not stream:
+                        self.sent_marks[light] = mark
                     if stream:
                         if refresh:
                             self.last_refresh[light] = now
                     elif fresh_target:
                         self.unconfirmed[light] = {
                             "target": target, "sent": now, "refreshes": 0}
-                    elif refresh and light in self.unconfirmed:
-                        self.unconfirmed[light]["sent"] = now
-                        self.unconfirmed[light]["refreshes"] += 1
 
     def snapshot(self):
         with self.lock:
