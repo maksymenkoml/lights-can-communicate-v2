@@ -952,11 +952,13 @@ Every enrolled lamp has one name, kept in the core name store
 (the virtual Hue bridge). The file is written atomically under a file lock, so
 Light Studio, the gateway and the adapter can all send changes. A Hue lamp's
 entry also keeps `bridge`, the last name seen on or written to the physical
-bridge, and while a write to the physical bridge is under way `pending`, the name
-being written (recorded before the write, removed when `bridge` records it). A name is stripped, has no Unicode category C characters (control, format,
+bridge, and while a write to the physical bridge is under way `pending`, the
+name being written (recorded before the write, removed when `bridge` records
+it). A name is stripped, has no Unicode category C characters (control, format,
 unassigned) and is at most 32 characters for a Hue lamp and 64 for a Govee
 lamp; a longer name is refused, never cut. The one exception is the display of
-a longer Govee name on the virtual Hue bridge (below), which is never stored. The last change to arrive wins; a
+a longer Govee name on the virtual Hue bridge (below), which is never stored.
+The last change to arrive wins; a
 change with the stored name changes nothing, and the source that sent a change
 does not get it back. A seeded name (see the virtual Hue bridge below) carries
 `"seeded": true` until it changes. A lamp that leaves the registry loses its
