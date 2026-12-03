@@ -6,6 +6,9 @@ markers; those exact names are replaced on start, while any name the owner
 chose in the Hue app is left alone.
 """
 
+from lamp_names import HUE_LIMIT, clean_name
+from virtual_lights import default_name
+
 BRIDGE_NAME = "Lights Can Communicate v2"
 ROOM_NAME = "Office"
 AREA_NAME = "Desk Sync"
@@ -55,41 +58,84 @@ SLOT_ROLES = {"1": "govee-left", "2": "govee-right", "3": "hue-monitor",
               "4": "play-left", "5": "play-center", "6": "play-right"}
 
 
-class OwnerNames:
-    """Give the virtual lights the names the owner set in Light Studio.
+def project_default_names(items=()):
+    """Every name this project ever gave a virtual light before an owner named it.
 
-    ``names()`` returns ``{light id: name}`` for the lamps that have an owner name.
-    A light is renamed when its owner name differs from the last one this
-    object applied, which is at the first call and after each layout change.
-    Without an owner name the light keeps its current name, and a later rename
-    in the Hue app stays until the owner changes the name in Light Studio.
-    ``lights`` maps slot ids to diyHue lights; a diyHue light keeps one name
-    that serves the v1 ``name`` and the v2 ``metadata.name``. Resource IDs
-    never change. ``save`` persists the bridge configuration and ``publish``
-    announces the renamed lights to the Hue app (skipped with ``announce=False``
-    at start); both run once per apply.
+    ``items`` are the registry lights of the current slots (``virtual_lights.plan``
+    and ``hue_plan``); their generated names are included.
+    """
+    names = {MONITOR_NAME, *(govee_name(side) for side in ("Left", "Right")),
+             *(hue_play_name(side) for side in ("Left", "Center", "Right"))}
+    names.update(LEGACY_NAMES["lights"])
+    names.update(LEGACY_NAMES["lights"].values())
+    names.update(default_name(item) for item in items)
+    return frozenset(names)
+
+
+class OwnerNames:
+    """Keep the virtual lights' names and the core name store the same, both ways.
+
+    ``store`` is a ``LampNames``; ``slots`` maps slot ids to the store's light keys and
+    ``limits`` maps slot ids to the longest name the lamp takes. ``lights`` maps slot
+    ids to diyHue lights; a diyHue light keeps one name that serves the v1 ``name``
+    and the v2 ``metadata.name``, and the Hue app takes at most ``HUE_LIMIT``
+    characters, so a longer store name shows cut. Resource IDs never change.
+
+    For each slot, N is the light's name, A the name this object last applied or saw
+    and S the store's name:
+
+    1. At the first call (A unknown), a light without a store name whose N is not one
+       of ``default_names`` gives the store N, so the owner's earlier Hue app name
+       is not lost.
+    2. Later, N different from A and from the cut S is a rename in the Hue app: the
+       store takes it.
+    3. A store name that is not N renames the light, which is also how a name
+       from Light Studio or Apple Home arrives.
+
+    ``save`` persists the bridge configuration and ``publish`` announces the renamed
+    lights to the Hue app (skipped with ``announce=False`` at start); both run once
+    per apply. A store that cannot be read or written leaves the slot as it was, so
+    the next call tries again, and never stops the other slots.
     """
 
-    def __init__(self, lights, slots, names, save=lambda: None, publish=lambda lights: None):
-        self.lights, self.slots, self.names = lights, slots, names
+    def __init__(self, lights, slots, store, limits, default_names, save=lambda: None,
+                 publish=lambda lights: None):
+        self.lights, self.slots, self.store = lights, slots, store
+        self.limits, self.default_names = limits, frozenset(default_names)
         self.save, self.publish = save, publish
         self.applied = {}
 
     def apply(self, announce=True):
-        """Rename the lights whose owner name changed; return their slot ids."""
-        owner = self.names()
+        """Sync the lights with the store; return the slot ids that were renamed."""
         renamed = []
         for slot, role in self.slots.items():
-            name = owner.get(role)
             lamp = self.lights.get(slot)
-            if name is None or lamp is None or self.applied.get(slot) == name:
+            if lamp is None:
                 continue
-            self.applied[slot] = name
-            if lamp.name != name:
-                lamp.name = name
-                renamed.append(slot)
+            try:
+                if self._sync(slot, role, lamp):
+                    renamed.append(slot)
+            except (OSError, ValueError):
+                continue
         if renamed:
             self.save()
             if announce:
                 self.publish([self.lights[slot] for slot in renamed])
         return renamed
+
+    def _sync(self, slot, role, lamp):
+        limit = self.limits.get(slot, HUE_LIMIT)
+        shown = lamp.name
+        stored = (self.store.entry(role) or {}).get("name")
+        known = slot in self.applied
+        if (not known and stored is None and shown not in self.default_names) or (
+                known and shown != self.applied[slot]
+                and (stored is None or shown != stored[:HUE_LIMIT])):
+            if clean_name(shown, limit) is not None:
+                self.store.set(role, shown, "virtual", limit)
+                stored = clean_name(shown, limit)
+        if stored is not None and stored[:HUE_LIMIT] != shown:
+            lamp.name = self.applied[slot] = stored[:HUE_LIMIT]
+            return True
+        self.applied[slot] = shown
+        return False

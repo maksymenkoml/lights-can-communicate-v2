@@ -65,6 +65,7 @@ from hue_names import (  # noqa: E402
     SLOT_ROLES,
     OwnerNames,
     hue_play_name,
+    project_default_names,
     rename_legacy,
 )
 from hue_resource_compat import canonical_collection, install_resource_compat  # noqa: E402
@@ -76,6 +77,7 @@ from HueObjects import (  # noqa: E402
     Scene,
     StreamEvent,
 )
+from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
 from rooms import FIRST_ROOM, Rooms  # noqa: E402
 from stream_diagnostics import StreamDiagnostics  # noqa: E402
 from virtual_lights import default_name, hue_plan, migrated_hue_slots, plan  # noqa: E402
@@ -90,6 +92,14 @@ timezone = os.environ.get("TZ") or "Etc/UTC"
 state = Path(configManager.runtimeConfig.arg["CONFIG_PATH"])
 state.chmod(0o700)
 layout_store = Rooms(state)
+# The core name store keeps one name per lamp. It takes the names an older layout
+# holds at its first read, which must come before anything saves a layout: a save
+# rewrites the layout without them.
+lamp_names = LampNames(state / "lamp-names.json", seed=layout_store.legacy_role_names)
+try:
+    lamp_names.names()
+except OSError as error:
+    print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
 
 
 def local_secret(name, size):
@@ -534,14 +544,16 @@ room_groups.save_kept(state, room_scene_states)
 hue_identity.install(configManager.bridgeConfig, state)
 rooms_at_start = room_groups.signature(layout_store, room_slots.values())
 
-# A name set in Light Studio for a role lamp names its virtual light. Resource
-# IDs stay; without an owner name the current name stays.
+# The virtual light follows the core name store and a rename in the Hue app goes back
+# into it. Resource IDs stay.
+name_slots = {**govee_slots, **hue_slots,
+              **{slot: role for slot, role in SLOT_ROLES.items()
+                 if slot in selected_slots and role not in govee_slots.values()}}
 owner_names = OwnerNames(
-    config["lights"],
-    {**govee_slots, **hue_slots,
-     **{slot: role for slot, role in SLOT_ROLES.items()
-        if slot in selected_slots and role not in govee_slots.values()}},
-    layout_store.names, save=lambda: configManager.bridgeConfig.save_config(backup=False),
+    config["lights"], name_slots, lamp_names,
+    {slot: GOVEE_LIMIT if slot in govee_slots else HUE_LIMIT for slot in name_slots},
+    project_default_names([*govee_lights, *hue_lights]),
+    save=lambda: configManager.bridgeConfig.save_config(backup=False),
     publish=publish_light_names,
 )
 owner_names.apply(announce=False)  # Nothing listens before the bridge starts.
