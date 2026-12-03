@@ -594,12 +594,13 @@ class HueStripProxy:
     def sync_owner_name(self):
         """Keep the physical light's name and the core name store in step, both ways.
 
-        C is the name on the bridge (the one of the light's owner device, which the
-        Hue app shows; a rename is written to that device), S the store name and L the
-        last bridge name the store saw. A name on the bridge that is not L (renamed in
-        the Hue app, also while the core was stopped) becomes the store name. Otherwise
-        a store name that is not C is written to the bridge. A light without a store name takes C.
-        An invalid C changes nothing. The bridge is read at most every
+        C is the name on the bridge: the owner device's name, which the Hue app shows,
+        when the device has only this light, else the light's own name; a rename is
+        written to the same resource. S is the store name and L the last bridge name
+        the store saw. A name on the bridge that is not L (renamed in the Hue app, also
+        while the core was stopped) becomes the store name. Otherwise a store name that
+        is not C is written to the bridge. A light without a store name takes C. An
+        invalid C changes nothing. The bridge is read at most every
         NAME_POLL_SECONDS, sooner when the store name changed. A failed pass is
         retried after NAME_RETRY_SECONDS. Returns True after a write to the bridge.
         """
