@@ -167,6 +167,27 @@ class OwnerNamesTests(StoreTestCase):
         self.assertEqual(fixture.lights["3"].name, "Lightstrip 27")
         self.assertEqual(fixture.store.entry("strip")["source"], "hue")
 
+    def test_a_studio_name_stored_after_the_first_read_is_not_replaced(self):
+        fixture = self.fixture()
+        fixture.store.seed("strip", "Lightstrip 27", "hue", HUE_LIMIT)
+        fixture.lights["3"].name = "Reading lamp"
+        other = LampNames(fixture.store.path)
+        read = fixture.store.entry
+
+        def entry_then_studio_rename(light):
+            # Light Studio (another process) renames the lamp once OwnerNames has read it.
+            result = read(light)
+            if light == "strip":
+                other.set("strip", "Desk strip", "studio", HUE_LIMIT)
+            return result
+
+        fixture.store.entry = entry_then_studio_rename
+        self.assertEqual(fixture.owner.apply(announce=False), ["3"])
+        del fixture.store.entry
+        entry = fixture.store.entry("strip")
+        self.assertEqual((entry["name"], entry["source"]), ("Desk strip", "studio"))
+        self.assertEqual(fixture.lights["3"].name, "Desk strip")
+
     def test_a_default_name_does_not_seed(self):
         fixture = self.fixture()
         fixture.lights["3"].name = "Hue Play Center"

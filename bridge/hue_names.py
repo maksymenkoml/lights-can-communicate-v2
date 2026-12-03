@@ -87,8 +87,9 @@ class OwnerNames:
     1. At the first call (A unknown), a Hue light whose N is not one of
        ``default_names`` gives the store N when the store has no name for it or only
        a seeded one (a name the physical bridge handed over because the lamp had none),
-       so the owner's earlier Hue app name is not lost. A Govee light never does:
-       with no store name it only records N as A.
+       so the owner's earlier Hue app name is not lost. The store decides that under
+       its lock (``LampNames.adopt``): a name stored since the read wins and goes on
+       with rule 3. A Govee light never does: with no store name it only records N as A.
     2. Later, N different from A and from the cut S is a rename in the Hue app: the
        store takes it.
     3. A store name that is not N renames the light, which is also how a name
@@ -135,12 +136,19 @@ class OwnerNames:
         # Govee name on the virtual bridge may be older than the Apple Home name.
         first = (not known and limit == HUE_LIMIT and shown not in self.default_names
                  and (stored is None or (entry.get("seeded") and stored[:HUE_LIMIT] != shown)))
-        if first or (
-                known and shown != self.applied[slot]
-                and (stored is None or shown != stored[:HUE_LIMIT])):
-            if clean_name(shown, limit) is not None:
-                self.store.set(role, shown, "virtual", limit)
-                stored = clean_name(shown, limit)
+        renamed = (known and shown != self.applied[slot]
+                   and (stored is None or shown != stored[:HUE_LIMIT]))
+        name = clean_name(shown, limit) if first or renamed else None
+        if name is not None:
+            if renamed:
+                self.store.set(role, name, "virtual", limit)
+                stored = name
+            elif self.store.adopt(role, name, "virtual", limit):
+                stored = name
+            else:
+                # A name stored since the read above (Light Studio, Apple Home) is kept
+                # and renames the light (rule 3).
+                stored = (self.store.entry(role) or {}).get("name")
         if stored is not None and stored[:HUE_LIMIT] != shown:
             lamp.name = self.applied[slot] = stored[:HUE_LIMIT]
             return True

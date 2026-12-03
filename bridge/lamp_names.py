@@ -220,6 +220,24 @@ class LampNames:
             self._save(lights)
             return True
 
+    def adopt(self, light, name, source, limit):
+        """Store ``name`` only when ``light`` has no name or a seeded one; else False.
+
+        An owner's name found where the lamp shows it (the virtual bridge at start)
+        replaces only a name nobody chose. The decision is made on the file under the
+        lock, so a name another process stored since this one last read is kept.
+        """
+        cleaned = self._valid(name, source, limit)
+        with self._update() as lights:
+            entry = lights.get(light, {})
+            if "name" in entry and (not entry.get("seeded") or entry["name"] == cleaned):
+                return False
+            entry.update(name=cleaned, changed=self.clock(), source=source)
+            entry.pop("seeded", None)
+            lights[light] = entry
+            self._save(lights)
+            return True
+
     @staticmethod
     def _valid(name, source, limit):
         if source not in SOURCES:

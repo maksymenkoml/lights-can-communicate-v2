@@ -274,6 +274,34 @@ class LampNamesTests(unittest.TestCase):
             names.seed("hue-monitor", "Strip", "elsewhere", HUE_LIMIT)
         self.assertEqual(names.names(), {})
 
+    def test_adopt_replaces_only_a_missing_or_seeded_name(self):
+        names = self.store()
+        names.set_bridge("hue-monitor", "Strip")
+        self.assertIs(names.adopt("hue-monitor", " Shelf ", "virtual", HUE_LIMIT), True)
+        self.assertEqual(names.entry("hue-monitor"),
+                         {"name": "Shelf", "changed": 1, "source": "virtual",
+                          "bridge": "Strip"})
+        # A name that is not seeded stays, whoever stored it and whenever.
+        self.assertIs(names.adopt("hue-monitor", "Other", "virtual", HUE_LIMIT), False)
+        self.assertEqual(names.entry("hue-monitor")["name"], "Shelf")
+        names.seed("govee-left", "Seeded", "hue", HUE_LIMIT)
+        self.assertIs(names.adopt("govee-left", "Seeded", "virtual", HUE_LIMIT), False)
+        self.assertIs(names.entry("govee-left")["seeded"], True)
+        self.clock.now = 5
+        self.assertIs(names.adopt("govee-left", "Desk", "virtual", HUE_LIMIT), True)
+        self.assertEqual(names.entry("govee-left"),
+                         {"name": "Desk", "changed": 5, "source": "virtual"})
+        with self.assertRaises(ValueError):
+            names.adopt("govee-left", "x" * 33, "virtual", HUE_LIMIT)
+
+    def test_adopt_decides_on_the_file_not_on_an_older_read(self):
+        mine = self.store()
+        mine.seed("hue-monitor", "Lightstrip 27", "hue", HUE_LIMIT)
+        self.assertIs(mine.entry("hue-monitor")["seeded"], True)
+        self.store().set("hue-monitor", "Desk strip", "studio", HUE_LIMIT)
+        self.assertIs(mine.adopt("hue-monitor", "Reading lamp", "virtual", HUE_LIMIT), False)
+        self.assertEqual(self.store().entry("hue-monitor")["name"], "Desk strip")
+
     def test_an_invalid_seed_marker_is_ignored_on_read(self):
         self.path.write_text(json.dumps({"version": 1, "lights": {
             "a": {"name": "A", "changed": 1, "source": "hue", "seeded": "yes"},

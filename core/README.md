@@ -993,7 +993,9 @@ them). A name is applied where it changes, and once at start:
   the project's default and legacy names gives that name to the store when the
   store has no name for it or only a seeded one (a name the physical bridge took
   because the lamp had none; the entry carries `"seeded": true` until its name
-  changes), so a name chosen on the virtual bridge is kept. A Govee light never
+  changes), so a name chosen on the virtual bridge is kept. The store decides that
+  under its file lock (`LampNames.adopt`), so a name stored after the check read the
+  entry (Light Studio, Apple Home) is kept and renames the light. A Govee light never
   does: its virtual name is only recorded, so it cannot overwrite an Apple Home
   name. A later rename on the virtual bridge is a change for every light. The Hue app may
   show its cached name until it refreshes; the Sync box reads the name when it

@@ -158,6 +158,8 @@ The owner chose approach 1.
 - On the first start, a virtual Hue light whose current name the owner set (any name
   that differs from the default and legacy names in `hue_names`) seeds the store when
   the lamp has no entry yet, so no name the owner chose on the virtual bridge is lost.
+  The store decides this under its file lock (`LampNames.adopt`): a name stored since
+  the entry was read (Light Studio, Apple Home) is kept and renames the virtual light.
   A Govee light never seeds: with no store entry its virtual name is only recorded and
   nothing is renamed, so the core cannot overwrite an Apple Home name.
 - The gateway and the adapter start in the same tick, so the physical bridge's seed
