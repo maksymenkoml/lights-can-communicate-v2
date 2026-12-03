@@ -855,6 +855,15 @@ def registry_lights(registry, controller):
     return result
 
 
+def prune_lamp_names(lamp_names, registry):
+    """Drop the names of lights that are not in the registry; return the removed ids.
+
+    A registry that lists no light is not trusted as a reason to forget every name.
+    """
+    ids = registry.ids
+    return lamp_names.prune(ids) if ids else []
+
+
 LOOPBACK = "127.0.0.1"
 WILDCARD = ("", "0.0.0.0")
 
@@ -1235,6 +1244,15 @@ def main(argv=None, service_info=None):
     # server thread can save the layout in the new format (which drops those names).
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=layout_store.legacy_role_names)
     lamp_names.names()
+    # Enrolling or removing a light restarts the adapter (see light_enrollment), so
+    # the names of removed lights are dropped here, after the seed, at every start.
+    try:
+        removed_names = prune_lamp_names(lamp_names, registry)
+    except OSError as error:
+        print(f"Lamp names: store not pruned at start: {error}", file=sys.stderr)
+    else:
+        if removed_names:
+            print(f"Lamp names: dropped {len(removed_names)} of removed lights.", flush=True)
     composition_profile = layout_store.sync_profile()
     prepare_targets(config["targets"], composition_profile)
     if not args.token_file.exists():

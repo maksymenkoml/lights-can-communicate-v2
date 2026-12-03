@@ -577,14 +577,6 @@ class LayoutStore:
                     return device["scale"] / 100
         return fallback
 
-    def names(self):
-        """Return ``{light id: name}`` for the role lamps that have an owner name."""
-        data = self.snapshot()
-        if not data:
-            return {}
-        return {device["id"]: device["name"]
-                for device in data["devices"] if device["id"] in ROLES and "name" in device}
-
     def legacy_role_names(self):
         """Return ``{light id: name}`` of the role names a file from before version 10
         stores, read from the file itself (the layout in use no longer carries them), or

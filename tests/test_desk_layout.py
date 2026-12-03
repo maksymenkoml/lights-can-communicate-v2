@@ -157,14 +157,6 @@ class LayoutTests(unittest.TestCase):
             path.write_text(json.dumps(data))
             self.assertEqual(store.legacy_role_names(), {})
 
-    def test_store_names_are_empty_because_normalization_drops_role_names(self):
-        with TemporaryDirectory(prefix="tmp_layout_names_") as folder:
-            path = Path(folder) / "layout.json"
-            store = LayoutStore(path)
-            self.assertEqual(store.names(), {})
-            path.write_text(json.dumps(version_nine(**{"govee-left": "Desk left"})))
-            self.assertEqual(store.names(), {})
-
     def test_names_of_unbound_rows_keep_their_rules(self):
         data = layout()
         data["devices"].append({"id": "virtual-abc", "scale": 50, "shape": "bar",

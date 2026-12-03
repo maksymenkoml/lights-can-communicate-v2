@@ -121,8 +121,6 @@ class RoomsTests(unittest.TestCase):
         rooms.save(SECOND, current("Bedroom", rows=["play-right"]))
         self.assertEqual(rooms.legacy_role_names(),
                          {"govee-left": "Desk left", "play-left": "Left Play"})
-        # The normalized layouts carry no role name at all.
-        self.assertEqual(rooms.names(), {})
 
     def test_sync_drives_only_the_lights_of_the_sync_room(self):
         rooms = self.two_rooms()

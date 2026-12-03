@@ -307,19 +307,9 @@ class Rooms:
         store = self._room_store(light)
         return store.calibration(light) if store is not None else calibration_values({})
 
-    def names(self):
-        result = {}
-        index = self._index()
-        for room in index["rooms"]:
-            store = self.store(room)
-            for light, name in (store.names() if store is not None else {}).items():
-                if self.room_of(light, index) == room:
-                    result[light] = name
-        return result
-
     def legacy_role_names(self):
         """The role names that files from before layout version 10 store, merged over the
-        rooms like ``names``: each light keeps the name of its own room."""
+        rooms: each light keeps the name of its own room."""
         result = {}
         index = self._index()
         for room in index["rooms"]:
