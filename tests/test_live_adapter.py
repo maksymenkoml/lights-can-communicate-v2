@@ -902,6 +902,35 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(self.refresh_tick(90), [])
         self.assertEqual(self.refresh_tick(120), [])
 
+    def test_a_partly_failed_retake_is_retried_only_by_the_bounded_refresh(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(self.refresh_tick(1), [])
+        # A dimmer app scene; green is requested again and its brightness is not delivered.
+        self.status_left = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        failing = {"brightness": 1}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            if name == "brightness" and failing["brightness"]:
+                failing["brightness"] -= 1
+                return False
+            return True
+
+        self.controller.sender = flaky
+        sent = self.refresh_tick(10, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+        # No immediate second retake: only the 30 s rule resends, twice at most.
+        for at in (11, 12, 39):
+            self.assertEqual(self.refresh_tick(at), [])
+        self.assertEqual(len(self.refresh_tick(40)), 2)
+        self.assertEqual(self.refresh_tick(41), [])
+        self.assertEqual(len(self.refresh_tick(70)), 2)
+        for at in (71, 100, 200):
+            self.assertEqual(self.refresh_tick(at), [])
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}

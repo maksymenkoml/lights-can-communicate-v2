@@ -294,11 +294,9 @@ class GoveeController:
         # Light -> {"target", "sent", "refreshes"} for the last target sent outside
         # DreamView until a fresh status shows it or its refreshes are used up.
         self.unconfirmed = {}
-        # Light -> counter of explicit commands that created or replaced its job, and
-        # the counter value at the last completed send. A newer command re-takes the
-        # lamp even when its target equals the last one sent.
-        self.command_marks = {}
-        self.sent_marks = {}
+        # Lights whose newest explicit command is not handled yet. Such a command
+        # re-takes the lamp even when its target equals the last one sent, once.
+        self.new_commands = set()
         self.ids = {lan.device_key(item) for item in self.targets}
         if len(self.ids) != len(self.targets):
             raise ValueError("Pinned IDs must be distinct")
@@ -333,7 +331,7 @@ class GoveeController:
                 self.streaming = bool(active)
                 self.last_sent.clear()
                 self.unconfirmed.clear()
-                self.sent_marks.clear()
+                self.new_commands.clear()
                 self.stream_brightness.clear()
                 # A ptReal slot can lie seconds ahead; it must not hold the stream.
                 self.next_send.clear()
@@ -423,8 +421,9 @@ class GoveeController:
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
             for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send,
-                       self.unconfirmed, self.sent_marks):
+                       self.unconfirmed):
                 values.pop(light, None)
+            self.new_commands.discard(light)
 
     def target(self, light):
         with self.lock:
@@ -505,7 +504,7 @@ class GoveeController:
                         scale *= sum(gains) / len(gains)
                     if base and scale:
                         initial["brightness"] *= base / scale
-            self.command_marks[light] = self.command_marks.get(light, 0) + 1
+            self.new_commands.add(light)
             self.jobs[light] = {
                 "from": initial,
                 "to": desired,
@@ -585,14 +584,13 @@ class GoveeController:
                 if target is None:
                     continue
                 old = self.last_sent.get(light, {})
-                mark = self.command_marks.get(light, 0)
                 retake = False
-                if (not self.streaming and old and mark != self.sent_marks.get(light, mark)
+                if (not self.streaming and old and light in self.new_commands
                         and "segments" not in target):
                     # A newer explicit command: the lamp may have left the target
                     # (a Govee app scene) since it was last sent, so check it again.
                     if shows_target(status, target):
-                        self.sent_marks[light] = mark
+                        self.new_commands.discard(light)
                     else:
                         retake = True
                 updates = []
@@ -722,6 +720,12 @@ class GoveeController:
                     # whether or not every command was delivered.
                     self.unconfirmed[light]["sent"] = now
                     self.unconfirmed[light]["refreshes"] += 1
+                handled = light in self.new_commands and bool(updates) and not self.streaming
+                if handled:
+                    # The attempt handles the command, delivered or not: further
+                    # attempts for it follow the bounded refresh rule.
+                    self.new_commands.discard(light)
+                    self.unconfirmed[light] = {"target": target, "sent": now, "refreshes": 0}
                 if updates and rate is not None:
                     interval = len(updates) / rate
                     previous = self.next_send.get(light)
@@ -733,8 +737,6 @@ class GoveeController:
                         self.next_send[light] = now + interval
                 if complete:
                     self.last_sent[light] = target
-                    if not stream:
-                        self.sent_marks[light] = mark
                     if stream:
                         if refresh:
                             self.last_refresh[light] = now
