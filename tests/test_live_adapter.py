@@ -943,6 +943,53 @@ class LiveAdapterTests(unittest.TestCase):
         for at in (3, 10, 40, 100):
             self.assertEqual(self.refresh_tick(at), [])
 
+    def test_a_cached_match_older_than_the_command_does_not_clear_the_retake(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.now = 9.8
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **green}, 9.8)})
+        # The owner picks a scene; green is requested before the next poll.
+        self.now = 10.0
+        self.controller.submit(command(sequence=20000, transitiontime=0, state={
+            "on": True, "bri": 254, "colormode": "rgb", "rgb": [0, 200, 0]}))
+        self.now = 10.1
+        before = len(self.sent)
+        self.controller.render()
+        self.assertEqual(self.sent[before:], [])
+        self.assertIn("govee-left", self.controller.new_commands)
+        # The fresh poll shows the scene: now the command re-takes the lamp.
+        self.now = 10.5
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **scene}, 10.5)})
+        self.controller.render()
+        self.assertEqual([name for _, name, _ in self.sent[before:]], ["colorwc"])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+
+    def test_a_partly_failed_changed_target_is_retried_only_by_the_bounded_refresh(self):
+        self.status_left = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        failing = {"brightness": 1}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            if name == "brightness" and failing["brightness"]:
+                failing["brightness"] -= 1
+                return False
+            return True
+
+        self.controller.sender = flaky
+        sent = self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0], bri=100)
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+        for at in (1, 2, 29):
+            self.assertEqual(self.refresh_tick(at), [])
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.assertEqual(self.refresh_tick(31), [])
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        for at in (61, 90, 200):
+            self.assertEqual(self.refresh_tick(at), [])
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}

@@ -140,10 +140,11 @@ chosen in the Govee app, is left alone until a new target arrives. DreamView
 frames keep the 30-second refresh. A status counts only when it arrived after
 the send, and an RGB target is not shown while the lamp reports a colour
 temperature. A new explicit command whose target equals the last one sent
-re-takes the lamp when the fresh status no longer shows it, and arms the
+re-takes the lamp when a status received after the command no longer shows it, and arms the
 two refreshes again; the same command repeated while the lamp shows the target
-sends nothing. A refresh attempt uses its retry and 30-second delay even when
-a command was not delivered.
+sends nothing. A target of which any command was delivered is resent only by the
+refresh rule, and every refresh attempt uses its retry and 30-second delay
+even when a command was not delivered.
 
 A power-only resume (a state with `_changed` equal to `["on"]`, sent when Home
 turns a lamp on, a Sync hold ends or the gateway starts) is validated and
