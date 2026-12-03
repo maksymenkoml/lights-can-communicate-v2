@@ -288,8 +288,19 @@ class LampNames:
                 self._save(lights)
             return removed
 
+    @contextlib.contextmanager
     def _exclusive(self):
-        return _Exclusive(self)
+        """The thread lock plus an advisory file lock beside the store."""
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            handle = os.open(self.path.parent / LOCK_FILE,
+                             os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                yield
+            finally:
+                # Closing the descriptor releases the file lock.
+                os.close(handle)
 
     @contextlib.contextmanager
     def _update(self):
@@ -326,33 +337,3 @@ class LampNames:
     def _save(self, lights):
         _write_json(self.path, {"version": VERSION, "lights": lights})
         self.signature = None
-
-
-class _Exclusive:
-    """The thread lock plus an advisory file lock beside the store."""
-
-    def __init__(self, store):
-        self.store = store
-        self.handle = None
-
-    def __enter__(self):
-        store = self.store
-        store.lock.acquire()
-        try:
-            store.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.handle = os.open(store.path.parent / LOCK_FILE,
-                                  os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            fcntl.flock(self.handle, fcntl.LOCK_EX)
-        except BaseException:
-            if self.handle is not None:
-                os.close(self.handle)
-                self.handle = None
-            store.lock.release()
-            raise
-        return self
-
-    def __exit__(self, *exc):
-        # Closing the descriptor releases the file lock.
-        os.close(self.handle)
-        self.handle = None
-        self.store.lock.release()
