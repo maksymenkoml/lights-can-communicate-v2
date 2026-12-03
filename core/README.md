@@ -1012,7 +1012,7 @@ them). A name is applied where it changes, and once at start:
   and backs off) and reads the device; with exactly one `light` service, this light, it
   returns the device's `metadata.name`, otherwise the light's own. `PinnedHueClient.rename(name)`
   follows the last read and sends only `{"metadata": {"name": name}}` to that device
-  (`PUT /clip/v2/resource/device/<id>`; the bridge copies the device name to the light)
+  (`PUT /clip/v2/resource/device/<id>`; the light's own name stays as it was)
   or to the pinned light, and refuses before any read. Besides the pinned light path, the
   client allows exactly that owner device path, learned from a read of the light, for
   a `GET` and for a `PUT` of exactly that body; the color `write()` allowlist is

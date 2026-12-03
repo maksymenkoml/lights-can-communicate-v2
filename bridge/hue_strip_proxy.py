@@ -201,11 +201,12 @@ class PinnedHueClient:
     def read_owner_name(self):
         """The light's name on the bridge.
 
-        The Hue app shows the name of the owner device and the bridge copies it to the
-        light, so when the device has exactly one light service and it is this light,
-        the device name is the one to compare and write. A device with more than one
-        light (a multi-light fixture) is shared, so each light keeps its own name:
-        then this light's own ``metadata.name`` is read and written. Decided per read.
+        The Hue app shows the name of the owner device (an API rename of the device
+        does not change the light's own name), so when the device has exactly one
+        light service and it is this light, the device name is the one to compare
+        and write. A device with more than one light (a multi-light fixture) is
+        shared, so each light keeps its own name: then this light's own
+        ``metadata.name`` is read and written. Decided per read.
         """
         self.name_target = None
         light = self.read()
@@ -253,7 +254,7 @@ class PinnedHueClient:
         """Set the name of this pinned light, where the last read_owner_name() found it.
 
         When the owner device has only this light, the device name is written (the
-        bridge copies it to the light); otherwise the light's own name. Only the name
+        light's own name stays as it was); otherwise the light's own name. Only the name
         is written, never color, power or any other field.
         """
         if not isinstance(name, str) or not 1 <= len(name) <= HUE_NAME_MAX:
