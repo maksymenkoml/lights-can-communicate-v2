@@ -2907,6 +2907,16 @@ test('the Apple Home dot goes when the lamps are added while the card is closed'
  assert.equal(reads,after,'nothing to follow once the lamps are added');
 });
 
+test('a failed Apple Home read keeps the dot and reads again',async()=>{
+ let state=notAdded,down=false;
+ const app=await harness({bridge:fakeBridge().api,appleHome:()=>down?{status:503,body:{}}:state});
+ const dot=()=>!app.$('#bridge-toggle .bridge-attn').hidden;
+ down=true;await app.advance(30000);
+ assert.equal(dot(),true,'a passing failure is not an answer');
+ down=false;state={state:'added'};await app.advance(30000);
+ assert.equal(dot(),false,'the next read clears it');
+});
+
 test('the Apple Home actions keep the focus in the Bridge card when it repaints',async()=>{
  const {app,panel}=await appleHomePanel({state:'external'},{post:()=>({status:409,body:{error:'paired'}})});
  const before=panel.innerHTML;
@@ -4728,6 +4738,19 @@ test('a status read that fails keeps the countdown',async()=>{
  fake.fail='unavailable';await other.click(bridgeToggle(other));
  assert.match(cardText(other),/The bridge did not answer/);
  assert.equal(toggleText(other),'0:12');
+});
+
+test('a name the bridge cannot give just now keeps the name and address the card knows',async()=>{
+ let down=false;const fake=fakeBridge();
+ const app=await harness({bridge:(url,body)=>down&&url==='/api/bridge'?{status:503,body:{error:'bridge unavailable',reason:'unavailable',ip:'192.168.1.41',pairing_until:null,now:1000}}:fake.api(url,body)});
+ fake.clock=app.now;down=true;
+ await app.click(bridgeToggle(app));
+ assert.match(cardText(app),/The bridge did not answer/);
+ assert.equal(app.$('#bridge-card .bridge-head b').textContent,'Lights can communicate','the last name read');
+ assert.equal(app.$('#bridge-card .bridge-head span').textContent,'192.168.1.41','the address Light Studio is configured with');
+ await app.click(pressButton(app));
+ assert.equal(app.$('#bridge-card .note.bad'),null);
+ assert.equal(app.$('#bridge-card .bridge-head span').textContent,'192.168.1.41');assert.equal(toggleText(app),'0:30');
 });
 
 test('a missing or refused token is reported in its own words',async()=>{

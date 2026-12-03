@@ -440,7 +440,9 @@ attention dot and its tooltip and screen-reader text say "Apple Home needs setup
 the card never opens by itself. The state is read when the page loads and when the
 card opens, every 5 s while the card is open and the owner has something to do, and
 every 30 s while the card is closed and the dot shows, so the dot goes once Apple Home
-needs nothing.
+needs nothing. A failed read keeps the last state; only a server without Apple Home
+(404) removes the row. When the gateway does not give its name, the card keeps the
+last name it read and the configured address from the 503 answer.
 
 The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
 are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home

@@ -2376,7 +2376,10 @@ const AH_STATES=['not-added','added','not-running','off','external','waiting'];
 function inAppleHome(){return appleHome?.state==='added'||appleHome?.state==='external'}
 async function refreshAppleHome(){
  const r=await hueCall('/api/homekit');
- appleHome=r.status===200&&AH_STATES.includes(r.body.state)?r.body:null;
+ // Only a server without Apple Home clears it; a passing failure keeps the last state,
+ // which is read again below while it needs the owner.
+ if(r.status===200&&AH_STATES.includes(r.body.state))appleHome=r.body;
+ else if(r.status===404)appleHome=null;
  clearTimeout(ahTimer);
  // While the owner scans the code or the move waits, follow the bridge; with the card
  // closed, follow it slower so the Bridge button's dot goes when nothing is left to do.
@@ -3384,7 +3387,11 @@ function takeWindow(next){
 async function refreshBridge(){
  const presses=bridgePresses,r=await bridgeCall('');
  if(r.status===200){bridge={name:typeof r.body.name==='string'?r.body.name:'',ip:typeof r.body.ip==='string'?r.body.ip:''};bridgeError=''}
- else{bridge=null;bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable}
+ else{
+  // Without the gateway's name the card keeps the last one and the configured address.
+  bridge={name:bridge?.name||'',ip:typeof r.body?.ip==='string'?r.body.ip:bridge?.ip||''};
+  bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
+ }
  // A read sent before a press may say the window is closed: the press's answer is newer.
  if(presses===bridgePresses)takeWindow(r.body);
  paintBridge();
