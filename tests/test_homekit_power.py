@@ -181,10 +181,42 @@ class HomeKitPowerTests(unittest.TestCase):
         self.power.set({"light": "govee-left", "on": False})
         self.lamps.sent.clear()
         self.power.set({"light": "govee-left", "on": True})
+        # A power-only On resumes the lamp's own mode: no stored colour is sent.
         self.assertEqual(self.lamps.sent, [
-            ("govee-left", "turn", {"value": 1}), ("govee-left", "brightness", {"value": 40}),
+            ("govee-left", "turn", {"value": 1}), ("govee-left", "brightness", {"value": 40})])
+
+    def test_power_only_on_never_sends_the_stored_color(self):
+        self.power.tick()
+        self.power.set({"light": "govee-left", "hue": 0, "saturation": 100})
+        self.power.set({"light": "govee-left", "on": False})
+        self.lamps.sent.clear()
+        self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
+        self.assertEqual(self.lamps.sent, [("govee-left", "turn", {"value": 1})])
+        # The remembered colour stays what Home shows.
+        self.assertEqual(self.power.state()["lights"]["govee-left"]["hue"], 0)
+        self.power.set({"light": "govee-left", "brightness": 40})
+        self.power.set({"light": "govee-left", "on": False})
+        self.lamps.sent.clear()
+        self.power.set({"light": "govee-left", "on": True})
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}), ("govee-left", "brightness", {"value": 40})])
+
+    def test_on_with_hue_or_color_temperature_still_sends_the_color(self):
+        self.power.tick()
+        self.power.set({"light": "govee-left", "on": False})
+        self.lamps.sent.clear()
+        self.power.set({"light": "govee-left", "on": True, "hue": 0, "saturation": 100})
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
+            ("govee-left", "colorwc",
+             {"color": {"r": 255, "g": 0, "b": 0}, "colorTemInKelvin": 0})])
+        self.power.set({"light": "govee-left", "on": False})
+        self.lamps.sent.clear()
+        self.power.set({"light": "govee-left", "on": True, "color_temperature": 250})
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
             ("govee-left", "colorwc", {"color": {"r": 255, "g": 255, "b": 255},
-                                 "colorTemInKelvin": 4000})])
+                                       "colorTemInKelvin": 4000})])
 
     def test_explicit_home_brightness_or_color_ends_a_hue_scene(self):
         released = []

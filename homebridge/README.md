@@ -66,7 +66,9 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   (`POST /homekit` with the lamp's Govee device ID); the core resolves the
   device ID through its light registry, executes power itself, keeps the
   color writer closed until native On is confirmed, and applies Home
-  brightness and color only while no scene or Sync owns the lamp. A write that the core cannot
+  brightness and color only while no scene or Sync owns the lamp. A power-only
+  On sends the stored brightness but never the stored color, so the lamp resumes
+  its own last mode, such as a Govee app scene. A write that the core cannot
   confirm is reported to HomeKit as a communication failure.
 - Requests to `/homekit` are signed with HMAC-SHA256 over method, path, time,
   a one-time nonce and the body hash; the credential itself never travels, a
