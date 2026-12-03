@@ -1094,17 +1094,17 @@ function displaySvg(g){
 }
 // A cabinet: a wood top from its back edge to its front over a front with one drawer and a
 // plinth, at any width and height.
-// cabinetSvg draws these shapes; cabinetCover gives the solid ones on the screen (the plinth
+// cabinetSvg draws these shapes (top is the height of the front, lid the wood top); cabinetCover gives the solid ones on the screen (the plinth
 // shadow is see-through).
 function cabinetShape(c){
  const w=c.width*3.3,left=500+c.x*3.3-w/2,top=740-c.height*3.3,d0=c.depth??0,d1=d0+(c.deep??PIECE_DEEP.cabinet.fallback),x0=c.x-c.width/2,x1=c.x+c.width/2;
- return {w,left,top,d0,d1,x0,x1,body:{x:left+2,y:top+10,w:w-4,h:732-top-10},edge:{x:left,y:top,w,h:14},top:[[x0,c.height,d0],[x1,c.height,d0],[x1,c.height,d1],[x0,c.height,d1]]};
+ return {w,left,top,d0,d1,x0,x1,body:{x:left+2,y:top+10,w:w-4,h:732-top-10},edge:{x:left,y:top,w,h:14},lid:[[x0,c.height,d0],[x1,c.height,d0],[x1,c.height,d1],[x0,c.height,d1]]};
 }
-function cabinetCover(c){const s=cabinetShape(c);return [roomCover(s.top),wallCover(s.d1,s.body),wallCover(s.d1,s.edge)]}
+function cabinetCover(c){const s=cabinetShape(c);return [roomCover(s.lid),wallCover(s.d1,s.body),wallCover(s.d1,s.edge)]}
 function cabinetSvg(c){
  const sh=cabinetShape(c),{w,left,top,d0,d1,x0,x1}=sh,right=left+w,cx=left+w/2,body=732-top-14,dh=Math.min(18*3.3,body*.4),pw=Math.min(34,w*.4);
  let s='<path class="furniture-shadow" d="M'+spot(x0-2,0,d0)+'L'+spot(x1+2,0,d0)+'L'+spot(x1+4,0,d1+4)+'L'+spot(x0-4,0,d1+4)+'Z" fill="#172334" opacity=".16" filter="url(#furniture-shadow)"/>';
- s+='<path class="cabinet-top" d="M'+sh.top.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
+ s+='<path class="cabinet-top" d="M'+sh.lid.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
  let f='<rect x="'+(left+6)+'" y="732" width="'+(w-12)+'" height="8" fill="#2b3442" opacity=".5"/>';
  f+='<rect x="'+sh.body.x+'" y="'+sh.body.y+'" width="'+sh.body.w+'" height="'+sh.body.h+'" rx="2" fill="var(--wood-front)"/>';
  f+='<rect x="'+(left+5)+'" y="'+(top+16)+'" width="'+(w-10)+'" height="'+(dh-3)+'" rx="2" fill="var(--wood-top)" fill-opacity=".3" stroke="#5a3d22" stroke-opacity=".25"/>';

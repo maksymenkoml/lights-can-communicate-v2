@@ -2704,6 +2704,18 @@ test('a nightstand is added beside the desk, resized and moved like the desk, an
  app.dispatch(app.stage,'pointerup');await app.settle();
 });
 
+test('a nightstand draws its drawer, handle and top edge at its own height, and its list frame stays round it',async()=>{
+ const app=await harness({rooms:twoRooms({sync:null})});await app.advance(100);
+ app.run('environment.cabinets=[{id:"piece-0000aaaa",kind:"cabinet",x:0,width:20,height:20}];render()');
+ const svg=app.run('cabinetSvg(environment.cabinets[0])');
+ assert.doesNotMatch(svg,/NaN/,'every number is a number');
+ // The top of a 20 cm nightstand is at 740-20*3.3=674 in the front view.
+ const ys=[...svg.matchAll(/ y="([^"]+)"/g)].map(m=>Number(m[1]));
+ assert.ok(ys.every(y=>y>=674&&y<=740),'the drawer and handle are inside the nightstand: '+ys);
+ assert.match(svg,/d="M470 675H530"/,'the top edge highlight');
+ assert.match(svg,/class="furniture-select"[^>]*d="M467 668H533"/,'the selection line over the top');
+});
+
 test('a table lamp steps between tops by keys, drops below when its piece goes, and survives a resize within one drag',async()=>{
  const app=await harness({rooms:twoRooms({sync:null})});await app.advance(100);
  // A nightstand under the desk, the lamp on the nightstand.
