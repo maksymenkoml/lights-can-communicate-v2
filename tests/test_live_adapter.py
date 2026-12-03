@@ -1316,8 +1316,9 @@ class LiveAdapterTests(unittest.TestCase):
         # The first read is inside main(), so this checks its source: the read that
         # seeds the store sits in a try block that catches OSError and logs it.
         import ast
+        import inspect
 
-        tree = ast.parse(Path(adapter.__file__).read_text())
+        tree = ast.parse(inspect.getsource(adapter.main))
         guarded = [node for node in ast.walk(tree) if isinstance(node, ast.Try)
                    and any(isinstance(inner, ast.Call)
                            and ast.unparse(inner.func) == "lamp_names.names"
