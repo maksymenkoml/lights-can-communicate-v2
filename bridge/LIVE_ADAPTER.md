@@ -174,6 +174,14 @@ These tests made no physical network requests.
   A `/command` payload is `{light, session, sequence, issued_at, transitiontime,
   state}`: `light` is a Govee registry ID or a Hue role name, and an ID that the
   adapter does not drive is refused with 400.
+- `GET`/`POST /homekit` (the built-in HomeKit plugin, API version 4) are signed.
+  A `POST` whose body is exactly `{device, name}` is a name intent: `device` is a
+  Govee device ID and `name` is stripped, 1 to 64 characters without control
+  characters. The adapter stores it as a `homekit` change in the core name store
+  (`state/lamp-names.json`) and answers 200 `{accepted: true, ...}`; an invalid
+  body or name is 400 and a store that cannot be written is 503. It is never mixed
+  with light fields in one body. `GET` reports the stored `name` of each Govee lamp
+  that has one. See `core/README.md`, "Lamp names".
 - `govee_transport.py` owns UDP 4002 and publishes fresh pinned-ID state.
 - API key and adapter token values are never included in status output.
 - Native status checks and rendering use separate threads.
