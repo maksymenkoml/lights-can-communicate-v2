@@ -85,12 +85,16 @@ def _write_json(path, data):
 
 
 class LampNames:
-    """The store at ``path``; ``seed`` gives the first names when the file is missing."""
+    """The store at ``path``; ``seed`` gives the first names when the file is missing.
+
+    The ``seed`` argument is a callable returning those first names; the method ``seed``
+    below is a different thing: it names one lamp from the physical bridge.
+    """
 
     def __init__(self, path, clock=time.time, seed=None):
         self.path = Path(path)
         self.clock = clock
-        self.seed = seed
+        self.first_names = seed
         self.lock = threading.RLock()
         self.signature = None
         self.lights = {}
@@ -112,7 +116,7 @@ class LampNames:
 
     def _current(self):
         """The stored entries, reloaded when the file changed; shared, read-only."""
-        if self.seed is not None and not self.seed_tried and not self.path.exists():
+        if self.first_names is not None and not self.seed_tried and not self.path.exists():
             with self._exclusive():
                 self._load_for_update()
         try:
@@ -155,17 +159,12 @@ class LampNames:
         return lights
 
     # -- writing ----------------------------------------------------------------
-    def set(self, light, name, source, limit, seeded=False):
+    def set(self, light, name, source, limit):
         """Store ``name`` for ``light``; False when it is already the stored name.
 
-        ``seeded`` marks a name the physical bridge only handed over because the lamp had
-        none; any later change of the name removes the marker.
+        Any change of the name removes the ``seeded`` marker.
         """
-        if source not in SOURCES:
-            raise ValueError("Unknown name source")
-        cleaned = clean_name(name, limit)
-        if cleaned is None:
-            raise ValueError("Invalid lamp name")
+        cleaned = self._valid(name, source, limit)
         with self._exclusive():
             lights = self._load_for_update()
             entry = lights.get(light, {})
@@ -173,11 +172,36 @@ class LampNames:
                 return False
             entry.update(name=cleaned, changed=self.clock(), source=source)
             entry.pop("seeded", None)
-            if seeded:
-                entry["seeded"] = True
             lights[light] = entry
             self._save(lights)
             return True
+
+    def seed(self, light, name, source, limit):
+        """Store ``name`` marked ``seeded`` only when ``light`` has no name; else False.
+
+        The physical bridge's name for a lamp that has none. The decision is made on the
+        file under the lock, so a name another process stored since this one last read
+        is never replaced.
+        """
+        cleaned = self._valid(name, source, limit)
+        with self._exclusive():
+            lights = self._load_for_update()
+            entry = lights.get(light, {})
+            if "name" in entry:
+                return False
+            entry.update(name=cleaned, changed=self.clock(), source=source, seeded=True)
+            lights[light] = entry
+            self._save(lights)
+            return True
+
+    @staticmethod
+    def _valid(name, source, limit):
+        if source not in SOURCES:
+            raise ValueError("Unknown name source")
+        cleaned = clean_name(name, limit)
+        if cleaned is None:
+            raise ValueError("Invalid lamp name")
+        return cleaned
 
     def set_bridge(self, light, name):
         """Record the last name the physical bridge had (a Hue lamp)."""
@@ -212,9 +236,9 @@ class LampNames:
         """The entries to change, under the lock; a missing file takes the seed first."""
         if not self.path.exists():
             self.seed_tried = True
-            if self.seed is not None:
+            if self.first_names is not None:
                 lights = {}
-                for light, name in (self.seed() or {}).items():
+                for light, name in (self.first_names() or {}).items():
                     cleaned = clean_name(name, GOVEE_LIMIT)
                     if isinstance(light, str) and cleaned is not None:
                         lights[light] = {"name": cleaned, "changed": self.clock(),

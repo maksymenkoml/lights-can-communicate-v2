@@ -414,6 +414,34 @@ class OwnerNameTests(unittest.TestCase):
         self.assertIs(entry["seeded"], True)
         self.assertEqual([r[0] for r in requests], ["GET"])
 
+    def test_a_name_stored_while_the_bridge_was_read_is_not_overwritten(self):
+        client, requests = self.pinned(light_name="Lightstrip 27")
+        store = self.names()
+        self.assertIsNone(store.entry("hue-monitor"))
+        read = client.read
+
+        def read_then_store_a_virtual_name():
+            result = read()
+            # The gateway stores the owner's virtual name while the bridge is read.
+            LampNames(store.path).set("hue-monitor", "Hue Led Stripe 27", "virtual",
+                                      HUE_LIMIT)
+            return result
+
+        client.read = read_then_store_a_virtual_name
+        proxy = self.proxy(client, store)
+        self.assertFalse(proxy.sync_owner_name())
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Hue Led Stripe 27", "virtual", "Lightstrip 27"))
+        self.assertNotIn("seeded", entry)
+        self.assertEqual([r[0] for r in requests], ["GET"])
+        client.read = read
+        self.assertTrue(proxy.sync_owner_name())
+        self.assertEqual(requests[-1][2], {"metadata": {"name": "Hue Led Stripe 27"}})
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Hue Led Stripe 27", "virtual", "Hue Led Stripe 27"))
+
     def test_a_hue_app_rename_becomes_a_store_change(self):
         client, requests = self.pinned(light_name="B")
         store = self.names(**{"hue-monitor": ("A", "A")})

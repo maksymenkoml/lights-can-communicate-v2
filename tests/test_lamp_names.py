@@ -190,7 +190,7 @@ class LampNamesTests(unittest.TestCase):
 
     def test_the_seed_marker_is_written_kept_on_the_same_name_and_cleared_on_a_change(self):
         names = self.store()
-        names.set("hue-monitor", "Strip", "hue", HUE_LIMIT, seeded=True)
+        self.assertIs(names.seed("hue-monitor", "Strip", "hue", HUE_LIMIT), True)
         self.assertEqual(names.entry("hue-monitor"),
                          {"name": "Strip", "changed": 1, "source": "hue", "seeded": True})
         self.assertIs(names.set("hue-monitor", "Strip", "studio", HUE_LIMIT), False)
@@ -199,10 +199,44 @@ class LampNamesTests(unittest.TestCase):
         self.assertIs(self.store().entry("hue-monitor")["seeded"], True)
         self.assertIs(names.set("hue-monitor", "Desk", "studio", HUE_LIMIT), True)
         self.assertNotIn("seeded", self.store().entry("hue-monitor"))
-        names.set("hue-monitor", "Other", "hue", HUE_LIMIT, seeded=True)
-        self.assertIs(self.store().entry("hue-monitor")["seeded"], True)
-        names.set("hue-monitor", "Third", "hue", HUE_LIMIT)
-        self.assertNotIn("seeded", self.store().entry("hue-monitor"))
+
+    def test_seed_writes_a_marked_entry_into_an_empty_store(self):
+        names = self.store()
+        self.clock.now = 7
+        self.assertIs(names.seed("hue-monitor", "Strip", "hue", HUE_LIMIT), True)
+        self.assertEqual(self.store().entry("hue-monitor"),
+                         {"name": "Strip", "changed": 7, "source": "hue", "seeded": True})
+
+    def test_seed_keeps_a_bridge_only_entry_and_adds_the_name(self):
+        names = self.store()
+        names.set_bridge("hue-monitor", "Strip")
+        self.assertIs(names.seed("hue-monitor", "Strip", "hue", HUE_LIMIT), True)
+        self.assertEqual(self.store().entry("hue-monitor"),
+                         {"name": "Strip", "changed": 1, "source": "hue", "seeded": True,
+                          "bridge": "Strip"})
+
+    def test_seed_writes_nothing_when_the_light_has_a_name(self):
+        names = self.store()
+        names.set("hue-monitor", "Desk", "studio", HUE_LIMIT)
+        before = self.path.read_text()
+        self.assertIs(names.seed("hue-monitor", "Strip", "hue", HUE_LIMIT), False)
+        self.assertEqual(self.path.read_text(), before)
+
+    def test_seed_does_not_overwrite_a_name_another_process_stored_after_the_last_read(self):
+        mine = self.store()
+        self.assertIsNone(mine.entry("hue-monitor"))
+        self.store().set("hue-monitor", "Hue Led Stripe 27", "virtual", HUE_LIMIT)
+        self.assertIs(mine.seed("hue-monitor", "Lightstrip 27", "hue", HUE_LIMIT), False)
+        self.assertEqual(self.store().entry("hue-monitor"),
+                         {"name": "Hue Led Stripe 27", "changed": 1, "source": "virtual"})
+
+    def test_seed_validates_like_set(self):
+        names = self.store()
+        with self.assertRaises(ValueError):
+            names.seed("hue-monitor", "x" * 33, "hue", HUE_LIMIT)
+        with self.assertRaises(ValueError):
+            names.seed("hue-monitor", "Strip", "elsewhere", HUE_LIMIT)
+        self.assertEqual(names.names(), {})
 
     def test_an_invalid_seed_marker_is_ignored_on_read(self):
         self.path.write_text(json.dumps({"version": 1, "lights": {

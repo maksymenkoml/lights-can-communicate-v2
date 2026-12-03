@@ -144,7 +144,7 @@ class OwnerNamesTests(StoreTestCase):
 
     def test_a_virtual_owner_name_replaces_a_physical_seed_on_first_apply(self):
         fixture = self.fixture()
-        fixture.store.set("strip", "Lightstrip 27", "hue", HUE_LIMIT, seeded=True)
+        fixture.store.seed("strip", "Lightstrip 27", "hue", HUE_LIMIT)
         fixture.lights["3"].name = "Reading lamp"
         self.assertEqual(fixture.owner.apply(announce=False), [])
         entry = fixture.store.entry("strip")
@@ -154,7 +154,7 @@ class OwnerNamesTests(StoreTestCase):
 
     def test_a_default_virtual_name_keeps_a_physical_seed(self):
         fixture = self.fixture()
-        fixture.store.set("strip", "Lightstrip 27", "hue", HUE_LIMIT, seeded=True)
+        fixture.store.seed("strip", "Lightstrip 27", "hue", HUE_LIMIT)
         self.assertEqual(fixture.owner.apply(announce=False), ["3"])
         self.assertEqual(fixture.lights["3"].name, "Lightstrip 27")
         self.assertEqual(fixture.store.entry("strip")["source"], "hue")

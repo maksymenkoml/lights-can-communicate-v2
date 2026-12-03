@@ -1013,5 +1013,7 @@ them). A name is applied where it changes, and once at start:
   the core was stopped, becomes a `hue` change to the store. Otherwise a store
   name that differs from the bridge name is written to the bridge. A Hue lamp
   without a store name takes its bridge name with no write and marks it
-  `"seeded": true`. A failed pass is
+  `"seeded": true`; the store makes that decision under its file lock, so a name
+  stored while the bridge was read (an owner's name from the virtual bridge) is
+  kept and the proxy then writes it to the physical bridge. A failed pass is
   retried after 30 seconds. A name longer than 32 characters is refused, never cut.

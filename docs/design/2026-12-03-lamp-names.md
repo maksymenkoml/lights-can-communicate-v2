@@ -155,7 +155,9 @@ The owner chose approach 1.
   nothing is renamed, so the core cannot overwrite an Apple Home name.
 - The gateway and the adapter start in the same tick, so the physical bridge's seed
   may come first. A name the physical proxy takes only because the lamp has none is
-  stored with `"seeded": true` (any later change of the name removes the marker). At
+  stored with `"seeded": true` (any later change of the name removes the marker); the
+  store makes that decision under its file lock, so a name stored meanwhile is never
+  overwritten and the proxy writes it to the physical bridge on its next pass. At
   the first start a non-default virtual Hue name replaces such a seeded name (source
   `virtual`, marker removed) and the proxy writes it to the physical bridge on its
   next pass. A `hue` entry without the marker (a real change in the Hue app) is kept.
