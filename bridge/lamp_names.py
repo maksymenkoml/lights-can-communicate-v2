@@ -20,7 +20,6 @@ writes no longer carries those names.
 """
 
 import contextlib
-import copy
 import fcntl
 import json
 import math
@@ -124,7 +123,8 @@ class LampNames:
         self._seed_for_reader()
         with self.lock:
             entry = self._current().get(light)
-            return copy.deepcopy(entry) if entry is not None else None
+            # An entry holds only strings, numbers and booleans.
+            return entry.copy() if entry is not None else None
 
     def _current(self):
         """The stored entries, reloaded when the file changed; shared, read-only."""
