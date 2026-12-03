@@ -3389,7 +3389,7 @@ async function refreshBridge(){
  if(r.status===200){bridge={name:typeof r.body.name==='string'?r.body.name:'',ip:typeof r.body.ip==='string'?r.body.ip:''};bridgeError=''}
  else{
   // Without the gateway's name the card keeps the last one and the configured address.
-  bridge={name:bridge?.name||'',ip:typeof r.body?.ip==='string'?r.body.ip:bridge?.ip||''};
+  if(typeof r.body?.ip==='string')bridge={name:bridge?.name||'',ip:r.body.ip};
   bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
  }
  // A read sent before a press may say the window is closed: the press's answer is newer.
