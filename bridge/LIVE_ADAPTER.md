@@ -139,6 +139,11 @@ two-refresh bound. After that, a change by another writer, such as a scene
 chosen in the Govee app, is left alone until a new target arrives. DreamView
 frames keep the 30-second refresh.
 
+A power-only resume (a state with `_changed` equal to `["on"]`, sent when Home
+turns a lamp on, a Sync hold ends or the gateway starts) is validated and
+ordered like any command but creates and replaces no target, so the lamp keeps
+its own last mode. Power itself comes from the HomeKit power authority.
+
 ## Play lifecycle
 
 The pinned upstream starts a new worker for every Play. Its shared status

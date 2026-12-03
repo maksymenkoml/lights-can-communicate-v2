@@ -478,6 +478,11 @@ class GoveeController:
             if not desired["on"] or not self.included(light):
                 self.clear_light(light)
                 return True
+            if payload["state"].get("_changed") == ["on"]:
+                # A power-only resume (Home On, Sync release, gateway start) carries
+                # the stored diyHue state, but only the power changed. Power is the
+                # power owner's job; keep the lamp's own mode and any current target.
+                return True
             initial = self.target(light)
             if initial is None:
                 status = self.statuses.get(lan.device_key(device), (None, 0))[0]

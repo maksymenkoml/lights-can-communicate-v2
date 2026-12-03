@@ -784,6 +784,51 @@ class LiveAdapterTests(unittest.TestCase):
         self.controller.render()
         return [(name, data) for device, name, data in self.sent[before:] if device == LEFT]
 
+    def test_a_power_only_resume_with_no_job_sends_no_colour_or_brightness(self):
+        self.status_left = {"brightness": 40, "color": {"r": 9, "g": 9, "b": 9},
+                            "colorTemInKelvin": 0}
+        sent = self.refresh_tick(0, colormode="rgb", rgb=[255, 0, 0], _changed=["on"])
+        self.assertEqual(sent, [])
+        self.assertNotIn("govee-left", self.controller.jobs)
+        for at in (1, 30, 60):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_a_power_only_resume_keeps_an_existing_job_target(self):
+        self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        job = self.controller.jobs["govee-left"]
+        self.assertEqual(self.refresh_tick(5, colormode="rgb", rgb=[255, 0, 0],
+                                           _changed=["on"]), [])
+        self.assertIs(self.controller.jobs["govee-left"], job)
+        self.assertEqual(job["to"]["rgb"], (0, 200, 0))
+        # The ordering fence still advances: an older envelope is refused.
+        self.assertFalse(self.controller.submit(command(sequence=1000, transitiontime=0)))
+
+    def test_a_resume_naming_colour_or_brightness_still_sets_the_job(self):
+        for index, changed in enumerate((["on", "bri", "xy"], ["on", "bri"], ["bri"],
+                                         ["on", "xy"])):
+            controller = adapter.GoveeController(
+                targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0)
+            state = {"on": True, "bri": 254, "colormode": "rgb", "rgb": [255, 0, 0],
+                     "_changed": changed}
+            self.assertTrue(controller.submit(command(transitiontime=0, state=state)),
+                            changed)
+            self.assertEqual(controller.jobs["govee-left"]["to"]["rgb"], (255, 0, 0), changed)
+
+    def test_a_full_state_after_a_power_only_resume_is_applied(self):
+        self.status_left = {"brightness": 40, "color": {"r": 9, "g": 9, "b": 9},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[255, 0, 0], _changed=["on"])
+        sent = self.refresh_tick(1, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+
+    def test_a_power_only_resume_still_validates_the_state(self):
+        with self.assertRaises(ValueError):
+            self.controller.submit(command(transitiontime=0, state={
+                "on": True, "bri": 999, "colormode": "rgb", "rgb": [1, 2, 3],
+                "_changed": ["on"]}))
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}
