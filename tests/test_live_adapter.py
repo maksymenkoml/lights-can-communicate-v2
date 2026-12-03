@@ -990,6 +990,25 @@ class LiveAdapterTests(unittest.TestCase):
         for at in (61, 90, 200):
             self.assertEqual(self.refresh_tick(at), [])
 
+    def test_a_new_command_before_its_poll_sends_every_field(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.now = 9.8
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **scene}, 9.8)})
+        # Blue at the same brightness as the last send; the poll predates the command.
+        self.now = 10.0
+        self.controller.submit(command(sequence=20000, transitiontime=0, state={
+            "on": True, "bri": 254, "colormode": "rgb", "rgb": [0, 0, 200]}))
+        self.now = 10.1
+        before = len(self.sent)
+        self.controller.render()
+        self.assertEqual([name for _, name, _ in self.sent[before:]],
+                         ["colorwc", "brightness"])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}

@@ -422,9 +422,8 @@ class GoveeController:
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
             for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send,
-                       self.unconfirmed):
+                       self.unconfirmed, self.new_commands):
                 values.pop(light, None)
-            self.new_commands.pop(light, None)
 
     def target(self, light):
         with self.lock:
@@ -660,6 +659,10 @@ class GoveeController:
                     if changed or refresh:
                         updates.append((name, data))
                     fresh_target = fresh_target or changed
+                if not stream and light in self.new_commands and not checked and updates:
+                    # No poll after the command has judged the lamp yet: send every
+                    # field of it, since the lamp may differ in any of them.
+                    updates = list(commands)
                 mode = None
                 if stream and (light not in self.razer or light not in self.razer_frame
                                or now - self.razer_frame[light] >= self.razer_idle_seconds(light)):
