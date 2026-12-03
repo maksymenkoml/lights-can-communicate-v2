@@ -131,6 +131,14 @@ After owner resume, the same two lamps completed this 14-second live window:
 Identical RGB frames are deduplicated. These command gaps do not measure LED
 update times. The owner separately confirmed that transitions looked smooth.
 
+Outside DreamView a sent target is resent only to recover a lost command. It is
+refreshed 30 seconds after the last send, at most twice, and not at all once a
+fresh status shows it (brightness within 1; RGB within 2 per channel or colour
+temperature within 50 K). Segment targets cannot be read back and use only the
+two-refresh bound. After that, a change by another writer, such as a scene
+chosen in the Govee app, is left alone until a new target arrives. DreamView
+frames keep the 30-second refresh.
+
 ## Play lifecycle
 
 The pinned upstream starts a new worker for every Play. Its shared status

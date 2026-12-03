@@ -193,6 +193,34 @@ def native_target(status, fallback):
 STREAM_FRAMES_PER_SECOND = 30
 RAZER_IDLE_SECONDS = 45
 RAZER_LOST_SECONDS = 5
+# Outside DreamView a sent target is resent only to recover a lost command: 30 s after
+# the last send, at most twice, and never once a fresh status shows the target. Later
+# changes by another writer (such as a scene picked in the Govee app) are left alone.
+TARGET_REFRESH_SECONDS = 30
+MAX_TARGET_REFRESHES = 2
+# Status tolerances for a target counted as shown by the lamp.
+CONFIRM_BRIGHTNESS = 1
+CONFIRM_RGB = 2
+CONFIRM_KELVIN = 50
+
+
+def shows_target(status, target):
+    """True when a fresh lamp status matches a plain colour target; segments never do."""
+    if "segments" in target:
+        return False
+    brightness = status.get("brightness")
+    if type(brightness) is not int or abs(brightness - target["brightness"]) > CONFIRM_BRIGHTNESS:
+        return False
+    if "kelvin" in target:
+        kelvin = status.get("colorTemInKelvin")
+        return (type(kelvin) is int and not isinstance(kelvin, bool)
+                and abs(kelvin - target["kelvin"]) <= CONFIRM_KELVIN)
+    color = status.get("color")
+    if not isinstance(color, dict):
+        return False
+    values = [color.get(key) for key in ("r", "g", "b")]
+    return all(type(value) is int and abs(value - wanted) <= CONFIRM_RGB
+               for value, wanted in zip(values, target.get("rgb", (0, 0, 0))))
 
 
 class GoveeController:
@@ -260,6 +288,9 @@ class GoveeController:
         # brightness must not take a frame slot.
         self.stream_brightness = {}
         self.next_send = {}
+        # Light -> {"target", "sent", "refreshes"} for the last target sent outside
+        # DreamView until a fresh status shows it or its refreshes are used up.
+        self.unconfirmed = {}
         self.ids = {lan.device_key(item) for item in self.targets}
         if len(self.ids) != len(self.targets):
             raise ValueError("Pinned IDs must be distinct")
@@ -293,6 +324,7 @@ class GoveeController:
             if self.streaming != bool(active):
                 self.streaming = bool(active)
                 self.last_sent.clear()
+                self.unconfirmed.clear()
                 self.stream_brightness.clear()
                 # A ptReal slot can lie seconds ahead; it must not hold the stream.
                 self.next_send.clear()
@@ -381,7 +413,8 @@ class GoveeController:
     def clear_light(self, light):
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
-            for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send):
+            for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send,
+                       self.unconfirmed):
                 values.pop(light, None)
 
     def target(self, light):
@@ -537,9 +570,22 @@ class GoveeController:
                 if target is None:
                     continue
                 old = self.last_sent.get(light, {})
-                refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
                 updates = []
                 stream = self.streaming and "segments" in target
+                if stream:
+                    refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
+                else:
+                    pending = self.unconfirmed.get(light)
+                    if pending is not None and shows_target(status, pending["target"]):
+                        # The lamp shows the target: later changes are not ours to undo.
+                        self.unconfirmed.pop(light)
+                        pending = None
+                    refresh = (
+                        pending is not None
+                        and pending["refreshes"] < MAX_TARGET_REFRESHES
+                        and now - pending["sent"] >= TARGET_REFRESH_SECONDS
+                    )
+                fresh_target = False
                 if held and not stream:
                     self.last_sent.pop(light, None)
                     self.skipped_state[light] += 1
@@ -577,6 +623,7 @@ class GoveeController:
                         )
                     if changed or refresh:
                         updates.append((name, data))
+                    fresh_target = fresh_target or changed
                 mode = None
                 if stream and (light not in self.razer or light not in self.razer_frame
                                or now - self.razer_frame[light] >= self.razer_idle_seconds(light)):
@@ -646,8 +693,15 @@ class GoveeController:
                         self.next_send[light] = now + interval
                 if complete:
                     self.last_sent[light] = target
-                    if refresh:
-                        self.last_refresh[light] = now
+                    if stream:
+                        if refresh:
+                            self.last_refresh[light] = now
+                    elif fresh_target:
+                        self.unconfirmed[light] = {
+                            "target": target, "sent": now, "refreshes": 0}
+                    elif refresh and light in self.unconfirmed:
+                        self.unconfirmed[light]["sent"] = now
+                        self.unconfirmed[light]["refreshes"] += 1
 
     def snapshot(self):
         with self.lock:
