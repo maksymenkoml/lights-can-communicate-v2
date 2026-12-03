@@ -1296,6 +1296,7 @@ def main(argv=None, service_info=None):
                                 link=link),
                 light,
                 layout_store=layout_store,
+                names_store=lamp_names,
                 preview=preview,
                 profile=hue_lights,
             )

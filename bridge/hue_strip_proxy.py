@@ -9,6 +9,7 @@ import time
 
 from bridge_output import strip_changes
 from entertainment_stream import default_scale
+from lamp_names import HUE_LIMIT, clean_name
 
 import lights_can_communicate_v2 as lan
 from lights_can_communicate_v2_core.native_profile import HueLightSet, NativeHueProfile
@@ -20,6 +21,8 @@ _LIGHT_SETS = (NativeHueProfile, HueLightSet)
 # the Hue lamp names to the same length, so a longer name is refused, not cut.
 HUE_NAME_MAX = 32
 NAME_RETRY_SECONDS = 30
+# The physical bridge's light name is read at most this often.
+NAME_POLL_SECONDS = 10
 
 
 
@@ -245,7 +248,7 @@ def merge_hue_body(previous, update):
 class HueStripProxy:
     def __init__(
         self, client, light, clock=time.monotonic, wall_clock=time.time, layout_store=None,
-        preview=None, profile=None,
+        preview=None, profile=None, names_store=None,
     ):
         client_profile = getattr(client, "profile", None)
         if any(value is not None and not isinstance(value, _LIGHT_SETS)
@@ -257,6 +260,7 @@ class HueStripProxy:
         if not isinstance(self.profile, _LIGHT_SETS):
             raise ValueError("An explicit native Hue profile is required")
         self.layout_store = layout_store
+        self.names_store = names_store
         self.preview = preview
         # The registry id of the native light; commands and layout rows use it.
         self.light = light
@@ -286,8 +290,10 @@ class HueStripProxy:
         self.writes = 0
         self.last_result = "waiting"
         self.last_payload = None
-        # The name this proxy last wrote to, or read from, the physical light.
-        self.named = None
+        # When the physical light's name was last read, the store name this proxy last
+        # acted on (a sentinel until the first pass) and when the last pass failed.
+        self.name_polled = float("-inf")
+        self.name_acted = object()
         self.name_failed = float("-inf")
 
     def layout_factor(self):
@@ -520,30 +526,53 @@ class HueStripProxy:
             return False
 
     def sync_owner_name(self):
-        """Give the physical light the owner's name when Light Studio changed it.
+        """Keep the physical light's name and the core name store in step, both ways.
 
-        Nothing is written without an owner name, when the light already has the
-        name, or while the name equals the one this proxy last applied or read.
-        A name the owner later sets in the Hue app stays until the owner changes
-        the name in Light Studio. A failed write is retried every
-        NAME_RETRY_SECONDS. Returns True after a write.
+        C is the name on the bridge, S the store name and L the last bridge name the
+        store saw. A name on the bridge that is not L (renamed in the Hue app, also
+        while the core was stopped) becomes the store name. Otherwise a store name
+        that is not C is written to the bridge. A light without a store name takes C.
+        An invalid C changes nothing. The bridge is read at most every
+        NAME_POLL_SECONDS, sooner when the store name changed. A failed pass is
+        retried after NAME_RETRY_SECONDS. Returns True after a write to the bridge.
         """
-        names = getattr(self.layout_store, "names", None)
-        name = names().get(self.light) if names is not None else None
-        if (name is None or name == self.named
-                or self.clock() - self.name_failed < NAME_RETRY_SECONDS):
+        store = self.names_store
+        if store is None:
+            return False
+        now = self.clock()
+        if now - self.name_failed < NAME_RETRY_SECONDS:
             return False
         try:
+            entry = store.entry(self.light) or {}
+            stored = entry.get("name")
+            if (stored == self.name_acted
+                    and now - self.name_polled < NAME_POLL_SECONDS):
+                return False
             with self.command_lock:
                 current = self.client.read().get("metadata", {}).get("name")
-                if current == name:
-                    self.named = name
+                self.name_polled = now
+                bridge = clean_name(current, HUE_LIMIT)
+                if bridge is None:
+                    self.name_acted = stored
                     return False
-                self.client.rename(name)
-                self.named = name
+                last = entry.get("bridge")
+                if stored is None or (last is not None and bridge != last):
+                    if stored != bridge:
+                        store.set(self.light, bridge, "hue", HUE_LIMIT)
+                    store.set_bridge(self.light, bridge)
+                    self.name_acted = bridge
+                    return False
+                if stored == bridge:
+                    if last != bridge:
+                        store.set_bridge(self.light, bridge)
+                    self.name_acted = stored
+                    return False
+                self.client.rename(stored)
+                self.name_acted = stored
+                store.set_bridge(self.light, stored)
                 return True
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            self.name_failed = self.clock()
+            self.name_failed = now
             return False
 
     def run(self, stop):
