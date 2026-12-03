@@ -1,0 +1,236 @@
+"""The core name store: one name per lamp, shared by every process (lamp names).
+
+``lamp-names.json`` holds ``{"version": 1, "lights": {<light id>: entry}}``. An entry
+has the lamp's ``name``, ``changed`` (the core's clock when the name last changed) and
+``source`` (where that change came from). A Hue lamp's entry may also keep ``bridge``,
+the last name seen on, or written to, the physical Hue bridge; an entry can hold only
+``bridge`` until the lamp is named.
+
+Light Studio, the gateway and the adapter each open their own ``LampNames`` on the same
+file. Every read-modify-write holds an advisory file lock, so two processes never lose
+each other's change; a reader sees a change when the file's stat signature moves.
+"""
+
+import copy
+import fcntl
+import json
+import os
+import tempfile
+import threading
+import time
+import unicodedata
+from pathlib import Path
+
+VERSION = 1
+HUE_LIMIT = 32
+GOVEE_LIMIT = 64
+SOURCES = ("studio", "homekit", "hue", "virtual")
+LOCK_FILE = ".lamp-names.lock"
+
+
+def clean_name(value, limit):
+    """The trimmed name, or None when it is empty, too long or has control characters."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not 1 <= len(name) <= limit:
+        return None
+    if any(unicodedata.category(char).startswith("C") for char in name):
+        return None
+    return name
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _entry(value):
+    """A canonical entry, or None when ``value`` holds neither a valid name nor bridge."""
+    if not isinstance(value, dict):
+        return None
+    entry = {}
+    name = value.get("name")
+    if (isinstance(name, str) and clean_name(name, GOVEE_LIMIT) == name
+            and _number(value.get("changed"))
+            and value.get("source") in SOURCES):
+        entry.update(name=name, changed=value["changed"], source=value["source"])
+    bridge = value.get("bridge")
+    if isinstance(bridge, str) and clean_name(bridge, GOVEE_LIMIT) == bridge:
+        entry["bridge"] = bridge
+    return entry or None
+
+
+def _write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", prefix="tmp_lamp_names_", dir=path.parent,
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(data, stream, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+class LampNames:
+    """The store at ``path``; ``seed`` gives the first names when the file is missing."""
+
+    def __init__(self, path, clock=time.time, seed=None):
+        self.path = Path(path)
+        self.clock = clock
+        self.seed = seed
+        self.lock = threading.RLock()
+        self.signature = None
+        self.lights = {}
+        # A reader tries the seed once; a writer tries it whenever the file is missing.
+        self.seed_tried = False
+
+    # -- reading ----------------------------------------------------------------
+    def names(self):
+        """``{light: name}`` for every lamp that has a name."""
+        with self.lock:
+            return {light: entry["name"] for light, entry in self._current().items()
+                    if "name" in entry}
+
+    def entry(self, light):
+        """A copy of the light's stored entry, or None."""
+        with self.lock:
+            entry = self._current().get(light)
+            return copy.deepcopy(entry) if entry is not None else None
+
+    def _current(self):
+        """The stored entries, reloaded when the file changed; shared, read-only."""
+        if self.seed is not None and not self.seed_tried and not self.path.exists():
+            with self._exclusive():
+                self._load_for_update()
+        try:
+            stat = self.path.stat()
+        except FileNotFoundError:
+            self.signature, self.lights = None, {}
+            return self.lights
+        except OSError:
+            return self.lights
+        signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        if signature != self.signature:
+            self.lights = self._read()
+            self.signature = signature
+        return self.lights
+
+    def _read(self):
+        """The entries in the file; a corrupt or foreign-version file reads as empty."""
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        if (not isinstance(data, dict) or data.get("version") != VERSION
+                or type(data.get("version")) is not int
+                or not isinstance(data.get("lights"), dict)):
+            return {}
+        lights = {}
+        for light, value in data["lights"].items():
+            entry = _entry(value)
+            if isinstance(light, str) and entry is not None:
+                lights[light] = entry
+        return lights
+
+    # -- writing ----------------------------------------------------------------
+    def set(self, light, name, source, limit):
+        """Store ``name`` for ``light``; False when it is already the stored name."""
+        if source not in SOURCES:
+            raise ValueError("Unknown name source")
+        cleaned = clean_name(name, limit)
+        if cleaned is None:
+            raise ValueError("Invalid lamp name")
+        with self._exclusive():
+            lights = self._load_for_update()
+            entry = lights.get(light, {})
+            if entry.get("name") == cleaned:
+                return False
+            entry.update(name=cleaned, changed=self.clock(), source=source)
+            lights[light] = entry
+            self._save(lights)
+            return True
+
+    def set_bridge(self, light, name):
+        """Record the last name the physical bridge had (a Hue lamp)."""
+        cleaned = clean_name(name, GOVEE_LIMIT)
+        if cleaned is None:
+            raise ValueError("Invalid bridge name")
+        with self._exclusive():
+            lights = self._load_for_update()
+            entry = lights.get(light, {})
+            if entry.get("bridge") == cleaned:
+                return
+            entry["bridge"] = cleaned
+            lights[light] = entry
+            self._save(lights)
+
+    def prune(self, valid_lights):
+        """Remove the entries of lights outside ``valid_lights``; return their ids."""
+        valid = set(valid_lights)
+        with self._exclusive():
+            lights = self._load_for_update()
+            removed = [light for light in lights if light not in valid]
+            if removed:
+                for light in removed:
+                    del lights[light]
+                self._save(lights)
+            return removed
+
+    def _exclusive(self):
+        return _Exclusive(self)
+
+    def _load_for_update(self):
+        """The entries to change, under the lock; a missing file takes the seed first."""
+        if not self.path.exists():
+            self.seed_tried = True
+            if self.seed is not None:
+                lights = {}
+                for light, name in (self.seed() or {}).items():
+                    cleaned = clean_name(name, GOVEE_LIMIT)
+                    if isinstance(light, str) and cleaned is not None:
+                        lights[light] = {"name": cleaned, "changed": self.clock(),
+                                         "source": "studio"}
+                if lights:
+                    self._save(lights)
+                return lights
+            return {}
+        return self._read()
+
+    def _save(self, lights):
+        _write_json(self.path, {"version": VERSION, "lights": lights})
+        self.signature = None
+
+
+class _Exclusive:
+    """The thread lock plus an advisory file lock beside the store."""
+
+    def __init__(self, store):
+        self.store = store
+        self.handle = None
+
+    def __enter__(self):
+        store = self.store
+        store.lock.acquire()
+        try:
+            store.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.handle = os.open(store.path.parent / LOCK_FILE,
+                                  os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except BaseException:
+            if self.handle is not None:
+                os.close(self.handle)
+                self.handle = None
+            store.lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        # Closing the descriptor releases the file lock.
+        os.close(self.handle)
+        self.handle = None
+        self.store.lock.release()

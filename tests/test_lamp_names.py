@@ -1,0 +1,176 @@
+"""The core name store: one name per lamp, shared by the three processes."""
+
+import json
+import multiprocessing
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames, clean_name  # noqa: E402
+
+DEVICE = "device-" + "a1" * 16
+
+
+def _worker(path, light, count):
+    names = LampNames(Path(path))
+    for index in range(count):
+        names.set(light, f"{light} {index}", "studio", GOVEE_LIMIT)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1
+
+    def __call__(self):
+        return self.now
+
+
+class LampNamesTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_lamp_names_")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "lamp-names.json"
+        self.clock = Clock()
+
+    def store(self, **options):
+        return LampNames(self.path, clock=self.clock, **options)
+
+    def test_set_stores_name_time_and_source(self):
+        names = self.store()
+        self.clock.now = 5
+        self.assertIs(names.set("govee-left", "Desk", "studio", GOVEE_LIMIT), True)
+        self.assertEqual(names.entry("govee-left"),
+                         {"name": "Desk", "changed": 5, "source": "studio"})
+        self.assertEqual(names.names(), {"govee-left": "Desk"})
+        self.assertEqual(json.loads(self.path.read_text())["version"], 1)
+
+    def test_entry_is_a_copy(self):
+        names = self.store()
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        names.entry("govee-left")["name"] = "Other"
+        names.names()["govee-left"] = "Other"
+        self.assertEqual(names.names(), {"govee-left": "Desk"})
+
+    def test_same_name_is_no_change_from_any_source(self):
+        names = self.store()
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        self.clock.now = 9
+        self.assertIs(names.set("govee-left", "Desk", "homekit", GOVEE_LIMIT), False)
+        self.assertEqual(names.entry("govee-left")["source"], "studio")
+        self.assertEqual(names.entry("govee-left")["changed"], 1)
+
+    def test_last_arrival_wins(self):
+        names = self.store()
+        names.set("govee-left", "A", "studio", GOVEE_LIMIT)
+        self.clock.now = 2
+        names.set("govee-left", "B", "homekit", GOVEE_LIMIT)
+        self.assertEqual(names.entry("govee-left"),
+                         {"name": "B", "changed": 2, "source": "homekit"})
+
+    def test_names_are_trimmed_and_checked(self):
+        names = self.store()
+        names.set("govee-left", "  Lamp  ", "studio", GOVEE_LIMIT)
+        self.assertEqual(names.names()["govee-left"], "Lamp")
+        for bad in ("", "   ", "a\x07b", "a​b", None, 5):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                names.set("govee-left", bad, "studio", GOVEE_LIMIT)
+        with self.assertRaises(ValueError):
+            names.set("hue-monitor", "x" * 33, "studio", HUE_LIMIT)
+        names.set("hue-monitor", "x" * 32, "studio", HUE_LIMIT)
+        names.set("govee-left", "y" * 64, "studio", GOVEE_LIMIT)
+        with self.assertRaises(ValueError):
+            names.set("govee-left", "y" * 65, "studio", GOVEE_LIMIT)
+        self.assertEqual(clean_name(" a b ", 32), "a b")
+        self.assertIsNone(clean_name("", 32))
+
+    def test_unknown_source_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.store().set("govee-left", "Desk", "app", GOVEE_LIMIT)
+        self.assertFalse(self.path.exists())
+
+    def test_seed_runs_only_for_a_missing_file(self):
+        calls = []
+
+        def seed():
+            calls.append(1)
+            return {"govee-left": "Desk left"}
+
+        names = self.store(seed=seed)
+        self.assertEqual(names.names(), {"govee-left": "Desk left"})
+        self.assertEqual(names.entry("govee-left")["source"], "studio")
+        self.assertEqual(calls, [1])
+        again = self.store(seed=seed)
+        self.assertEqual(again.names(), {"govee-left": "Desk left"})
+        again.set("govee-right", "Right", "studio", GOVEE_LIMIT)
+        self.assertEqual(calls, [1])
+
+    def test_seed_runs_before_the_first_set(self):
+        names = self.store(seed=lambda: {"govee-left": "Desk left"})
+        names.set("govee-right", "Right", "homekit", GOVEE_LIMIT)
+        self.assertEqual(names.names(), {"govee-left": "Desk left", "govee-right": "Right"})
+
+    def test_another_process_change_is_read(self):
+        first, second = self.store(), self.store()
+        self.assertEqual(second.names(), {})
+        first.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        self.assertEqual(second.names(), {"govee-left": "Desk"})
+        first.set("govee-left", "Desk 2", "homekit", GOVEE_LIMIT)
+        self.assertEqual(second.names(), {"govee-left": "Desk 2"})
+
+    def test_concurrent_sets_from_two_processes_keep_both_lights(self):
+        context = multiprocessing.get_context("spawn")
+        workers = [context.Process(target=_worker, args=(str(self.path), light, 50))
+                   for light in ("govee-left", "govee-right")]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(60)
+            self.assertEqual(worker.exitcode, 0)
+        lights = json.loads(self.path.read_text())["lights"]
+        self.assertEqual(lights["govee-left"]["name"], "govee-left 49")
+        self.assertEqual(lights["govee-right"]["name"], "govee-right 49")
+
+    def test_prune_drops_lights_outside_the_registry(self):
+        names = self.store()
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        names.set(DEVICE, "Gone", "homekit", GOVEE_LIMIT)
+        self.assertEqual(names.prune({"govee-left"}), [DEVICE])
+        self.assertEqual(names.names(), {"govee-left": "Desk"})
+        self.assertEqual(names.prune({"govee-left"}), [])
+
+    def test_set_bridge_keeps_the_last_bridge_name(self):
+        names = self.store()
+        names.set_bridge("hue-monitor", "X")
+        self.assertEqual(names.entry("hue-monitor"), {"bridge": "X"})
+        self.assertEqual(names.names(), {})
+        names.set("hue-monitor", "Monitor", "studio", HUE_LIMIT)
+        self.clock.now = 4
+        names.set_bridge("hue-monitor", "Monitor")
+        self.assertEqual(names.entry("hue-monitor"),
+                         {"name": "Monitor", "changed": 1, "source": "studio",
+                          "bridge": "Monitor"})
+        names.set("hue-monitor", "Other", "homekit", HUE_LIMIT)
+        self.assertEqual(names.entry("hue-monitor")["bridge"], "Monitor")
+
+    def test_corrupt_or_foreign_version_reads_empty_and_is_replaced(self):
+        for text in ("{not json", json.dumps({"version": 2, "lights": {"a": {}}}),
+                     json.dumps({"version": 1, "lights": []})):
+            self.path.write_text(text)
+            names = self.store()
+            self.assertEqual(names.names(), {})
+            names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+            self.assertEqual(self.store().names(), {"govee-left": "Desk"})
+
+    def test_invalid_entries_are_dropped_on_read(self):
+        self.path.write_text(json.dumps({"version": 1, "lights": {
+            "govee-left": {"name": "Desk", "changed": 1, "source": "studio"},
+            "govee-right": {"name": "", "changed": 1, "source": "studio"},
+            "hue-monitor": {"name": "M", "changed": 1, "source": "app"},
+            "play-left": "Name"}}))
+        self.assertEqual(self.store().names(), {"govee-left": "Desk"})
+
+
+if __name__ == "__main__":
+    unittest.main()
