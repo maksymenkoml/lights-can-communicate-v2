@@ -955,7 +955,8 @@ entry also keeps `bridge`, the last name seen on or written to the physical
 bridge, and while a write to the physical bridge is under way `pending`, the name
 being written (recorded before the write, removed when `bridge` records it). A name is stripped, has no Unicode category C characters (control, format,
 unassigned) and is at most 32 characters for a Hue lamp and 64 for a Govee
-lamp; a longer name is refused, never cut. The last change to arrive wins; a
+lamp; a longer name is refused, never cut. The one exception is the display of
+a longer Govee name on the virtual Hue bridge (below), which is never stored. The last change to arrive wins; a
 change with the stored name changes nothing, and the source that sent a change
 does not get it back. A seeded name (see the virtual Hue bridge below) carries
 `"seeded": true` until it changes. A lamp that leaves the registry loses its
@@ -983,8 +984,9 @@ them). A name is applied where it changes, and once at start:
 - Virtual Hue bridge (`bootstrap.py`, `hue_names.OwnerNames`): every virtual
   light the core drives takes the store name, which diyHue serves as both v1
   `name` and v2 `metadata.name`. The Hue app takes at most 32 characters, so a
-  longer Govee name shows cut to its first 32; the cut is display only and
-  never reaches the store. The bridge configuration is saved and an `update`
+  longer Govee name shows cut to its first 32: the one exception to "refused,
+  never cut", decided by the designer. The cut is display only and is never
+  stored or sent back to the store. The bridge configuration is saved and an `update`
   event with the light's `id`, `id_v1`, `type` and `metadata` goes to the Hue
   app through the normal diyHue event queue (and the event journal). Resource
   IDs never change. The store is checked every half second. A rename of a

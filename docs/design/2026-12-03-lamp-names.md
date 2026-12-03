@@ -75,9 +75,10 @@ The owner chose approach 1.
   A lamp that leaves the registry loses its entry.
 - A name is trimmed, 1 to the lamp's limit, without Unicode category C characters
   (control, format, unassigned). Limits: Hue lamps 32 (the Hue API limit), Govee lamps 64 (the HomeKit
-  limit). A longer name is refused, not cut. The virtual Hue bridge shows at most the
-  first 32 characters of a longer Govee name; that cut is display only and is never a
-  change to the store (decided by the designer).
+  limit). A longer name is refused, not cut. The one exception: the virtual Hue bridge
+  shows at most the first 32 characters of a longer Govee name (the Hue app's limit);
+  that cut is display only, is never stored and is never a change to the store
+  (decided by the designer).
 - For each Hue lamp the store also keeps the last name the core saw on, or wrote to,
   the physical bridge. A Hue app rename made while the core was stopped or the bridge
   was unreachable is therefore still seen as a change on the next read, and wins over
