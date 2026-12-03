@@ -548,6 +548,12 @@ test('a name the core pushed is not sent back', async () => {
   assert.deepEqual(client.sent, []);
   assert.equal(configured.value, 'Desk');
   assert.equal(infoConfigured.value, 'Desk');
+  // A newer core name that arrives before the deferred trim stays.
+  await configured.handleSetRequest(' Desk');
+  lamp.rename('Shelf');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(configured.value, 'Shelf');
+  assert.equal(infoConfigured.value, 'Shelf');
 });
 
 test('an unusable core name is ignored; Homebridge updateDisplayName is preferred', async () => {

@@ -273,25 +273,25 @@ class Rooms:
             return self._save(room, value)
 
     def _save(self, room, value):
-        with self.lock:
-            index = self._index()
-            if room not in index["rooms"]:
-                raise ValueError("Unknown room")
-            # A light's row belongs to the light's room only.
-            rows = value.get("devices") if isinstance(value, dict) else None
-            if any(isinstance(row, dict) and _light(row.get("id"))
-                   and self.room_of(row["id"], index) != room
-                   for row in (rows if isinstance(rows, list) else ())):
-                raise ValueError("A light's row belongs to its own room")
-            # The Sync Box's room keeps a screen: Sync samples the picture on it.
-            if room == index["sync"] and "screen" not in validate_layout(value):
-                raise RoomRefused("no_screen")
-            if self.materialized():
-                return self.store(room).save(value)
-            result = self._layout_store(room).save(value)
-            self.write_index(index)
-            (self.state_dir / LEGACY_LAYOUT).unlink(missing_ok=True)
-            return result
+        """``save`` without the names guard; the caller holds ``self.lock``."""
+        index = self._index()
+        if room not in index["rooms"]:
+            raise ValueError("Unknown room")
+        # A light's row belongs to the light's room only.
+        rows = value.get("devices") if isinstance(value, dict) else None
+        if any(isinstance(row, dict) and _light(row.get("id"))
+               and self.room_of(row["id"], index) != room
+               for row in (rows if isinstance(rows, list) else ())):
+            raise ValueError("A light's row belongs to its own room")
+        # The Sync Box's room keeps a screen: Sync samples the picture on it.
+        if room == index["sync"] and "screen" not in validate_layout(value):
+            raise RoomRefused("no_screen")
+        if self.materialized():
+            return self.store(room).save(value)
+        result = self._layout_store(room).save(value)
+        self.write_index(index)
+        (self.state_dir / LEGACY_LAYOUT).unlink(missing_ok=True)
+        return result
 
     def write_index(self, value):
         data = validate_index(value)

@@ -166,7 +166,7 @@ role names of an older layout, which the first layout save would erase.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /api/names` | | `{"names": {"<light id>": "<name>"}}` for every named lamp; 503 `{"error": "names unavailable"}` when the store cannot be read |
-| `POST /api/names` | `{"light": "<enrolled light id>", "name": "<name>"}` | `{"names": ...}`; 400 for an invalid body or a name that is empty, has control characters or is past the lamp's limit (32 Hue, 64 Govee, counted after stripping); 404 for a light the registry does not list (a drawn `virtual-*` lamp is a layout edit); 503 `{"error": "names unavailable"}` when the registry or the store cannot be read or written |
+| `POST /api/names` | `{"light": "<enrolled light id>", "name": "<name>"}`, with `client` and `seq` to number a page's renames | `{"names": ...}`; an older `seq` of the same `client` changes nothing; 400 for an invalid body or a name that is empty, has control characters or is past the lamp's limit (32 Hue, 64 Govee, counted after stripping); 404 for a light the registry does not list (a drawn `virtual-*` lamp is a layout edit); 503 `{"error": "names unavailable"}` when the registry or the store cannot be read or written |
 
 `POST` has the local-origin protections of layout writes (403 for a foreign origin,
 415 without `application/json`, 413 past 1 KiB). The change is stored with source

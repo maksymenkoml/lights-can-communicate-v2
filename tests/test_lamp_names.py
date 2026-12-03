@@ -123,6 +123,23 @@ class LampNamesTests(unittest.TestCase):
         names.ensure_seeded()
         self.assertEqual(self.path.stat().st_mtime_ns, before)
 
+    def test_a_path_that_holds_no_store_does_not_finish_the_seed(self):
+        names = self.store(seed=lambda: {"govee-left": "Desk left"})
+        self.path.mkdir()
+        with self.assertRaises(OSError):
+            names.ensure_seeded()
+        self.path.rmdir()
+        # A corrupt file is replaced by the seed.
+        self.path.write_text("{not json")
+        names.ensure_seeded()
+        self.assertEqual(self.store().names(), {"govee-left": "Desk left"})
+
+    def test_a_superseded_request_changes_nothing(self):
+        names = self.store()
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        self.assertIs(names.set("govee-left", "Old", "studio", GOVEE_LIMIT, lambda: False), False)
+        self.assertEqual(names.names(), {"govee-left": "Desk"})
+
     def test_a_reader_retries_a_failed_seed(self):
         names = self.store(seed=lambda: {"govee-left": "Desk left"})
         with mock.patch("lamp_names._write_json", side_effect=OSError(errno.ENOSPC, "full")):

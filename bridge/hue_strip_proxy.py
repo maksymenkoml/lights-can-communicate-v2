@@ -95,6 +95,23 @@ STALE_CONNECTION = (
 )
 
 
+class NotApplied(Exception):
+    """A Hue request that certainly changed nothing (never sent, or refused)."""
+
+
+class RefusedStatus(NotApplied, OSError):
+    pass
+
+
+class RefusedCommand(NotApplied, ValueError):
+    pass
+
+
+def _errors(result, message):
+    """The exception for an answer with errors; one that names no resource is a refusal."""
+    return (ValueError if result.get("data") else RefusedCommand)(message)
+
+
 class PinnedHueClient:
     def __init__(self, config, requester=None, resource_id=None, profile=None,
                  connection_factory=None, link=None):
@@ -165,10 +182,11 @@ class PinnedHueClient:
                     self._drop()
                     raise
         if not 200 <= status < 300:
-            raise OSError(f"Native Hue answered HTTP {status}")
+            refused = 400 <= status < 500
+            raise (RefusedStatus if refused else OSError)(f"Native Hue answered HTTP {status}")
         result = json.loads(raw)
         if result.get("errors"):
-            raise ValueError("Native Hue rejected the selected strip command")
+            raise _errors(result, "Native Hue rejected the selected strip command")
         return result
 
     def _owner_request(self, method, path, body):
@@ -256,7 +274,7 @@ class PinnedHueClient:
         """
         # Hue bridges take at most HUE_LIMIT characters; a longer name is refused, not cut.
         if not isinstance(name, str) or not 1 <= len(name) <= HUE_LIMIT:
-            raise ValueError("Invalid native Hue light name")
+            raise RefusedCommand("Invalid native Hue light name")
         if self.name_target == "device" and self.owner_id is not None:
             path = "/clip/v2/resource/device/" + self.owner_id
             expected = self.owner_id
@@ -264,9 +282,11 @@ class PinnedHueClient:
             path = self.path
             expected = self.resource_id
         else:
-            raise ValueError("The Hue light name was not read yet")
+            raise RefusedCommand("The Hue light name was not read yet")
         result = self.requester("PUT", path, {"metadata": {"name": name}})
-        if result.get("errors") or not any(
+        if result.get("errors"):
+            raise _errors(result, "Native Hue rejected the name")
+        if not any(
             item.get("rid") == expected for item in result.get("data", [])
         ):
             raise ValueError("Native rename not confirmed")
@@ -600,9 +620,9 @@ class HueStripProxy:
         while the core was stopped) becomes the store name, unless it is the store's
         ``pending`` name: this proxy's own write whose record was cut short, which is
         only recorded as L. Otherwise a store name that is not C is written to the
-        bridge, recorded as ``pending`` before the write and as L after it. A light
-        without a store name takes C. An
-        invalid C changes nothing. The bridge is read at most every
+        bridge, recorded as ``pending`` before the write and as L after it; a refused
+        write is forgotten. A light without a store name takes C. An invalid C changes
+        nothing. The bridge is read at most every
         NAME_POLL_SECONDS, sooner when the store name changed. A failed pass is
         retried after NAME_RETRY_SECONDS. Returns True after a write to the bridge.
         """
@@ -626,6 +646,11 @@ class HueStripProxy:
                     self.name_acted = stored
                     return False
                 last = entry.get("bridge")
+                if stored == bridge:
+                    if last != bridge or "pending" in entry:
+                        store.set_bridge(self.light, bridge)
+                    self.name_acted = stored
+                    return False
                 if bridge != last and bridge == entry.get("pending"):
                     # The bridge shows this proxy's own write, not a Hue app rename.
                     store.set_bridge(self.light, bridge)
@@ -638,18 +663,18 @@ class HueStripProxy:
                         # the bridge because the record below shows the bridge name.
                         # A seeded name is marked, so the virtual bridge may replace it.
                         store.seed(self.light, bridge, "hue", HUE_LIMIT)
-                    elif stored != bridge:
+                    else:
                         store.set(self.light, bridge, "hue", HUE_LIMIT)
                     store.set_bridge(self.light, bridge)
                     self.name_acted = bridge
                     return False
-                if stored == bridge:
-                    if last != bridge or "pending" in entry:
-                        store.set_bridge(self.light, bridge)
-                    self.name_acted = stored
-                    return False
                 store.set_pending(self.light, stored)
-                self.client.rename(stored)
+                try:
+                    self.client.rename(stored)
+                except NotApplied:
+                    # The bridge never had this name, so a later one like it is the owner's.
+                    store.clear_pending(self.light, stored)
+                    raise
                 self.name_acted = stored
                 store.set_bridge(self.light, stored)
                 return True

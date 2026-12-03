@@ -83,7 +83,8 @@ The owner chose approach 1.
   the physical bridge. A Hue app rename made while the core was stopped or the bridge
   was unreachable is therefore still seen as a change on the next read, and wins over
   the stored name (decided by the designer). Before the core writes a name to the
-  physical bridge it records it as `pending`; recording the bridge name removes it. A
+  physical bridge it records it as `pending`; recording the bridge name removes it, and
+  so does a write the bridge refused. A
   bridge name equal to `pending` is the core's own write whose record was cut short,
   not a Hue app rename, so it never replaces a newer store name.
 - A change with the same name as the stored one changes nothing, whatever its source.
@@ -96,7 +97,8 @@ The owner chose approach 1.
   and the gateway stores it first, before it touches a file, and is refused while it cannot
   (Light Studio answers 503 `{"error": "names unavailable"}`), so no change drops those
   names. The seed is all or nothing: a room index or layout that cannot be read stores
-  nothing. Without older names an empty store is written, which ends the seed. A layout
+  nothing. Without older names an empty store is written, which ends the seed; a file
+  that is not a valid store does not. A layout
   file that is not valid JSON has no names to take, so it does not block the seed; a
   version 9 layout restored from a backup later is not read for names. The owner chose no
   backward compatibility: an older image cannot read a version 10 layout, so a

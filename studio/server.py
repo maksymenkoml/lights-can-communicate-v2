@@ -46,6 +46,8 @@ ASSETS = {
     "/fonts/commissioner-latin.woff2": ("fonts/commissioner-latin.woff2", "font/woff2"),
 }
 DEVICE_ID = re.compile(r"device-[a-f0-9]{32}\Z")
+# How many (lamp, open page) pairs keep the number of their newest rename.
+RENAME_ORDER_MAX = 256
 # Adapter refusal reasons passed through to the UI; anything else is "refused".
 # Owner enrollment of a discovered light (adapter /lights/enroll and /lights/remove).
 # Room management (#78): each route names an action of ``Rooms``.
@@ -545,6 +547,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     # every room change is refused until it is stored.
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=rooms.legacy_role_names)
     rooms.before_write = lamp_names.ensure_seeded
+    rename_order = {}  # {(light, page): number of its newest rename}
     try:
         lamp_names.ensure_seeded()
     except OSError as error:
@@ -1177,9 +1180,12 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 if not 0 < size <= 1024:
                     return self.respond(413, {"error": "name payload too large"})
                 data = json.loads(self.rfile.read(size))
-                if (not isinstance(data, dict) or set(data) != {"light", "name"}
+                if (not isinstance(data, dict)
+                        or set(data) not in ({"light", "name"}, {"light", "name", "client", "seq"})
                         or not isinstance(data["light"], str)
-                        or not isinstance(data["name"], str)):
+                        or not isinstance(data["name"], str)
+                        or not isinstance(data.get("client", ""), str)
+                        or type(data.get("seq", 0)) is not int):
                     raise ValueError("Expected a light and a name")
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid name request"})
@@ -1190,9 +1196,23 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(503, {"error": "names unavailable"})
             if light not in hue and light not in govee:
                 return self.respond(404, {"error": "unknown light"})
+            def current():
+                # Asked under the store's lock: a page's older request that was held up
+                # does not replace the name of its newer one.
+                if "seq" not in data:
+                    return True
+                key = (light, data["client"])
+                if data["seq"] < rename_order.get(key, data["seq"]):
+                    return False
+                rename_order.pop(key, None)
+                rename_order[key] = data["seq"]
+                if len(rename_order) > RENAME_ORDER_MAX:
+                    del rename_order[next(iter(rename_order))]
+                return True
+
             try:
                 lamp_names.set(light, data["name"], "studio",
-                               HUE_LIMIT if light in hue else GOVEE_LIMIT)
+                               HUE_LIMIT if light in hue else GOVEE_LIMIT, current)
                 return self.respond(200, {"names": lamp_names.names()})
             except ValueError:
                 return self.respond(400, {"error": "invalid lamp name"})

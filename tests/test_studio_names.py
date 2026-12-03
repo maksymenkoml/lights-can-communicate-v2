@@ -133,6 +133,39 @@ class StudioNamesTests(unittest.TestCase):
         self.assertEqual((status, body), (503, {"error": "names unavailable"}))
         self.assertEqual(self.request("/api/names")[0], 200)
 
+    def test_a_held_up_rename_does_not_replace_a_newer_one(self):
+        def rename(name, seq, client="a1"):
+            return self.request("/api/names", {"light": HUE, "name": name,
+                                               "client": client, "seq": seq})
+
+        self.assertEqual(rename("Newer", 2), (200, {"names": {HUE: "Newer"}}))
+        self.assertEqual(rename("Older", 1), (200, {"names": {HUE: "Newer"}}))
+        # Another page and another lamp have their own order.
+        self.assertEqual(rename("Other page", 1, "b2"), (200, {"names": {HUE: "Other page"}}))
+        self.assertEqual(self.request("/api/names", {"light": GOVEE, "name": "Desk",
+                                                     "client": "a1", "seq": 1})[0], 200)
+        self.assertEqual(rename("Bad", "3")[0], 400)
+
+    def test_a_directory_at_the_store_path_blocks_a_layout_save(self):
+        folder = TemporaryDirectory(prefix="tmp_studio_names_old_")
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        LightRegistry.from_dict(sample()).save(self.state / "lights.json")
+        data = validate_layout(layout())
+        data["version"] = 9
+        for row in data["devices"]:
+            if row["id"] == HUE:
+                row["name"] = "Window bar"
+        path = self.state / "desk-layout.json"
+        path.write_text(json.dumps(data))
+        (self.state / "lamp-names.json").mkdir()
+        self.start()
+        current = self.request("/api/layout")[1]
+        answer = self.request("/api/layout", current["layout"],
+                              **{"If-Match": '"' + current["revision"] + '"'})
+        self.assertEqual(answer, (503, {"error": "names unavailable"}))
+        self.assertEqual(json.loads(path.read_text()), data)
+
     def test_the_first_read_takes_the_names_an_older_layout_stored(self):
         # A layout save before any read would erase these role names; the server reads
         # the store once at start, before it serves.

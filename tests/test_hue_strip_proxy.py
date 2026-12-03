@@ -9,7 +9,12 @@ from pathlib import Path
 from lights_can_communicate_v2_core.native_profile import NativeHueProfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-from hue_strip_proxy import HueStripProxy, PinnedHueClient, hue_payload  # noqa: E402
+from hue_strip_proxy import (  # noqa: E402
+    HueStripProxy,
+    PinnedHueClient,
+    RefusedStatus,
+    hue_payload,
+)
 from lamp_names import HUE_LIMIT, LampNames  # noqa: E402
 from test_native_profile import PLAY_IDS, STRIP_ID, profile_data  # noqa: E402
 
@@ -661,6 +666,48 @@ class OwnerNameTests(unittest.TestCase):
             self.assertFalse(proxy.sync_owner_name())
         self.assertEqual(len(writes()), 1)
         self.assertEqual(store.entry("hue-monitor")["source"], "studio")
+
+    def test_a_refused_write_does_not_hide_a_later_hue_app_rename(self):
+        for answer in (RefusedStatus("HTTP 403"), {"errors": [{"description": "no"}], "data": []}):
+            with self.subTest(answer=answer):
+                clock = [10.0]
+                client, _ = self.pinned(name="A")
+                store = self.names(**{"hue-monitor": ("B", "A")})
+                proxy = self.proxy(client, store, clock=lambda: clock[0])
+                requester = client.requester
+
+                def refuse(method, path, body, answer=answer, requester=requester):
+                    if method != "PUT":
+                        return requester(method, path, body)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+
+                client.requester = refuse
+                self.assertFalse(proxy.sync_owner_name())
+                self.assertNotIn("pending", store.entry("hue-monitor"))
+                client.requester = requester
+                # Light Studio moves on to C, then the owner types B in the Hue app.
+                store.set("hue-monitor", "C", "studio", HUE_LIMIT)
+                client.fake["device"]["metadata"]["name"] = "B"
+                clock[0] += 31
+                proxy.sync_owner_name()
+                entry = store.entry("hue-monitor")
+                self.assertEqual((entry["name"], entry["source"]), ("B", "hue"))
+
+    def test_a_write_without_an_answer_stays_pending(self):
+        client, _ = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("B", "A")})
+        requester = client.requester
+
+        def lost(method, path, body):
+            if method == "PUT":
+                raise OSError("no answer")
+            return requester(method, path, body)
+
+        client.requester = lost
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        self.assertEqual(store.entry("hue-monitor")["pending"], "B")
 
     def test_an_interrupted_write_is_not_taken_for_a_hue_app_rename(self):
         clock = [10.0]

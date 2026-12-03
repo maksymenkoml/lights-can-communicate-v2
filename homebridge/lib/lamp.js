@@ -132,12 +132,13 @@ export class Lamp {
       this.rename(value);
     }
     // HAP stores the raw written string once this handler returns (ConfiguredName
-    // has no write response), so put the trimmed name back on both right after.
+    // has no write response), so put the trimmed name back on both right after: the
+    // applied one, because the core may have sent a newer name meanwhile.
     if (name !== value) {
       const { ConfiguredName } = this.hap.Characteristic;
       setImmediate(() => {
         for (const service of [this.info, this.service]) {
-          service.updateCharacteristic(ConfiguredName, value);
+          service.updateCharacteristic(ConfiguredName, this.appliedName);
         }
       });
     }

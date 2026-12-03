@@ -208,7 +208,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
  for(const r of server.index.rooms)if(r.id!==FIRST)server.rooms[r.id]={layout:r.layout?canonical(r.layout):null,revision:'q1'};
  server.index={...server.index,rooms:server.index.rooms.map(({id,name})=>({id,name}))};
  const roomsAnswer=()=>structuredClone(server.index);
- const posts=[],requests={names:[],layout:0,discovery:[],live:[],box:[],hue:[],bridge:[],homekit:[],rooms:[],roomPosts:[],otherLayouts:[]};
+ const posts=[],requests={renameOrder:[],names:[],layout:0,discovery:[],live:[],box:[],hue:[],bridge:[],homekit:[],rooms:[],roomPosts:[],otherLayouts:[]};
  const context={structuredClone,AbortController,console,
   // Enough of CSS.escape for the plain ids the page builds selectors from.
   CSS:{escape:value=>String(value).replace(/[^\w-]/g,c=>'\\'+c)},
@@ -230,7 +230,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/homekit')){const type=options.headers?.['Content-Type'];const body=options.body===undefined?null:type==='application/json'?JSON.parse(options.body):options.body;requests.homekit.push({url,body,type,at:now});if(!appleHome)return response(404,{});const result=await appleHome(url,body,type);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/names'){
-    const post=options.method==='POST',body=post?JSON.parse(options.body):null;requests.names.push({method:post?'POST':'GET',body,at:now});
+    const post=options.method==='POST',{client,seq,...sent}=post?JSON.parse(options.body):{},body=post?sent:null;requests.names.push({method:post?'POST':'GET',body,at:now});if(post)requests.renameOrder.push({client,seq});
     if(post){const result=namePost?await namePost(body,server,options):null;if(result)return response(result.status,result.body);server.names[body.light]=body.name}
     return response(200,{names:structuredClone(server.names)});
    }
@@ -1614,6 +1614,9 @@ test('a rename that gets no answer ends and the name chosen meanwhile is sent',a
  await typeLampName(app,'Shelf');assert.deepEqual(sent,['Lamp']);
  await app.advance(10000);
  assert.deepEqual(sent,['Lamp','Shelf']);assert.equal(input.value,'Shelf');
+ // The server can tell that the held-up request is the older one.
+ const [first,second]=app.requests.renameOrder;
+ assert.match(first.client,/^[0-9a-f]+$/);assert.equal(second.client,first.client);assert.ok(second.seq>first.seq);
  // Without a newer choice the stored name comes back with a reason.
  await typeLampName(app,'Lamp');await app.advance(10000);
  assert.equal(input.value,'Shelf');assert.equal(app.$('#toast').textContent,'Name not saved');

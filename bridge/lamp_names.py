@@ -76,6 +76,10 @@ def _entry(value):
     return entry or None
 
 
+def _signature(stat):
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
 def _write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = None
@@ -106,6 +110,7 @@ class LampNames:
         self.lock = threading.RLock()
         self.signature = None
         self.lights = {}
+        self.checked = None  # The signature of a file that was found to be a valid store.
 
     # -- reading ----------------------------------------------------------------
     def names(self):
@@ -132,7 +137,7 @@ class LampNames:
             return self.lights
         except OSError:
             return self.lights
-        signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        signature = _signature(stat)
         if signature != self.signature:
             try:
                 self.lights = self._read()
@@ -147,16 +152,18 @@ class LampNames:
 
         A read error (``OSError``) is not an empty file: it propagates.
         """
+        return self._stored() or {}
+
+    def _stored(self):
+        """The entries in the file, or None when it is missing or not a name store."""
         try:
             data = json.loads(self.path.read_text())
-        except FileNotFoundError:
-            return {}
-        except ValueError:
-            return {}
+        except (FileNotFoundError, ValueError):
+            return None
         if (not isinstance(data, dict) or data.get("version") != VERSION
                 or type(data.get("version")) is not int
                 or not isinstance(data.get("lights"), dict)):
-            return {}
+            return None
         lights = {}
         for light, value in data["lights"].items():
             entry = _entry(value)
@@ -166,7 +173,8 @@ class LampNames:
 
     # -- writing ----------------------------------------------------------------
     def ensure_seeded(self):
-        """Store the seed when the file is missing; OSError when it cannot be read or written.
+        """Store the seed without a valid store file; OSError when a file cannot be read or
+        written.
 
         A change of the rooms calls it first, so the role names of an older layout are in
         the store before the layout that drops them replaces it.
@@ -185,23 +193,31 @@ class LampNames:
             pass
 
     def _missing(self):
-        """True without a store file; a file that cannot be checked raises ``OSError``
-        (``Path.exists`` may call it missing, and the seed would replace its names)."""
+        """True without a valid store file, so the seed is still due.
+
+        A path that cannot be checked or read (a directory, a disk error) raises
+        ``OSError``: it may hold names, and nothing says the seed was stored.
+        """
         try:
-            self.path.stat()
+            signature = _signature(self.path.stat())
         except FileNotFoundError:
             return True
+        if signature != self.checked:
+            if self._stored() is None:
+                return True
+            self.checked = signature
         return False
 
-    def set(self, light, name, source, limit):
+    def set(self, light, name, source, limit, current=None):
         """Store ``name`` for ``light``; False when it is already the stored name.
 
-        Any change of the name removes the ``seeded`` marker.
+        Any change of the name removes the ``seeded`` marker. ``current`` is asked under
+        the lock whether the request still counts; a superseded one changes nothing.
         """
         cleaned = self._valid(name, source, limit)
         with self._update() as lights:
             entry = lights.get(light, {})
-            if entry.get("name") == cleaned:
+            if (current is not None and not current()) or entry.get("name") == cleaned:
                 return False
             entry.update(name=cleaned, changed=self.clock(), source=source)
             entry.pop("seeded", None)
@@ -279,6 +295,14 @@ class LampNames:
             entry["pending"] = cleaned
             lights[light] = entry
             self._save(lights)
+
+    def clear_pending(self, light, name):
+        """Forget the ``pending`` write of ``name``: the bridge did not take it."""
+        with self._update() as lights:
+            entry = lights.get(light, {})
+            if entry.get("pending") == name:
+                del entry["pending"]
+                self._save(lights)
 
     def prune(self, valid_lights):
         """Remove the entries of lights outside ``valid_lights``; return their ids."""
