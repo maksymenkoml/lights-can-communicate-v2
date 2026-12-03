@@ -198,15 +198,19 @@ class LampNames:
         A path that cannot be checked or read (a directory, a disk error) raises
         ``OSError``: it may hold names, and nothing says the seed was stored.
         """
-        try:
-            signature = _signature(self.path.stat())
-        except FileNotFoundError:
-            return True
-        if signature != self.checked:
-            if self._stored() is None:
+        with self.lock:
+            try:
+                signature = _signature(self.path.stat())
+            except FileNotFoundError:
                 return True
-            self.checked = signature
-        return False
+            if signature != self.checked:
+                lights = self._stored()
+                if lights is None:
+                    return True
+                # A reader asks this first, so it takes these entries instead of a second read.
+                self.checked = self.signature = signature
+                self.lights = lights
+            return False
 
     def set(self, light, name, source, limit, current=None):
         """Store ``name`` for ``light``; False when it is already the stored name.

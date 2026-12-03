@@ -11,6 +11,7 @@ from lights_can_communicate_v2_core.native_profile import NativeHueProfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from hue_strip_proxy import (  # noqa: E402
     HueStripProxy,
+    NotApplied,
     PinnedHueClient,
     RefusedStatus,
     hue_payload,
@@ -898,6 +899,21 @@ class KeptAliveClientTests(unittest.TestCase):
             ("GET", "/clip/v2/resource/light/" + STRIP_ID, None),
         ])
         self.assertEqual({entry[4] for entry in log}, {"test"})
+
+    def test_only_a_refusal_of_the_first_attempt_means_nothing_was_applied(self):
+        refusals = (FakeResponse(403, {}), FakeResponse(200, {"errors": [{}], "data": []}))
+        for refusal in refusals:
+            for lost in (False, True):
+                with self.subTest(status=refusal.status, lost=lost):
+                    log = []
+                    client, _ = self.client(FakeConnection(log, responses=[refusal]))
+                    if lost:
+                        # The bridge may have taken the write before it closed this one.
+                        client.connection = FakeConnection(
+                            log, failures=[http.client.RemoteDisconnected("no answer")])
+                    with self.assertRaises((OSError, ValueError)) as caught:
+                        client.request("PUT", client.path, {"metadata": {"name": "B"}})
+                    self.assertIs(isinstance(caught.exception, NotApplied), not lost)
 
     def test_a_connection_the_bridge_closed_while_idle_is_replaced_once(self):
         log = []

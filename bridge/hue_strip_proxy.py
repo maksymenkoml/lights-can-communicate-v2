@@ -156,12 +156,14 @@ class PinnedHueClient:
         A new TLS handshake costs far more than the request itself, so the
         connection is reused. A reused connection that the bridge already
         closed fails before any response; only then is the request sent once
-        more on a new connection. Every Hue request here is idempotent.
+        more on a new connection. Every Hue request here is idempotent. The bridge may
+        have taken the first one, so a refusal of the second is not ``NotApplied``.
         """
         if path != self.path and not self._owner_request(method, path, body):
             raise ValueError("Unexpected Hue resource")
         data = None if body is None else json.dumps(body).encode()
         headers = {"Content-Type": "application/json", "hue-application-key": self.key}
+        resent = False
         with self.connection_lock:
             while True:
                 reused = self.connection is not None
@@ -178,15 +180,17 @@ class PinnedHueClient:
                     self._drop()
                     if not reused:
                         raise
+                    resent = True
                 except BaseException:
                     self._drop()
                     raise
         if not 200 <= status < 300:
-            refused = 400 <= status < 500
+            refused = 400 <= status < 500 and not resent
             raise (RefusedStatus if refused else OSError)(f"Native Hue answered HTTP {status}")
         result = json.loads(raw)
         if result.get("errors"):
-            raise _errors(result, "Native Hue rejected the selected strip command")
+            message = "Native Hue rejected the selected strip command"
+            raise ValueError(message) if resent else _errors(result, message)
         return result
 
     def _owner_request(self, method, path, body):

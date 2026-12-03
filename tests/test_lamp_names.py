@@ -134,6 +134,15 @@ class LampNamesTests(unittest.TestCase):
         names.ensure_seeded()
         self.assertEqual(self.store().names(), {"govee-left": "Desk left"})
 
+    def test_a_reader_reads_a_changed_file_once(self):
+        names = self.store(seed=dict)
+        names.names()
+        self.store().set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        with mock.patch.object(names, "_stored", wraps=names._stored) as stored:
+            self.assertEqual(names.names(), {"govee-left": "Desk"})
+            names.entry("govee-left")
+        self.assertEqual(stored.call_count, 1)
+
     def test_a_superseded_request_changes_nothing(self):
         names = self.store()
         names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
