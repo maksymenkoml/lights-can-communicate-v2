@@ -165,8 +165,9 @@ function migratedDepth(row,furniture,screen){
  }
  return 30;
 }
+const ROLE_ROWS=['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'];
 function canonical(layout){
- // What the server answers: version 9. An older layout gets the desk as a piece, the monitor
+ // What the server answers: version 10, whose role rows carry no name. An older layout gets the desk as a piece, the monitor
  // on it, the depths of the server's migration, and the default seat; both configurations'
  // zones and fade switches are always present.
  const result=structuredClone(layout);
@@ -186,9 +187,9 @@ function canonical(layout){
   }
   for(const row of result.devices)row.positionCm.depth=migratedDepth(row,result.furniture,result.screen);
  }else if(result.screen&&!result.seat)result.seat={x:result.screen.positionCm.x,depth:130,height:115};
- result.version=9;
+ result.version=10;
  result.syncZone??=null;result.sceneZone??=null;result.syncFalloff??=true;result.sceneFalloff??=false;
- for(const row of result.devices){if(row.enabled!==false)delete row.enabled;if(row.syncRole!=='own')delete row.syncRole;row.orientation??='horizontal';row.sceneScale??=row.scale;}
+ for(const row of result.devices){if(ROLE_ROWS.includes(row.id))delete row.name;if(row.enabled!==false)delete row.enabled;if(row.syncRole!=='own')delete row.syncRole;row.orientation??='horizontal';row.sceneScale??=row.scale;}
  return result;
 }
 const discovered=(overrides={})=>({id:'device-'+'a'.repeat(32),provider:'govee',name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,supported:true,online:true,selectable:true,ambiguous:false,layout_id:null,height_cm:136,width_cm:null,...overrides});
@@ -346,13 +347,13 @@ test('a chosen monitor dims its strip like any lamp; a chosen strip keeps the mo
  assert.deepEqual({...opacity()},{monitor:1,strip:1,play:0.22});
 });
 
-test('edits autosave once after 300 ms with If-Match and version 9, undo saves too',async()=>{
+test('edits autosave once after 300 ms with If-Match and version 10, undo saves too',async()=>{
  const app=await harness();
  app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'ArrowRight');
  assert.equal(app.$('#draft-status').dataset.state,'pending');
  await app.advance(299);assert.equal(app.posts.length,0);
  await app.advance(1);assert.equal(app.posts.length,1);
- assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,9);
+ assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,10);
  assert.equal(app.posts[0].body.monitorInches,undefined);
  assert.deepEqual(app.posts[0].body.screen,{positionCm:{x:100,height:110,depth:15},inches:32,on:'piece-00000001'});
  assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:75,height:40,depth:20});
@@ -410,12 +411,12 @@ function depthRoom(){
  return layout;
 }
 
-test('version 9 keeps depth through a round trip',async()=>{
+test('the current version keeps depth through a round trip',async()=>{
  const layout=depthRoom();
  const app=await harness({layout});await app.advance(1000);
  assert.equal(app.posts.length,0,'loading saves nothing');
  const packed=json(app,'pack()');
- assert.equal(packed.version,9);
+ assert.equal(packed.version,10);
  assert.equal(packed.devices.find(r=>r.id==='play-left').positionCm.depth,25);
  assert.deepEqual(packed.seat,{x:130,depth:150,height:120});
  assert.deepEqual(packed,layout);
@@ -1367,22 +1368,35 @@ test('Blink asks the server once and explains a refusal; Off is saved for role l
  assert.equal(json(app,'syncProjection(lamps.find(l=>l.id==="play-left"))').length,0,'an Off lamp takes no screen colour');
 });
 
-test('a desk lamp name is saved only once the owner renames it, and survives a reload',async()=>{
+test('a layout is saved as version 10 and role rows carry no name',async()=>{
  const app=await harness();
  await app.advance(300);
- assert.equal(app.run('pack().devices.find(r=>r.id==="govee-left").name'),undefined,'built-in names are not stored');
+ assert.equal(app.run('pack().version'),10);
+ assert.equal(app.run('pack().devices.some(r=>"name" in r&&["govee-left","govee-right","hue-monitor","play-left","play-center","play-right"].includes(r.id))'),false,'built-in names are not stored');
+ // Renaming a role lamp changes the page only: the name store, not the layout, keeps it.
  app.run('renameLamp("govee-left","  Left tower ")');await app.advance(300);
- assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='govee-left').name,'Left tower');
- app.run('renameLamp("'+discovered().id+'","x")');
- const reloaded=await harness({layout:app.posts.at(-1).body});
- assert.equal(reloaded.run('lamps.find(l=>l.id==="govee-left").name'),'Left tower');
- assert.equal(reloaded.run('pack().devices.find(r=>r.id==="govee-left").name'),'Left tower');
- // Govee names keep up to 35 characters; Hue names stop at the bridge's 32.
- const long=saved();long.devices[0].name='G'.repeat(35);long.devices[3].name='H'.repeat(32);
- const limits=await harness({layout:long});
- assert.equal(limits.run('pack().devices.find(r=>r.id==="govee-left").name'),'G'.repeat(35));
- limits.run('renameLamp("play-left","'+'P'.repeat(40)+'")');
- assert.equal(limits.run('lamps.find(l=>l.id==="play-left").name'),'P'.repeat(32));
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").name'),'Left tower');
+ for(const post of app.posts)assert.equal(post.body.devices.some(r=>['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'].includes(r.id)&&'name' in r),false,'no saved role row has a name');
+ // Other rows keep their names in the layout.
+ const remote=saved();remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
+ const kept=await harness({layout:remote});
+ assert.equal(kept.run('pack().devices.find(r=>r.id==="'+discovered().id+'").name'),'Third <lamp>');
+});
+
+test('a version 9 layout with role names still opens, and its role names are not read',async()=>{
+ const layout=canonical(saved());
+ layout.version=9;
+ layout.devices.find(r=>r.id==='govee-left').name='Left tower';
+ layout.devices.find(r=>r.id==='play-left').name='P'.repeat(32);
+ const app=await harness({layout});await app.advance(1000);
+ assert.equal(app.posts.length,0,'loading saves nothing');
+ assert.equal(app.run('lamps.filter(l=>["govee-left","play-left"].includes(l.id)).length'),2,'the role lamps open');
+ assert.notEqual(app.run('lamps.find(l=>l.id==="govee-left").name'),'Left tower','a role name of an older file is not read');
+ assert.notEqual(app.run('lamps.find(l=>l.id==="play-left").name'),'P'.repeat(32));
+ const packed=json(app,'pack()');
+ assert.equal(packed.version,10);
+ assert.equal(packed.devices.some(r=>'name' in r&&['govee-left','play-left'].includes(r.id)),false);
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").d'),layout.devices.find(r=>r.id==='govee-left').positionCm.depth,'depth survives');
 });
 
 test('a stale save merges the second configuration field by field',async()=>{
@@ -1421,7 +1435,7 @@ test('version 8 keeps the desk id and place; a room with only lamps or a hanging
  app.run('applyModel(fromLayout('+JSON.stringify(layout)+'));environment.width=150');
  const packed=json(app,'pack()');
  assert.deepEqual(packed.furniture,[{id:'piece-12345678',kind:'desk',x:100,width:150,height:75,depth:0,deep:70}]);
- assert.deepEqual([packed.version,packed.screen.on],[9,'piece-12345678']);
+ assert.deepEqual([packed.version,packed.screen.on],[10,'piece-12345678']);
  // Lamps only: no desk, no display.
  const bare={...structuredClone(layout),furniture:[]};delete bare.screen;
  const empty=json(app,'fromLayout('+JSON.stringify(bare)+').environment');

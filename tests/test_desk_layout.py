@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from desk_layout import (  # noqa: E402
     LAYOUT_VERSION,
     MIGRATED_DESK,
+    ROLES,
     SEAT_DEFAULT,
     LayoutStore,
     layout_event,
@@ -77,46 +78,92 @@ def named(**names):
     return data
 
 
+def version_nine(**names):
+    """The stored version 9 file of a layout: depths, a seat and role names."""
+    data = validate_layout(version_seven())
+    data["version"] = 9
+    for row in data["devices"]:
+        if row["id"] in names:
+            row["name"] = names[row["id"]]
+    return data
+
+
 class LayoutTests(unittest.TestCase):
-    def test_role_rows_accept_an_optional_stripped_name(self):
+    def test_version_10_is_written_without_role_names(self):
+        with TemporaryDirectory(prefix="tmp_layout_v10_") as folder:
+            path = Path(folder) / "layout.json"
+            store = LayoutStore(path)
+            store.save(validate_layout(version_seven()))
+            self.assertEqual(json.loads(path.read_text())["version"], 10)
+            self.assertEqual(LAYOUT_VERSION, 10)
+            stored = json.loads(path.read_text())
+            self.assertTrue(all("name" not in row for row in stored["devices"]))
+
+    def test_a_version_10_role_name_is_refused(self):
+        for name in ("Desk left", None, ""):
+            data = validate_layout(version_seven())
+            data["devices"][0]["name"] = name
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                validate_layout(data)
+
+    def test_an_older_role_name_is_ignored_by_normalization(self):
         result = validate_layout(named(**{"govee-left": "  Desk left  ", "play-center": "C" * 32,
-                                          "govee-right": "R" * 35}))
-        rows = {row["id"]: row for row in result["devices"]}
-        self.assertEqual(rows["govee-left"]["name"], "Desk left")
-        self.assertEqual(rows["play-center"]["name"], "C" * 32)
-        self.assertEqual(rows["govee-right"]["name"], "R" * 35)
-        # Missing or null means no owner name, and nothing is stored.
-        self.assertNotIn("name", rows["hue-monitor"])
-        result = validate_layout(named(**{"hue-monitor": None}))
+                                          "govee-right": 5, "hue-monitor": None}))
         self.assertTrue(all("name" not in row for row in result["devices"]))
         self.assertEqual(result["version"], LAYOUT_VERSION)
 
-    def test_role_names_are_bounded_printable_text(self):
-        for role, name in (("govee-left", ""), ("govee-left", "   "), ("govee-left", "x" * 36),
-                           ("hue-monitor", "x" * 33), ("play-left", "x" * 33),
-                           ("govee-left", "tab\there"), ("govee-left", "line\nbreak"),
-                           ("govee-left", "bell\x07"), ("govee-left", "nul\x00"),
-                           ("govee-left", "zero\u200bwidth"), ("govee-left", 5),
-                           ("govee-left", ["x"])):
-            with self.assertRaises(ValueError, msg=repr((role, name))):
-                validate_layout(named(**{role: name}))
-        # A padded name is measured after stripping.
-        validate_layout(named(**{"hue-monitor": " " + "x" * 32 + " "}))
+    def test_a_version_9_file_still_loads_and_yields_its_role_names(self):
+        with TemporaryDirectory(prefix="tmp_layout_v9_") as folder:
+            path = Path(folder) / "layout.json"
+            old = version_nine(**{"govee-left": "Desk left"})
+            path.write_text(json.dumps(old))
+            store = LayoutStore(path)
+            self.assertEqual(store.snapshot()["version"], LAYOUT_VERSION)
+            self.assertTrue(all("name" not in row for row in store.snapshot()["devices"]))
+            self.assertEqual(store.legacy_role_names(), {"govee-left": "Desk left"})
+            # The file is read as it is on disk, not from the normalized snapshot.
+            store.save(store.snapshot())
+            self.assertEqual(store.legacy_role_names(), {})
 
-    def test_store_names_maps_adapter_roles_to_owner_names(self):
+    def test_legacy_role_names_follow_the_old_name_rules(self):
+        valid = {"govee-left": "  Desk left  ", "play-center": "C" * 32,
+                 "govee-right": "R" * 35, "hue-monitor": " " + "x" * 32 + " "}
+        invalid = {"play-left": "x" * 33, "play-right": "tab\there"}
+        with TemporaryDirectory(prefix="tmp_layout_legacy_") as folder:
+            path = Path(folder) / "layout.json"
+            store = LayoutStore(path)
+            self.assertEqual(store.legacy_role_names(), {})
+            path.write_text(json.dumps(version_nine(**valid, **invalid)))
+            self.assertEqual(store.legacy_role_names(),
+                             {"govee-left": "Desk left", "play-center": "C" * 32,
+                              "govee-right": "R" * 35, "hue-monitor": "x" * 32})
+            for role, name in (("govee-left", ""), ("govee-left", "   "), ("govee-left", "x" * 36),
+                               ("govee-left", "line\nbreak"), ("govee-left", "bell\x07"),
+                               ("govee-left", "nul\x00"), ("govee-left", "zero\u200bwidth"),
+                               ("govee-left", 5), ("govee-left", ["x"]), ("govee-left", None)):
+                path.write_text(json.dumps(version_nine(**{role: name})))
+                with self.subTest(name=name):
+                    self.assertEqual(store.legacy_role_names(), {})
+            path.write_text("{broken")
+            self.assertEqual(store.legacy_role_names(), {})
+            # Only role rows count, and a version 10 file carries none.
+            data = version_nine(**{"govee-left": "Desk left"})
+            data["devices"].append({"id": "virtual-abc", "scale": 50, "shape": "bar",
+                                    "positionCm": {"x": 50, "height": 40, "depth": 30},
+                                    "name": "Virtual"})
+            path.write_text(json.dumps(data))
+            self.assertEqual(store.legacy_role_names(), {"govee-left": "Desk left"})
+            data["version"] = 10
+            path.write_text(json.dumps(data))
+            self.assertEqual(store.legacy_role_names(), {})
+
+    def test_store_names_are_empty_because_normalization_drops_role_names(self):
         with TemporaryDirectory(prefix="tmp_layout_names_") as folder:
-            store = LayoutStore(Path(folder) / "layout.json")
+            path = Path(folder) / "layout.json"
+            store = LayoutStore(path)
             self.assertEqual(store.names(), {})
-            store.save(layout())
+            path.write_text(json.dumps(version_nine(**{"govee-left": "Desk left"})))
             self.assertEqual(store.names(), {})
-            store.save(named(**{"govee-left": "Desk left", "hue-monitor": "Monitor bar",
-                                "play-right": "Right Play"}))
-            self.assertEqual(store.names(), {"govee-left": "Desk left",
-                                             "hue-monitor": "Monitor bar",
-                                             "play-right": "Right Play"})
-            self.assertNotEqual(store.revision(), LayoutStore.digest(validate_layout(layout())))
-            store.save(named(**{"govee-left": "Floor lamp"}))
-            self.assertEqual(store.names(), {"govee-left": "Floor lamp"})
 
     def test_names_of_unbound_rows_keep_their_rules(self):
         data = layout()
@@ -444,7 +491,7 @@ class LayoutTests(unittest.TestCase):
             data["version"] = version
             with self.subTest(version=version):
                 self.assertEqual(validate_layout(data)["version"], LAYOUT_VERSION)
-        for version in (2, 10, "4", 4.0, True, None):
+        for version in (2, 11, "4", 4.0, True, None):
             data = layout()
             data["version"] = version
             with self.subTest(version=version), self.assertRaises(ValueError):
@@ -472,7 +519,7 @@ class LayoutTests(unittest.TestCase):
             path.write_text("{broken")
             self.assertEqual(reader.snapshot(), previous)
 
-    def test_version_nine_round_trips_depth(self):
+    def test_current_version_round_trips_depth(self):
         data = validate_layout(version_seven())
         data["devices"][3]["positionCm"] = {"x": 35, "height": 85, "depth": 25}
         data["furniture"][0].update(depth=0, deep=70)
@@ -480,7 +527,7 @@ class LayoutTests(unittest.TestCase):
         data["devices"][2]["positionCm"]["depth"] = 15
         data["seat"] = {"x": 100, "depth": 140, "height": 120}
         result = validate_layout(copy.deepcopy(data))
-        self.assertEqual(result["version"], 9)
+        self.assertEqual(result["version"], 10)
         self.assertEqual(result["devices"][3]["positionCm"], {"x": 35, "height": 85, "depth": 25})
         self.assertEqual(result["furniture"][0]["depth"], 0)
         self.assertEqual(result["seat"], {"x": 100, "depth": 140, "height": 120})
@@ -496,7 +543,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_an_older_layout_gets_realistic_depths(self):
         result = validate_layout(version_seven())
-        self.assertEqual(result["version"], 9)
+        self.assertEqual(result["version"], 10)
         rows = {row["id"]: row["positionCm"] for row in result["devices"]}
         for key in ("play-left", "play-center", "play-right"):
             self.assertEqual(rows[key]["depth"], 20, key)
@@ -638,7 +685,7 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_layout(old)
 
-    def test_a_realistic_multi_room_v8_file_round_trips_into_v9(self):
+    def test_a_realistic_multi_room_v8_file_round_trips_into_the_current_version(self):
         def room(name):
             return {"version": 8, "gridStepCm": 5, "room": name, "furniture": [],
                     "devices": []}
@@ -679,7 +726,7 @@ class LayoutTests(unittest.TestCase):
         ]
         for old in (office, bedroom, lounge):
             migrated = validate_layout(copy.deepcopy(old))
-            self.assertEqual(migrated["version"], 9, old["room"])
+            self.assertEqual(migrated["version"], 10, old["room"])
             self.assertEqual(validate_layout(copy.deepcopy(migrated)), migrated, "idempotent")
             # Everything but depth and the seat is what the version 8 file said.
             self.assertEqual(validate_layout(version_eight(migrated)), migrated)
@@ -693,8 +740,12 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in migrated["devices"]],
                              [row["id"] for row in old["devices"]])
             for row, kept in zip(migrated["devices"], old["devices"]):
-                for key in set(kept) - {"positionCm"}:
+                # A role row's name is left to the name store.
+                dropped = {"positionCm", "name"} if row["id"] in ROLES else {"positionCm"}
+                for key in set(kept) - dropped:
                     self.assertEqual(row[key], kept[key], (row["id"], key))
+                if row["id"] in ROLES:
+                    self.assertNotIn("name", row)
                 self.assertEqual({k: row["positionCm"][k] for k in ("x", "height")},
                                  kept["positionCm"])
         self.assertEqual(validate_layout(office)["devices"][0]["calibration"],

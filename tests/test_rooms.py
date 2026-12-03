@@ -18,9 +18,12 @@ SECOND = "room-0a1b2c3d"
 ROLES = ("govee-left", "govee-right", "hue-monitor", "play-left", "play-center", "play-right")
 
 
-def current(name="Office", rows=None, **changes):
-    """A version seven layout with the six migrated rows (or only ``rows``)."""
+def current(name="Office", rows=None, version=None, **changes):
+    """A current layout with the six migrated rows (or only ``rows``). A ``version`` of 9
+    stands for a stored file from before the name store: its role rows may carry names."""
     data = validate_layout(layout())
+    if version is not None:
+        data["version"] = version
     data["room"] = name
     if rows is not None:
         data["devices"] = [row for row in data["devices"] if row["id"] in rows]
@@ -39,7 +42,7 @@ class RoomsTests(unittest.TestCase):
         """Office holds every light except play-right, which is in the bedroom."""
         (self.state / "rooms").mkdir(exist_ok=True)
         office = current("Office", rows=[role for role in ROLES if role != "play-right"])
-        bedroom = current("Bedroom", rows=["play-right"],
+        bedroom = current("Bedroom", rows=["play-right"], version=9,
                           **{"play-right": {"scale": 40, "sceneScale": 30, "name": "Bed"}})
         (self.state / "rooms" / (FIRST_ROOM + ".json")).write_text(json.dumps(office))
         (self.state / "rooms" / (SECOND + ".json")).write_text(json.dumps(bedroom))
@@ -49,7 +52,7 @@ class RoomsTests(unittest.TestCase):
         return Rooms(self.state)
 
     def test_the_single_layout_is_the_first_room_with_every_light_and_sync(self):
-        data = current(**{"govee-left": {"sceneScale": 40, "name": "Left"}})
+        data = current(version=9, **{"govee-left": {"sceneScale": 40, "name": "Left"}})
         (self.state / "desk-layout.json").write_text(json.dumps(data))
         rooms, single = Rooms(self.state), LayoutStore(self.state / "desk-layout.json")
         self.assertEqual(rooms.index(), {"version": 1, "rooms": [FIRST_ROOM], "lights": {},
@@ -60,7 +63,8 @@ class RoomsTests(unittest.TestCase):
             self.assertEqual(rooms.enabled(role), single.enabled(role))
             self.assertEqual(rooms.present(role), single.present(role))
             self.assertEqual(rooms.calibration(role), single.calibration(role))
-        self.assertEqual(rooms.names(), single.names())
+        self.assertEqual(rooms.legacy_role_names(), single.legacy_role_names())
+        self.assertEqual(rooms.legacy_role_names(), {"govee-left": "Left"})
         self.assertEqual(rooms.scene_fade(), single.scene_fade())
         self.assertEqual(rooms.sync_off_roles(), single.sync_off_roles())
         self.assertEqual(rooms.sync_profile(), single.sync_profile())
@@ -97,9 +101,28 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(rooms.room_of("play-right"), SECOND)
         self.assertEqual(rooms.room_of("govee-left"), FIRST_ROOM)  # not recorded: first room
         self.assertEqual(rooms.scene_scale("play-right", 1), 0.3)
-        self.assertEqual(rooms.names()["play-right"], "Bed")
+        self.assertEqual(rooms.legacy_role_names()["play-right"], "Bed")
         self.assertTrue(rooms.present("play-right"))
         self.assertEqual(rooms.layout_for("play-right")["room"], "Bedroom")
+
+    def test_rooms_legacy_role_names_keep_each_lights_room(self):
+        rooms = self.two_rooms()
+        office = current("Office", version=9, rows=[r for r in ROLES if r != "play-right"],
+                         **{"govee-left": {"name": "Desk left"},
+                            "play-left": {"name": "Left Play"}})
+        # The office file also names play-right, a light of the bedroom: it does not count.
+        office["devices"].append({**current(rows=["play-right"])["devices"][0],
+                                  "name": "Stray"})
+        (self.state / "rooms" / (FIRST_ROOM + ".json")).write_text(json.dumps(office))
+        self.assertEqual(rooms.legacy_role_names(),
+                         {"govee-left": "Desk left", "play-left": "Left Play",
+                          "play-right": "Bed"})
+        # Names are read from the raw files; a saved room (version 10) has none.
+        rooms.save(SECOND, current("Bedroom", rows=["play-right"]))
+        self.assertEqual(rooms.legacy_role_names(),
+                         {"govee-left": "Desk left", "play-left": "Left Play"})
+        # The normalized layouts carry no role name at all.
+        self.assertEqual(rooms.names(), {})
 
     def test_sync_drives_only_the_lights_of_the_sync_room(self):
         rooms = self.two_rooms()
@@ -120,10 +143,11 @@ class RoomsTests(unittest.TestCase):
 
     def test_a_row_outside_the_lights_room_is_ignored(self):
         rooms = self.two_rooms()
-        stray = current("Office", **{"play-right": {"sceneScale": 90, "name": "Stray"}})
+        stray = current("Office", version=9,
+                        **{"play-right": {"sceneScale": 90, "name": "Stray"}})
         (self.state / "rooms" / (FIRST_ROOM + ".json")).write_text(json.dumps(stray))
         self.assertEqual(rooms.scene_scale("play-right", 1), 0.3)
-        self.assertEqual(rooms.names()["play-right"], "Bed")
+        self.assertEqual(rooms.legacy_role_names()["play-right"], "Bed")
         self.assertFalse(rooms.enabled("play-right"))
         self.assertNotIn("play-right", rooms.sync_profile()["enabled_roles"])
         self.assertNotIn("play-right", rooms.sync_profile()["lights"])
@@ -240,7 +264,7 @@ class RoomManagementTests(unittest.TestCase):
         # A new room is empty: no furniture, no display, no rows.
         layout = self.rooms.store(room).snapshot()
         self.assertEqual((layout["room"], layout["version"], layout["furniture"],
-                          layout["devices"]), ("Bedroom", 9, [], []))
+                          layout["devices"]), ("Bedroom", 10, [], []))
         self.assertNotIn("screen", layout)
         self.assertEqual(self.rooms.index()["sync"], FIRST_ROOM)
         for name in ("", "   ", "x" * 41, 5):

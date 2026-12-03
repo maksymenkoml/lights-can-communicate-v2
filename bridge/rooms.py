@@ -317,6 +317,18 @@ class Rooms:
                     result[light] = name
         return result
 
+    def legacy_role_names(self):
+        """The role names that files from before layout version 10 store, merged over the
+        rooms like ``names``: each light keeps the name of its own room."""
+        result = {}
+        index = self._index()
+        for room in index["rooms"]:
+            store = self.store(room)
+            for light, name in (store.legacy_role_names() if store is not None else {}).items():
+                if self.room_of(light, index) == room:
+                    result[light] = name
+        return result
+
     def present(self, role, fallback=True):
         """Scene membership, from the light's own room."""
         store = self._room_store(role)

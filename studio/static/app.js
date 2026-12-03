@@ -125,8 +125,10 @@ const calibrated=c=>!!c&&Object.keys(CALIBRATION).some(k=>c[k]);
 // edge) and a size front to back (deep), and a room with a screen has the seat, the
 // owner's eye (not drawn: it follows the screen). Version 8 lists the room's furniture and the screen stands on one piece.
 // Older files had one desk at the room axis and a monitor on it; all of them read as
-// version 9, with the depths the server gives them (bridge/desk_layout.py).
-const LAYOUT_VERSION=9,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
+// the current version, with the depths the server gives them (bridge/desk_layout.py).
+// Version 10 leaves the owner names of the role lamps to the name store: role rows carry
+// no name, and the name of an older file's role row is not read.
+const LAYOUT_VERSION=10,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
 const ROOM_DEPTH=300,SEAT_HEIGHT=[80,200],SEAT_DEFAULT={depth:130,height:115};
 const DEPTH_DEFAULTS={onPiece:20,free:30,screenOnPiece:15};
 // The front-to-back size of a piece: its range, and the size of a piece from before version 9.
@@ -151,11 +153,14 @@ function defaultRowDepth(row,furniture,screenDepth){
  if(row.id===MONITOR&&screenDepth!==undefined)return screenDepth;
  return placedDepth(rowShape(row),{x:row.positionCm.x,h:row.positionCm.height},furniture);
 }
-// A layout of any version as version 9. An older one gets the depths the server would give it.
+// A layout of any version as the current one. An older one gets the depths the server would
+// give it, and its role rows lose their names.
 function currentLayout(data){
- if(!data||typeof data!=='object'||![3,4,5,6,7,8,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
+ if(!data||typeof data!=='object'||![3,4,5,6,7,8,9,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
  const result=clone(data);
  if(data.version===LAYOUT_VERSION)return Array.isArray(data.furniture)?result:null;
+ for(const row of result.devices)if(row&&typeof row==='object'&&isRole(row.id))delete row.name;
+ if(data.version===9){result.version=LAYOUT_VERSION;return Array.isArray(data.furniture)?result:null}
  if(data.version<8){
   if(!data.desk||typeof data.desk!=='object')return null;
   // Before version 7 the screen was monitorInches and the monitor row's position.
@@ -212,7 +217,6 @@ function fromLayout(source){
   lamp.h=lamp.form==='floor'?height-FLOOR_ANCHOR:height;
   lamp.d=finite(row.positionCm.depth,0,ROOM_DEPTH,DEPTH_DEFAULTS.free);
   lamp.scale=Math.round(finite(row.scale,0,100,lamp.scale));
-  if(isRole(row.id)&&typeof row.name==='string'&&row.name.trim()){lamp.name=row.name.trim().slice(0,nameLimit(row.id));lamp.named=true}
   // The correction without Sync is the lamp's own value; a row without it starts from the Sync one.
   lamp.sceneScale=Math.round(finite(row.sceneScale,0,100,lamp.scale));
   lamp.calibration=calibrationOf(row.calibration);
@@ -248,7 +252,7 @@ function pack(m={room,environment,lamps}){
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
   devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
-   ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),...(isRole(l.id)&&l.named?{name:l.name}:{}),
+   ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
 
