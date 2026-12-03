@@ -30,6 +30,7 @@ from hue_bridge_pairing import (  # noqa: E402
     OtherBridge,
 )
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
+from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
 from rooms import RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
@@ -539,6 +540,13 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         seen = owner.get("last_seen")
         return authority, seen if _number(seen, 0, math.inf) else None
     rooms = Rooms(state_dir)
+    # The core name store takes the names an older layout holds at its first read, which
+    # must come before anything saves a layout: a save rewrites it without them.
+    lamp_names = LampNames(state_dir / "lamp-names.json", seed=rooms.legacy_role_names)
+    try:
+        lamp_names.names()
+    except OSError as error:
+        print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
 
     def registry_lights(provider=None):
         """The ids of the connected lights (the light registry), of ``provider`` only
@@ -1003,6 +1011,11 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, store.response())
             if path == "/api/rooms":
                 return self.respond(200, rooms_payload())
+            if path == "/api/names":
+                try:
+                    return self.respond(200, {"names": lamp_names.names()})
+                except OSError:
+                    return self.respond(503, {"error": "names unavailable"})
             if path == "/api/discovery":
                 return self.respond(200, discovery())
             if path == "/api/live":
@@ -1022,7 +1035,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path not in ("/api/layout", "/api/identify", "/api/power", *CALIBRATION_ROUTES,
+            if path not in ("/api/layout", "/api/identify", "/api/power", "/api/names",
+                            *CALIBRATION_ROUTES,
                             *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *BRIDGE_ROUTES,
                             *LIGHT_ROUTES, *ROOM_ROUTES, *HOMEBRIDGE_ROUTES,
                             *APPLE_HOME_ROUTES):
@@ -1037,6 +1051,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.identify()
             if path == "/api/power":
                 return self.power()
+            if path == "/api/names":
+                return self.rename()
             if path in CALIBRATION_ROUTES:
                 return self.calibrate(CALIBRATION_ROUTES[path])
             if path in SYNC_BOX_ROUTES:
@@ -1148,6 +1164,34 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid power request"})
             return self.respond(*switch(data["lamp"], data["on"]))
+
+        def rename(self):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 1024:
+                    return self.respond(413, {"error": "name payload too large"})
+                data = json.loads(self.rfile.read(size))
+                if (not isinstance(data, dict) or set(data) != {"light", "name"}
+                        or not isinstance(data["light"], str)
+                        or not isinstance(data["name"], str)):
+                    raise ValueError("Expected a light and a name")
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid name request"})
+            light = data["light"]
+            # Only an enrolled light has a name here; a drawn lamp's name is a layout edit.
+            hue, govee = registry_lights("hue"), registry_lights("govee")
+            if hue is None or govee is None:
+                return self.respond(503, {"error": "names unavailable"})
+            if light not in hue and light not in govee:
+                return self.respond(404, {"error": "unknown light"})
+            try:
+                lamp_names.set(light, data["name"], "studio",
+                               HUE_LIMIT if light in hue else GOVEE_LIMIT)
+                return self.respond(200, {"names": lamp_names.names()})
+            except ValueError:
+                return self.respond(400, {"error": "invalid lamp name"})
+            except OSError:
+                return self.respond(503, {"error": "names unavailable"})
 
         def lights(self, route):
             try:

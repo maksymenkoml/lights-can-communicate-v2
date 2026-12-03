@@ -61,8 +61,35 @@ const isRole=id=>Object.hasOwn(ROLES,id);
 let enrolled=new Map();
 const connected=l=>isRole(l.id)||enrolled.has(l.id);
 const goveeLight=id=>/^govee-/.test(id)||enrolled.get(id)?.provider==='govee';
-// Hue lights take names of up to 32 characters; Govee and layout-only names up to 35.
-const nameLimit=id=>isRole(id)&&!id.startsWith('govee-')?32:35;
+// The core name store keeps one name per enrolled lamp (Hue up to 32 characters, Govee up
+// to 64); a drawn lamp's name belongs to the layout (up to 35).
+const nameLimit=id=>virtualDevice(id)?35:goveeLight(id)?64:32;
+// A lamp's name can be changed while the core drives it, and a drawn lamp's always.
+const nameEditable=l=>virtualDevice(l.id)||linkable(l.id)&&!l.unbound;
+let storeNames={};
+// A lamp shows its name from the store when it has one, else its own: the six lamps'
+// built-in names and a discovered lamp's name from its row. The row's own name stays
+// what the layout saves (rowName), so a followed or typed name never changes a layout.
+function showNames(){
+ let changed=false;
+ for(const l of lamps){
+  const name=virtualDevice(l.id)?undefined:storeNames[l.id];
+  if(name!==undefined&&name!==l.name){l.rowName??=l.name;l.name=name;changed=true}
+ }
+ return changed;
+}
+function takeNames(names){
+ const next={};
+ for(const [id,name] of Object.entries(names??{}))if((isRole(id)||realDevice(id))&&typeof name==='string'&&name)next[id]=name;
+ storeNames=next;
+ if(showNames()&&!drag){render();paintPanel()}
+}
+async function refreshNames(){
+ try{
+  const r=await fetch('/api/names',{cache:'no-store'});if(!r.ok)return;
+  const b=await r.json();if(b&&typeof b.names==='object'&&b.names&&!Array.isArray(b.names))takeNames(b.names);
+ }catch{}
+}
 // The drawing form: the monitor strip wraps the monitor; other strips draw as bars.
 const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:'bar';
 // The lamp that wraps the monitor: the Monitor Strip, or in a room without it the first
@@ -253,7 +280,7 @@ function pack(m={room,environment,lamps}){
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
   devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
    ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
-   ...(realDevice(l.id)?{shape:l.shape,name:l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
+   ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
 
 let room,environment,lamps;
@@ -1519,7 +1546,7 @@ function syncScreen(){
  }
  if(w)environment.screen={x:w.x,h:w.h,d:w.d};
 }
-function render(){syncScreen();renderScene();renderInspector();renderList();renderHistory()}
+function render(){showNames();syncScreen();renderScene();renderInspector();renderList();renderHistory()}
 function renderInspector(){if(menuOpen&&!lamps.some(l=>l.id===selected)&&!(furnitureId(selected)&&present(selected)))closeObjectMenu()}
 function paintTitle(){
  const node=$('#room-name');if(node&&node.textContent!==room)node.textContent=room;
@@ -1838,7 +1865,7 @@ function paintPower(){
 }
 function cardMenu(l){
  if(connectPrompt===l.id)return connectPromptHtml(l);
- const b=lampBlocker(l),editable=virtualDevice(l.id)||isRole(l.id);
+ const b=lampBlocker(l),editable=nameEditable(l);
  // The card closes from its corner as well as from the lamp's chip.
  return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(l.name)+'" aria-label="Lamp name" maxlength="'+nameLimit(l.id)+'"'+(editable?'':' readonly')+'>'
   +'<div class="card-sub">'+esc(lampInfo(l))+'</div>'
@@ -1898,12 +1925,38 @@ function openObjectMenu(anchor){
  if(l&&name&&!name.readOnly){name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();renameLamp(l.id,name.value);name.blur()}else if(e.key==='Escape'){name.value=l.name;closeObjectMenu()}});name.addEventListener('change',()=>renameLamp(l.id,name.value))}
 }
 function refreshCard(){requestAnimationFrame(()=>{closeObjectMenu();const b=$('#stage').querySelector('[data-chip-action="more"]');if(b)openObjectMenu(b)})}
-// Layout-only drawings and the six desk lamps carry a stored name (a desk lamp's name also
-// renames it in the Hue app and HomeKit); discovered lamps keep their canonical name.
+// A drawn lamp's name is a layout edit with undo. An enrolled lamp's name goes to the core
+// name store, which Apple Home, the Hue apps and this page share; it is not an undo step.
+// A refusal puts the previous name back in the field and says why.
 function renameLamp(id,value){
- const l=lamps.find(l=>l.id===id),v=String(value).trim().slice(0,l?nameLimit(l.id):0);if(!l||!(virtualDevice(l.id)||isRole(l.id))||!v||v===l.name)return;
- const before=snapshot();l.name=v;if(isRole(l.id))l.named=true;recordChange(before);renderScene();renderList();renderHistory();
- placeOpenMenu();
+ const l=lamps.find(l=>l.id===id);if(!l||!nameEditable(l))return;
+ const v=String(value).trim();
+ if(virtualDevice(id)){
+  const name=v.slice(0,nameLimit(id));if(!name||name===l.name)return;
+  const before=snapshot();l.name=name;recordChange(before);renderScene();renderList();renderHistory();
+  placeOpenMenu();return;
+ }
+ return renameEnrolled(l,v);
+}
+function restoreName(l,why){
+ const field=menuOpen&&selected===l.id?$('#object-menu')?.querySelector('.card-name'):null;
+ if(field)field.value=l.name;
+ if(why)tell(why);
+}
+const namesSending=new Map();
+async function renameEnrolled(l,v){
+ if(!v||v===l.name){restoreName(l);return}
+ if([...v].length>nameLimit(l.id)){restoreName(l,'Name is too long');return}
+ // Enter and the field's change event both ask: one request per name.
+ if(namesSending.get(l.id)===v)return;
+ namesSending.set(l.id,v);
+ let status=0,body={};
+ try{const r=await fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name:v})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
+ namesSending.delete(l.id);
+ if(status===200&&body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)){
+  takeNames(body.names);restoreName(l);placeOpenMenu();return;
+ }
+ restoreName(l,status===400?'Name not accepted':'Name not saved');
 }
 // Blink asks the adapter to flash the real lamp once; the drawing blinks too, so the owner sees which lamp was asked.
 const BLINK_REFUSED={'lamp off':'The lamp is off','writer closed':'The lamp is still turning on','sync active':'The lamp is syncing','busy':'The lamp is already blinking','paused':'Light output is paused','brightness unknown':'The lamp has not reported its brightness yet'};
@@ -2816,7 +2869,7 @@ async function connectLayout(retried=false){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
   }
-  serverReady=true;offlineNotice=false;keepView();
+  serverReady=true;offlineNotice=false;keepView();refreshNames();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
  }catch{
@@ -2844,6 +2897,8 @@ async function followLayout(){
    const response=await fetch(layoutUrl(),{cache:'no-store'});
    const fresh=response.ok?await response.json():null;
    if(fresh?.layout&&fresh.revision!==revision&&asked===revision&&generation===roomGeneration&&layoutIdle()&&fromLayout(fresh.layout))reconcile(fresh);
+   // A name changed in Apple Home or the Hue app shows with the layout.
+   if(generation===roomGeneration&&layoutIdle())await refreshNames();
   }catch{}finally{layoutAsking=false}
  }
  clearTimeout(layoutTimer);

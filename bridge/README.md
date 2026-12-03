@@ -226,7 +226,7 @@ reference. Its answers, read on 2026-12-01, set what the gateway returns:
 - An Entertainment area places a gradient light by its start and end (two
   positions) and any other light at one position. With one position the app says
   "One or more of your gradient lights aren't set up yet" on Done.
-- The layout (version 9) stores depth in centimeters from the front wall
+- The layout (version 10) stores depth in centimeters from the front wall
   (0-300, 5 cm grid, `bridge/desk_layout.py`): `positionCm.depth` on every light
   and the screen, `depth` (the back edge) and `deep` (front-to-back size) on every
   furniture piece, and `seat` `{x, depth, height}`, the owner's eye (height 80-200,
@@ -234,7 +234,7 @@ reference. Its answers, read on 2026-12-01, set what the gateway returns:
   load with defaults: a bar or table lamp standing on a piece 20 cm in front of
   its back edge, the screen on a piece 15 cm, the monitor strip the screen's
   depth, any other light 30 cm; a migrated piece keeps depth 0 and `deep` 70 for
-  a desk or 40 for a cabinet. Writes must use version 9.
+  a desk or 40 for a cabinet. Writes must use version 10.
 - The Hue app and Light Studio share one placement
   (`docs/design/2026-12-01-hue-placement-sync.md`). The app shows a light where its
   Light Studio row places it; a light moved in the app moves its row, and Sync
