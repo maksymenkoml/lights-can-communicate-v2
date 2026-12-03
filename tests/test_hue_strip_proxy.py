@@ -411,6 +411,7 @@ class OwnerNameTests(unittest.TestCase):
         entry = store.entry("hue-monitor")
         self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
                          ("Lightstrip 27", "hue", "Lightstrip 27"))
+        self.assertIs(entry["seeded"], True)
         self.assertEqual([r[0] for r in requests], ["GET"])
 
     def test_a_hue_app_rename_becomes_a_store_change(self):
@@ -419,6 +420,7 @@ class OwnerNameTests(unittest.TestCase):
         self.assertFalse(self.proxy(client, store).sync_owner_name())
         entry = store.entry("hue-monitor")
         self.assertEqual((entry["name"], entry["source"], entry["bridge"]), ("B", "hue", "B"))
+        self.assertNotIn("seeded", entry)
         self.assertEqual([r[0] for r in requests], ["GET"])
 
     def test_a_store_change_is_written_to_the_bridge_once(self):

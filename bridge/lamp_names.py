@@ -2,7 +2,8 @@
 
 ``lamp-names.json`` holds ``{"version": 1, "lights": {<light id>: entry}}``. An entry
 has the lamp's ``name``, ``changed`` (the core's clock when the name last changed) and
-``source`` (where that change came from). A Hue lamp's entry may also keep ``bridge``,
+``source`` (where that change came from); ``seeded: true`` marks a name that only came
+from the physical bridge because the lamp had none. A Hue lamp's entry may also keep ``bridge``,
 the last name seen on, or written to, the physical Hue bridge; an entry can hold only
 ``bridge`` until the lamp is named.
 
@@ -42,8 +43,11 @@ def clean_name(value, limit):
 
 
 def _number(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True  # math.isfinite would overflow on a huge int
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def _entry(value):
@@ -56,6 +60,8 @@ def _entry(value):
             and _number(value.get("changed"))
             and value.get("source") in SOURCES):
         entry.update(name=name, changed=value["changed"], source=value["source"])
+        if value.get("seeded") is True:
+            entry["seeded"] = True
     bridge = value.get("bridge")
     if isinstance(bridge, str) and clean_name(bridge, GOVEE_LIMIT) == bridge:
         entry["bridge"] = bridge
@@ -149,8 +155,12 @@ class LampNames:
         return lights
 
     # -- writing ----------------------------------------------------------------
-    def set(self, light, name, source, limit):
-        """Store ``name`` for ``light``; False when it is already the stored name."""
+    def set(self, light, name, source, limit, seeded=False):
+        """Store ``name`` for ``light``; False when it is already the stored name.
+
+        ``seeded`` marks a name the physical bridge only handed over because the lamp had
+        none; any later change of the name removes the marker.
+        """
         if source not in SOURCES:
             raise ValueError("Unknown name source")
         cleaned = clean_name(name, limit)
@@ -162,6 +172,9 @@ class LampNames:
             if entry.get("name") == cleaned:
                 return False
             entry.update(name=cleaned, changed=self.clock(), source=source)
+            entry.pop("seeded", None)
+            if seeded:
+                entry["seeded"] = True
             lights[light] = entry
             self._save(lights)
             return True

@@ -180,6 +180,41 @@ class LampNamesTests(unittest.TestCase):
                              '"source": "studio"}}}')
         self.assertEqual(self.store().names(), {})
 
+    def test_a_huge_integer_time_is_a_number_not_an_error(self):
+        huge = "9" * 400
+        self.path.write_text(
+            '{"version": 1, "lights": {"govee-left": '
+            f'{{"name": "Desk", "changed": {huge}, "source": "studio"}}, '
+            '"govee-right": {"name": "R", "changed": 1, "source": "studio"}}}')
+        self.assertEqual(self.store().names(), {"govee-left": "Desk", "govee-right": "R"})
+
+    def test_the_seed_marker_is_written_kept_on_the_same_name_and_cleared_on_a_change(self):
+        names = self.store()
+        names.set("hue-monitor", "Strip", "hue", HUE_LIMIT, seeded=True)
+        self.assertEqual(names.entry("hue-monitor"),
+                         {"name": "Strip", "changed": 1, "source": "hue", "seeded": True})
+        self.assertIs(names.set("hue-monitor", "Strip", "studio", HUE_LIMIT), False)
+        self.assertIs(self.store().entry("hue-monitor")["seeded"], True)
+        names.set_bridge("hue-monitor", "Strip")
+        self.assertIs(self.store().entry("hue-monitor")["seeded"], True)
+        self.assertIs(names.set("hue-monitor", "Desk", "studio", HUE_LIMIT), True)
+        self.assertNotIn("seeded", self.store().entry("hue-monitor"))
+        names.set("hue-monitor", "Other", "hue", HUE_LIMIT, seeded=True)
+        self.assertIs(self.store().entry("hue-monitor")["seeded"], True)
+        names.set("hue-monitor", "Third", "hue", HUE_LIMIT)
+        self.assertNotIn("seeded", self.store().entry("hue-monitor"))
+
+    def test_an_invalid_seed_marker_is_ignored_on_read(self):
+        self.path.write_text(json.dumps({"version": 1, "lights": {
+            "a": {"name": "A", "changed": 1, "source": "hue", "seeded": "yes"},
+            "b": {"name": "B", "changed": 1, "source": "hue", "seeded": False},
+            "bridge-only": {"bridge": "X", "seeded": True}}}))
+        names = self.store()
+        self.assertEqual(names.names(), {"a": "A", "b": "B"})
+        self.assertNotIn("seeded", names.entry("a"))
+        self.assertNotIn("seeded", names.entry("b"))
+        self.assertNotIn("seeded", names.entry("bridge-only"))
+
     def test_a_failed_read_never_wipes_the_other_lights(self):
         names = self.store()
         names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)

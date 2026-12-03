@@ -558,7 +558,10 @@ class HueStripProxy:
                 last = entry.get("bridge")
                 if stored is None or (last is not None and bridge != last):
                     if stored != bridge:
-                        store.set(self.light, bridge, "hue", HUE_LIMIT)
+                        # A name taken only because the lamp has none is marked, so a
+                        # name from the virtual bridge may still replace it.
+                        store.set(self.light, bridge, "hue", HUE_LIMIT,
+                                  seeded=stored is None)
                     store.set_bridge(self.light, bridge)
                     self.name_acted = bridge
                     return False

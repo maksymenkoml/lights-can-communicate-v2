@@ -121,12 +121,51 @@ class OwnerNamesTests(StoreTestCase):
 
     def test_an_owner_name_on_the_virtual_bridge_seeds_an_empty_store(self):
         fixture = self.fixture()
+        fixture.lights["3"].name = "Reading lamp"
+        self.assertEqual(fixture.owner.apply(announce=False), [])
+        self.assertEqual(fixture.store.entry("strip")["name"], "Reading lamp")
+        self.assertEqual(fixture.store.entry("strip")["source"], "virtual")
+        self.assertEqual(fixture.store.names(), {"strip": "Reading lamp"})
+        self.assertEqual((fixture.saves, fixture.published), (0, []))
+
+    def test_a_govee_owner_name_on_the_virtual_bridge_does_not_seed(self):
+        fixture = self.fixture()
         fixture.lights["1"].name = "Reading lamp"
         self.assertEqual(fixture.owner.apply(announce=False), [])
-        self.assertEqual(fixture.store.entry("left")["name"], "Reading lamp")
+        self.assertEqual(fixture.store.names(), {})
+        self.assertEqual(fixture.lights["1"].name, "Reading lamp")
+        self.assertEqual(fixture.owner.apply(), [])
+        self.assertEqual(fixture.store.names(), {})
+        # A later rename on the virtual bridge is still a change.
+        fixture.lights["1"].name = "Desk"
+        self.assertEqual(fixture.owner.apply(), [])
+        self.assertEqual(fixture.store.entry("left")["name"], "Desk")
         self.assertEqual(fixture.store.entry("left")["source"], "virtual")
-        self.assertEqual(fixture.store.names(), {"left": "Reading lamp"})
-        self.assertEqual((fixture.saves, fixture.published), (0, []))
+
+    def test_a_virtual_owner_name_replaces_a_physical_seed_on_first_apply(self):
+        fixture = self.fixture()
+        fixture.store.set("strip", "Lightstrip 27", "hue", HUE_LIMIT, seeded=True)
+        fixture.lights["3"].name = "Reading lamp"
+        self.assertEqual(fixture.owner.apply(announce=False), [])
+        entry = fixture.store.entry("strip")
+        self.assertEqual((entry["name"], entry["source"]), ("Reading lamp", "virtual"))
+        self.assertNotIn("seeded", entry)
+        self.assertEqual(fixture.lights["3"].name, "Reading lamp")
+
+    def test_a_default_virtual_name_keeps_a_physical_seed(self):
+        fixture = self.fixture()
+        fixture.store.set("strip", "Lightstrip 27", "hue", HUE_LIMIT, seeded=True)
+        self.assertEqual(fixture.owner.apply(announce=False), ["3"])
+        self.assertEqual(fixture.lights["3"].name, "Lightstrip 27")
+        self.assertEqual(fixture.store.entry("strip")["source"], "hue")
+
+    def test_a_real_hue_change_is_not_replaced(self):
+        fixture = self.fixture()
+        fixture.store.set("strip", "Lightstrip 27", "hue", HUE_LIMIT)
+        fixture.lights["3"].name = "Reading lamp"
+        self.assertEqual(fixture.owner.apply(announce=False), ["3"])
+        self.assertEqual(fixture.lights["3"].name, "Lightstrip 27")
+        self.assertEqual(fixture.store.entry("strip")["source"], "hue")
 
     def test_a_default_name_does_not_seed(self):
         fixture = self.fixture()

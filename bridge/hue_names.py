@@ -84,9 +84,11 @@ class OwnerNames:
     For each slot, N is the light's name, A the name this object last applied or saw
     and S the store's name:
 
-    1. At the first call (A unknown), a light without a store name whose N is not one
-       of ``default_names`` gives the store N, so the owner's earlier Hue app name
-       is not lost.
+    1. At the first call (A unknown), a Hue light whose N is not one of
+       ``default_names`` gives the store N when the store has no name for it or only
+       a seeded one (a name the physical bridge handed over because the lamp had none),
+       so the owner's earlier Hue app name is not lost. A Govee light never does:
+       with no store name it only records N as A.
     2. Later, N different from A and from the cut S is a rename in the Hue app: the
        store takes it.
     3. A store name that is not N renames the light, which is also how a name
@@ -126,9 +128,14 @@ class OwnerNames:
     def _sync(self, slot, role, lamp):
         limit = self.limits.get(slot, HUE_LIMIT)
         shown = lamp.name
-        stored = (self.store.entry(role) or {}).get("name")
+        entry = self.store.entry(role) or {}
+        stored = entry.get("name")
         known = slot in self.applied
-        if (not known and stored is None and shown not in self.default_names) or (
+        # Only a Hue lamp takes its virtual name into the store at the first call: a
+        # Govee name on the virtual bridge may be older than the Apple Home name.
+        first = (not known and limit == HUE_LIMIT and shown not in self.default_names
+                 and (stored is None or (entry.get("seeded") and stored[:HUE_LIMIT] != shown)))
+        if first or (
                 known and shown != self.applied[slot]
                 and (stored is None or shown != stored[:HUE_LIMIT])):
             if clean_name(shown, limit) is not None:
