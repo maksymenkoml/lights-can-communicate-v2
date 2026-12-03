@@ -18,9 +18,6 @@ from lights_can_communicate_v2_core.native_profile import HueLightSet, NativeHue
 # The area's profile, or every Hue light the core drives (scenes-only ones too, #78).
 _LIGHT_SETS = (NativeHueProfile, HueLightSet)
 
-# Hue bridges accept at most 32 characters in a light's name. The layout limits
-# the Hue lamp names to the same length, so a longer name is refused, not cut.
-HUE_NAME_MAX = 32
 NAME_RETRY_SECONDS = 30
 # The physical bridge's light name is read at most this often.
 NAME_POLL_SECONDS = 10
@@ -257,7 +254,8 @@ class PinnedHueClient:
         light's own name stays as it was); otherwise the light's own name. Only the name
         is written, never color, power or any other field.
         """
-        if not isinstance(name, str) or not 1 <= len(name) <= HUE_NAME_MAX:
+        # Hue bridges take at most HUE_LIMIT characters; a longer name is refused, not cut.
+        if not isinstance(name, str) or not 1 <= len(name) <= HUE_LIMIT:
             raise ValueError("Invalid native Hue light name")
         if self.name_target == "device" and self.owner_id is not None:
             path = "/clip/v2/resource/device/" + self.owner_id
