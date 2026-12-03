@@ -127,11 +127,13 @@ The owner chose approach 1.
 ### Physical Hue bridge (Hue lamps)
 
 - Writing: the core already gives migrated Hue role lamps their Light Studio name
-  (`HueStripProxy.sync_owner_name`, a `PUT` of `metadata.name`). This reads the store
-  instead of the layout and covers every enrolled Hue lamp the core drives.
-- Reading: the core already reads the bridge's light names (`metadata.name`) every
-  10 s for discovery. When a lamp's bridge name differs from the last name the core
-  saw or wrote for it, that is a `hue` change to the store.
+  (`HueStripProxy.sync_owner_name`, a `PUT` of `metadata.name` to the light's owner
+  device, whose name the Hue app shows; the bridge copies it to the light). This reads
+  the store instead of the layout and covers every enrolled Hue lamp the core drives.
+- Reading: the core reads the owner device's name (`metadata.name` of the light's
+  `owner` device) every 10 s. Discovery lists the light's own `metadata.name`, which
+  the bridge copies from the device. When a lamp's bridge name differs from the last
+  name the core saw or wrote for it, that is a `hue` change to the store.
 - A Hue lamp without a store entry is seeded from its bridge name on the first read,
   with no write anywhere, so Light Studio shows the Hue app's name from the start. The
   entry carries `"seeded": true` (see the virtual bridge section).

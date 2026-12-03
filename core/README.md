@@ -1004,10 +1004,17 @@ them). A name is applied where it changes, and once at start:
   `ConfiguredName` and, only where present, the Lightbulb `Name`, and sends a
   rename made in Apple Home to the core. UUID, AID and IID of existing
   identifiers never change. See `homebridge/README.md`.
-- Physical Hue lights (`hue_strip_proxy.py`): `PinnedHueClient.rename(name)`
-  sends only `{"metadata": {"name": name}}` to the pinned light; the color
-  `write()` allowlist is unchanged. `HueStripProxy.sync_owner_name()` runs in the
-  proxy loop and reads the light at most every 10 seconds (sooner when the
+- Physical Hue lights (`hue_strip_proxy.py`): the Hue app shows the name of the
+  light's owner device, not the light resource's own name, so the core reads and
+  writes the device. `PinnedHueClient.read_owner_name()` reads the light, takes its
+  `owner` (`rtype` must be `device`; otherwise the pass fails and backs off) and
+  returns the device's `metadata.name`. `PinnedHueClient.rename(name)` sends only
+  `{"metadata": {"name": name}}` to that device (`PUT /clip/v2/resource/device/<id>`);
+  the bridge copies the device name to the light. Besides the pinned light path, the
+  client allows exactly that owner device path, learned from a read of the light, for
+  a `GET` and for a `PUT` of exactly that body; the color `write()` allowlist is
+  unchanged. `HueStripProxy.sync_owner_name()` runs in the
+  proxy loop and reads the device at most every 10 seconds (sooner when the
   store name changed). A bridge name that differs from the last name the store
   saw or wrote for the lamp (`bridge`), also when the Hue app renamed it while
   the core was stopped, becomes a `hue` change to the store. Otherwise a store
