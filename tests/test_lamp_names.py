@@ -108,6 +108,42 @@ class LampNamesTests(unittest.TestCase):
         again.set("govee-right", "Right", "studio", GOVEE_LIMIT)
         self.assertEqual(calls, [1])
 
+    def test_ensure_seeded_raises_until_the_seed_is_written(self):
+        names = self.store(seed=lambda: {"govee-left": "Desk left"})
+        with mock.patch("lamp_names._write_json", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError):
+                names.ensure_seeded()
+            # A reader is not refused; it only sees no names yet.
+            self.assertEqual(names.names(), {})
+        self.assertFalse(self.path.exists())
+        names.ensure_seeded()
+        self.assertEqual(self.store().names(), {"govee-left": "Desk left"})
+        # With the file in place, nothing runs or writes again.
+        before = self.path.stat().st_mtime_ns
+        names.ensure_seeded()
+        self.assertEqual(self.path.stat().st_mtime_ns, before)
+
+    def test_a_reader_retries_a_failed_seed(self):
+        names = self.store(seed=lambda: {"govee-left": "Desk left"})
+        with mock.patch("lamp_names._write_json", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertEqual(names.names(), {})
+        self.assertEqual(names.names(), {"govee-left": "Desk left"})
+
+    def test_an_unreadable_seed_is_retried(self):
+        calls = []
+
+        def seed():
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError(errno.EIO, "io")
+            return {"govee-left": "Desk left"}
+
+        names = self.store(seed=seed)
+        with self.assertRaises(OSError):
+            names.ensure_seeded()
+        names.ensure_seeded()
+        self.assertEqual(names.names(), {"govee-left": "Desk left"})
+
     def test_seed_runs_before_the_first_set(self):
         names = self.store(seed=lambda: {"govee-left": "Desk left"})
         names.set("govee-right", "Right", "homekit", GOVEE_LIMIT)

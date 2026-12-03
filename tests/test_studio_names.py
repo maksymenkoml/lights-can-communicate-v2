@@ -1,5 +1,6 @@
 """Light Studio's name route: one name per enrolled lamp, kept in the core name store."""
 
+import errno
 import json
 import sys
 import threading
@@ -9,11 +10,13 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import validate_layout  # noqa: E402
 from lamp_names import LampNames  # noqa: E402
+from rooms import FIRST_ROOM  # noqa: E402
 from test_desk_layout import layout  # noqa: E402
 from test_light_registry import sample  # noqa: E402
 from test_setup_studio import studio  # noqa: E402
@@ -146,6 +149,39 @@ class StudioNamesTests(unittest.TestCase):
         self.start()
         self.assertEqual(self.store().names(), {HUE: "Window bar"})
         self.assertEqual(self.request("/api/names"), (200, {"names": {HUE: "Window bar"}}))
+
+    def test_a_failed_seed_blocks_a_layout_save_until_the_names_are_stored(self):
+        folder = TemporaryDirectory(prefix="tmp_studio_names_old_")
+        self.addCleanup(folder.cleanup)
+        old = Path(folder.name)
+        LightRegistry.from_dict(sample()).save(old / "lights.json")
+        data = validate_layout(layout())
+        data["version"] = 9
+        for row in data["devices"]:
+            if row["id"] == HUE:
+                row["name"] = "Window bar"
+        (old / "desk-layout.json").write_text(json.dumps(data))
+        self.state = old
+        failing = mock.patch("lamp_names._write_json",
+                             side_effect=OSError(errno.ENOSPC, "full"))
+        with failing:
+            self.start()
+            status, current = self.request("/api/layout")
+            revision = '"' + current["revision"] + '"'
+            status, body = self.request("/api/layout", current["layout"],
+                                        **{"If-Match": revision})
+            self.assertEqual((status, body), (503, {"error": "names unavailable"}))
+            # The older layout, with its role name, is still on disk.
+            stored = json.loads((old / "desk-layout.json").read_text())
+            self.assertEqual(stored["version"], 9)
+            status, body = self.request("/api/rooms/rename",
+                                        {"room": FIRST_ROOM, "name": "Den"})
+            self.assertEqual((status, body), (503, {"error": "names unavailable"}))
+        self.assertFalse((old / "lamp-names.json").exists())
+        # The disk recovered: the save stores the names first, then the layout.
+        status, body = self.request("/api/layout", current["layout"], **{"If-Match": revision})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.store().names(), {HUE: "Window bar"})
 
 
 if __name__ == "__main__":

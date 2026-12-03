@@ -49,6 +49,11 @@ DEVICE_ID = re.compile(r"device-[a-f0-9]{32}")
 MAX_ROWS = 12
 
 
+class NamesUnavailable(OSError):
+    """A layout write was refused: the name store could not take the older role names
+    first (see ``Rooms.before_write``)."""
+
+
 class RoomRefused(ValueError):
     """A change of the rooms that is not allowed now; ``reason`` names why."""
 
@@ -182,6 +187,10 @@ class Rooms:
         self.data = None
         self.stores = {}
         self.fade_cache = {}
+        # Called before every layout write (the name store's ``ensure_seeded``): a layout
+        # file is written without the role names of an older one. Its OSError refuses
+        # the write with ``NamesUnavailable``.
+        self.before_write = None
 
     # -- index ----------------------------------------------------------------
     def index(self):
@@ -260,12 +269,21 @@ class Rooms:
             if room == index["sync"] and "screen" not in validate_layout(value):
                 raise RoomRefused("no_screen")
             if self.materialized():
-                return self.store(room).save(value)
-            result = LayoutStore(self.state_dir / LAYOUTS_DIR / (room + ".json"),
-                                 self.native, self.migrated).save(value)
+                return self._write(self.store(room), value)
+            result = self._write(LayoutStore(self.state_dir / LAYOUTS_DIR / (room + ".json"),
+                                             self.native, self.migrated), value)
             self.write_index(index)
             (self.state_dir / LEGACY_LAYOUT).unlink(missing_ok=True)
             return result
+
+    def _write(self, store, value):
+        """Save one layout file once ``before_write`` let it."""
+        if self.before_write is not None:
+            try:
+                self.before_write()
+            except OSError as error:
+                raise NamesUnavailable(str(error)) from error
+        return store.save(value)
 
     def write_index(self, value):
         data = validate_index(value)
@@ -417,7 +435,7 @@ class Rooms:
         for room, data in state["layouts"].items():
             path = self.state_dir / LAYOUTS_DIR / (room + ".json")
             if data is not None:
-                self._layout_store(room).save(data)
+                self._write(self._layout_store(room), data)
             else:
                 # A room without a layout before the change has none again.
                 path.unlink(missing_ok=True)
@@ -428,7 +446,7 @@ class Rooms:
         captured layout in ``desk-layout.json``, no index and no room files."""
         legacy = state["layouts"].get(FIRST_ROOM)
         if legacy is not None:
-            LayoutStore(self.state_dir / LEGACY_LAYOUT).save(legacy)
+            self._write(LayoutStore(self.state_dir / LEGACY_LAYOUT), legacy)
         for room in self.index()["rooms"]:
             (self.state_dir / LAYOUTS_DIR / (room + ".json")).unlink(missing_ok=True)
         self.index_path.unlink(missing_ok=True)
@@ -445,7 +463,7 @@ class Rooms:
             room = FIRST_ROOM
             while room in index["rooms"] or room == FIRST_ROOM:
                 room = "room-" + secrets.token_hex(4)
-            self._layout_store(room).save(new_layout(name))
+            self._write(self._layout_store(room), new_layout(name))
             index["rooms"].append(room)
             self.write_index(index)
             return room

@@ -93,13 +93,14 @@ state = Path(configManager.runtimeConfig.arg["CONFIG_PATH"])
 state.chmod(0o700)
 layout_store = Rooms(state)
 # The core name store keeps one name per lamp. It takes the names an older layout
-# holds at its first read, which must come before anything saves a layout: a save
-# rewrites the layout without them.
+# holds before anything saves a layout: a save rewrites the layout without them. A
+# seed that fails at start is retried, and every layout save waits until it is stored.
 lamp_names = LampNames(state / "lamp-names.json", seed=layout_store.legacy_role_names)
+layout_store.before_write = lamp_names.ensure_seeded
 try:
-    lamp_names.names()
+    lamp_names.ensure_seeded()
 except OSError as error:
-    print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
+    print(f"Lamp names: older names not stored at start: {error}", file=sys.stderr)
 
 
 def local_secret(name, size):

@@ -10,8 +10,14 @@ the last name seen on, or written to, the physical Hue bridge; an entry can hold
 Light Studio, the gateway and the adapter each open their own ``LampNames`` on the same
 file. Every read-modify-write holds an advisory file lock, so two processes never lose
 each other's change; a reader sees a change when the file's stat signature moves.
+
+While the file is missing, the seed (the role names of a layout from before version 10)
+is stored first. It is retried until it is written: ``ensure_seeded`` raises when it
+cannot be, and every writer of a layout file calls it first, because the layout it
+writes no longer carries those names.
 """
 
+import contextlib
 import copy
 import fcntl
 import json
@@ -98,27 +104,27 @@ class LampNames:
         self.lock = threading.RLock()
         self.signature = None
         self.lights = {}
-        # A reader tries the seed once; a writer tries it whenever the file is missing.
-        self.seed_tried = False
+        # True once the seed was stored, or found empty, without an error. A reader tries
+        # it until then; a writer and ``ensure_seeded`` whenever the file is missing.
+        self.seed_done = False
 
     # -- reading ----------------------------------------------------------------
     def names(self):
         """``{light: name}`` for every lamp that has a name."""
+        self._seed_for_reader()
         with self.lock:
             return {light: entry["name"] for light, entry in self._current().items()
                     if "name" in entry}
 
     def entry(self, light):
         """A copy of the light's stored entry, or None."""
+        self._seed_for_reader()
         with self.lock:
             entry = self._current().get(light)
             return copy.deepcopy(entry) if entry is not None else None
 
     def _current(self):
         """The stored entries, reloaded when the file changed; shared, read-only."""
-        if self.first_names is not None and not self.seed_tried and not self.path.exists():
-            with self._exclusive():
-                self._load_for_update()
         try:
             stat = self.path.stat()
         except FileNotFoundError:
@@ -159,14 +165,35 @@ class LampNames:
         return lights
 
     # -- writing ----------------------------------------------------------------
+    def ensure_seeded(self):
+        """Store the seed when the file is missing; OSError when it cannot be read or written.
+
+        A writer of a layout file calls it first, so the role names of an older layout
+        are in the store before the layout that drops them replaces it.
+        """
+        if self.first_names is None or self.path.exists():
+            return
+        with self._update():
+            pass
+
+    def _seed_for_reader(self):
+        """A reader stores the seed while it is not done; a failure is tried again."""
+        if self.first_names is None or self.seed_done or self.path.exists():
+            return
+        try:
+            self.ensure_seeded()
+        except OSError:
+            # The reader sees no names yet; the next read, any write and every layout
+            # save try again, and a layout save is refused until the seed is stored.
+            pass
+
     def set(self, light, name, source, limit):
         """Store ``name`` for ``light``; False when it is already the stored name.
 
         Any change of the name removes the ``seeded`` marker.
         """
         cleaned = self._valid(name, source, limit)
-        with self._exclusive():
-            lights = self._load_for_update()
+        with self._update() as lights:
             entry = lights.get(light, {})
             if entry.get("name") == cleaned:
                 return False
@@ -184,8 +211,7 @@ class LampNames:
         is never replaced.
         """
         cleaned = self._valid(name, source, limit)
-        with self._exclusive():
-            lights = self._load_for_update()
+        with self._update() as lights:
             entry = lights.get(light, {})
             if "name" in entry:
                 return False
@@ -208,8 +234,7 @@ class LampNames:
         cleaned = clean_name(name, GOVEE_LIMIT)
         if cleaned is None:
             raise ValueError("Invalid bridge name")
-        with self._exclusive():
-            lights = self._load_for_update()
+        with self._update() as lights:
             entry = lights.get(light, {})
             if entry.get("bridge") == cleaned:
                 return
@@ -220,8 +245,7 @@ class LampNames:
     def prune(self, valid_lights):
         """Remove the entries of lights outside ``valid_lights``; return their ids."""
         valid = set(valid_lights)
-        with self._exclusive():
-            lights = self._load_for_update()
+        with self._update() as lights:
             removed = [light for light in lights if light not in valid]
             if removed:
                 for light in removed:
@@ -232,22 +256,37 @@ class LampNames:
     def _exclusive(self):
         return _Exclusive(self)
 
-    def _load_for_update(self):
-        """The entries to change, under the lock; a missing file takes the seed first."""
-        if not self.path.exists():
-            self.seed_tried = True
-            if self.first_names is not None:
-                lights = {}
-                for light, name in (self.first_names() or {}).items():
-                    cleaned = clean_name(name, GOVEE_LIMIT)
-                    if isinstance(light, str) and cleaned is not None:
-                        lights[light] = {"name": cleaned, "changed": self.clock(),
-                                         "source": "studio"}
-                if lights:
-                    self._save(lights)
-                return lights
-            return {}
-        return self._read()
+    @contextlib.contextmanager
+    def _update(self):
+        """The entries to change, under both locks; a missing file takes the seed first.
+
+        The seed is read before the locks are taken: it reads the layouts, whose lock a
+        layout writer holds while it calls ``ensure_seeded``.
+        """
+        first = self._first()
+        with self._exclusive():
+            yield self._load_for_update(first)
+
+    def _first(self):
+        """The seed's entries while the file is missing, else None."""
+        if self.first_names is None or self.path.exists():
+            return None
+        lights = {}
+        for light, name in (self.first_names() or {}).items():
+            cleaned = clean_name(name, GOVEE_LIMIT)
+            if isinstance(light, str) and cleaned is not None:
+                lights[light] = {"name": cleaned, "changed": self.clock(), "source": "studio"}
+        return lights
+
+    def _load_for_update(self, first):
+        """The stored entries; a missing file stores ``first`` (the seed) and starts with it."""
+        if self.path.exists():
+            return self._read()
+        if first:
+            self._save(first)
+        if first is not None:
+            self.seed_done = True
+        return dict(first or {})
 
     def _save(self, lights):
         _write_json(self.path, {"version": VERSION, "lights": lights})

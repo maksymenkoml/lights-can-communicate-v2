@@ -1240,13 +1240,13 @@ def main(argv=None, service_info=None):
         migrated={light for light in native_profile.channels if light in NATIVE_SOURCES}
         if native_profile else frozenset())
     # One lamp name per light, shared by Light Studio, the gateway and this adapter. The
-    # first start seeds it from the role names of an older layout, so it opens before any
-    # server thread can save the layout in the new format (which drops those names).
+    # first start seeds it from the role names of an older layout; Light Studio and the
+    # gateway, which save layouts, retry a failed seed before every layout save.
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=layout_store.legacy_role_names)
     try:
-        lamp_names.names()
+        lamp_names.ensure_seeded()
     except OSError as error:
-        print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
+        print(f"Lamp names: older names not stored at start: {error}", file=sys.stderr)
     # Enrolling or removing a light restarts the adapter (see light_enrollment), so
     # the names of removed lights are dropped here, after the seed, at every start.
     try:

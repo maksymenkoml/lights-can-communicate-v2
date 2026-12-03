@@ -1313,15 +1313,15 @@ class LiveAdapterTests(unittest.TestCase):
             self.assertEqual(names.names(), {"govee-left": "Desk"})
 
     def test_the_adapter_reads_the_name_store_at_start_without_failing_on_an_error(self):
-        # The first read is inside main(), so this checks its source: the read that
-        # seeds the store sits in a try block that catches OSError and logs it.
+        # The seed is inside main(), so this checks its source: the call that seeds the
+        # store sits in a try block that catches OSError and logs it.
         import ast
         import inspect
 
         tree = ast.parse(inspect.getsource(adapter.main))
         guarded = [node for node in ast.walk(tree) if isinstance(node, ast.Try)
                    and any(isinstance(inner, ast.Call)
-                           and ast.unparse(inner.func) == "lamp_names.names"
+                           and ast.unparse(inner.func) == "lamp_names.ensure_seeded"
                            for statement in node.body for inner in ast.walk(statement))
                    and any(ast.unparse(handler.type) == "OSError" for handler in node.handlers)]
         self.assertEqual(len(guarded), 1)

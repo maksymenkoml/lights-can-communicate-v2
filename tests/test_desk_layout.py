@@ -1,9 +1,11 @@
 import copy
+import errno
 import json
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from desk_layout import (  # noqa: E402
@@ -124,6 +126,19 @@ class LayoutTests(unittest.TestCase):
             # The file is read as it is on disk, not from the normalized snapshot.
             store.save(store.snapshot())
             self.assertEqual(store.legacy_role_names(), {})
+
+    def test_an_unreadable_file_is_no_empty_seed(self):
+        # A read error is not "no names": the name store retries its seed, and a layout
+        # save waits, instead of losing the role names.
+        with TemporaryDirectory(prefix="tmp_layout_v9_") as folder:
+            path = Path(folder) / "layout.json"
+            path.write_text(json.dumps(version_nine(**{"govee-left": "Desk left"})))
+            store = LayoutStore(path)
+            with mock.patch.object(Path, "read_text", side_effect=OSError(errno.EIO, "io")):
+                with self.assertRaises(OSError):
+                    store.legacy_role_names()
+            self.assertEqual(store.legacy_role_names(), {"govee-left": "Desk left"})
+            self.assertEqual(LayoutStore(Path(folder) / "missing.json").legacy_role_names(), {})
 
     def test_legacy_role_names_follow_the_old_name_rules(self):
         valid = {"govee-left": "  Desk left  ", "play-center": "C" * 32,

@@ -581,10 +581,10 @@ class LayoutStore:
         """Return ``{light id: name}`` of the role names a file from before version 10
         stores, read from the file itself (the layout in use no longer carries them), or
         ``{}``. A name that the old rules refused is skipped. The name store takes them
-        once as its seed."""
+        once as its seed. A read error raises ``OSError``: it is not a file without names."""
         try:
             raw = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             return {}
         version = raw.get("version") if isinstance(raw, dict) else None
         rows = raw.get("devices") if isinstance(raw, dict) else None

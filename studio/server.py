@@ -31,7 +31,7 @@ from hue_bridge_pairing import (  # noqa: E402
 )
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
 from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
-from rooms import RoomRefused, Rooms  # noqa: E402
+from rooms import NamesUnavailable, RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
 from sync_guard import SyncGuard, stream_state_of  # noqa: E402
@@ -540,13 +540,15 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         seen = owner.get("last_seen")
         return authority, seen if _number(seen, 0, math.inf) else None
     rooms = Rooms(state_dir)
-    # The core name store takes the names an older layout holds at its first read, which
-    # must come before anything saves a layout: a save rewrites it without them.
+    # The core name store takes the names an older layout holds before anything saves a
+    # layout: a save rewrites it without them. A seed that fails at start is retried, and
+    # every layout save is refused until it is stored.
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=rooms.legacy_role_names)
+    rooms.before_write = lamp_names.ensure_seeded
     try:
-        lamp_names.names()
+        lamp_names.ensure_seeded()
     except OSError as error:
-        print(f"Lamp names: store not read at start: {error}", file=sys.stderr)
+        print(f"Lamp names: older names not stored at start: {error}", file=sys.stderr)
 
     def registry_lights(provider=None):
         """The ids of the connected lights (the light registry), of ``provider`` only
@@ -1103,6 +1105,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(409, {"accepted": False, "reason": refused.reason})
             except (ValueError, TypeError, KeyError):
                 return self.respond(400, {"error": "invalid desk layout"})
+            except NamesUnavailable:
+                return self.respond(503, {"error": "names unavailable"})
             except OSError:
                 return self.respond(503, {"error": "layout storage unavailable"})
 
@@ -1132,6 +1136,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except (ValueError, TypeError):
                 # A rooms layout that a room's rows no longer fit.
                 return self.respond(400, {"error": "invalid room request"})
+            except NamesUnavailable:
+                return self.respond(503, {"error": "names unavailable"})
             except OSError:
                 return self.respond(503, {"error": "room storage unavailable"})
 
@@ -1219,6 +1225,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     rooms.place(data["id"], data["room"])
                 except RoomRefused as refused:
                     return self.respond(409, {"accepted": False, "reason": refused.reason})
+                except NamesUnavailable:
+                    return self.respond(503, {"error": "names unavailable"})
                 status, answer = change_lights(route, data["id"])
                 if status != 200:
                     rooms.restore(before)

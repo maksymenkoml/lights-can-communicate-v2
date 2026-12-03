@@ -122,6 +122,34 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(rooms.legacy_role_names(),
                          {"govee-left": "Desk left", "play-left": "Left Play"})
 
+    def test_a_failing_names_guard_blocks_every_layout_write(self):
+        from rooms import NamesUnavailable
+
+        data = current(version=9, **{"govee-left": {"name": "Left"}})
+        (self.state / "desk-layout.json").write_text(json.dumps(data))
+        before = (self.state / "desk-layout.json").read_text()
+        calls = []
+
+        def guard():
+            calls.append(1)
+            raise OSError("names store unwritable")
+
+        rooms = Rooms(self.state)
+        rooms.before_write = guard
+        for change in (lambda: rooms.save(FIRST_ROOM, current()),
+                       lambda: rooms.create("Bedroom"),
+                       lambda: rooms.rename(FIRST_ROOM, "Den")):
+            with self.assertRaises(NamesUnavailable):
+                change()
+        self.assertEqual(len(calls), 3)
+        # Nothing was written: the old layout and its role name are still there.
+        self.assertEqual((self.state / "desk-layout.json").read_text(), before)
+        self.assertFalse((self.state / "rooms.json").exists())
+        self.assertEqual(rooms.legacy_role_names(), {"govee-left": "Left"})
+        rooms.before_write = lambda: calls.append(1)
+        rooms.save(FIRST_ROOM, current())
+        self.assertEqual(len(calls), 4)
+
     def test_sync_drives_only_the_lights_of_the_sync_room(self):
         rooms = self.two_rooms()
         self.assertTrue(rooms.enabled("play-left"))

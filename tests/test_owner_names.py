@@ -287,7 +287,8 @@ class BootstrapAnnouncementTests(unittest.TestCase):
         self.assertIn("owner_names.apply(announce=False)", text)
         self.assertIn("name='desk-names'", text)
         self.assertIn("LampNames(state / \"lamp-names.json\"", text)
-        self.assertIn("lamp_names.names()", text)
+        self.assertIn("lamp_names.ensure_seeded()", text)
+        self.assertIn("layout_store.before_write = lamp_names.ensure_seeded", text)
 
 
 if __name__ == "__main__":
