@@ -73,8 +73,8 @@ The owner chose approach 1.
   `homekit`, `hue` (the physical Hue bridge) or `virtual` (the virtual Hue bridge).
 - Keys are registry light ids (`govee-left`, `device-<32 hex>`, `hue-monitor`, ...).
   A lamp that leaves the registry loses its entry.
-- A name is trimmed, 1 to the lamp's limit, without control characters (Unicode
-  category C). Limits: Hue lamps 32 (the Hue API limit), Govee lamps 64 (the HomeKit
+- A name is trimmed, 1 to the lamp's limit, without Unicode category C characters
+  (control, format, unassigned). Limits: Hue lamps 32 (the Hue API limit), Govee lamps 64 (the HomeKit
   limit). A longer name is refused, not cut. The virtual Hue bridge shows at most the
   first 32 characters of a longer Govee name; that cut is display only and is never a
   change to the store (decided by the designer).
@@ -133,7 +133,8 @@ The owner chose approach 1.
   10 s for discovery. When a lamp's bridge name differs from the last name the core
   saw or wrote for it, that is a `hue` change to the store.
 - A Hue lamp without a store entry is seeded from its bridge name on the first read,
-  with no write anywhere, so Light Studio shows the Hue app's name from the start.
+  with no write anywhere, so Light Studio shows the Hue app's name from the start. The
+  entry carries `"seeded": true` (see the virtual bridge section).
 - A Hue lamp with a store entry (an office role renamed in Light Studio) gets that
   name on start, as today.
 
@@ -147,10 +148,17 @@ The owner chose approach 1.
   store for that light's registry id. It then reaches Light Studio, Apple Home (Govee
   lamps) and the physical bridge (Hue lamps). A name `OwnerNames` itself wrote is not
   a change.
-- On the first start, a virtual light whose current name the owner set (any name that
-  differs from the default and legacy names in `hue_names`) seeds the store when the
-  lamp has no entry yet, before any seeding from the physical bridge, so no name the
-  owner chose on the virtual bridge is lost.
+- On the first start, a virtual Hue light whose current name the owner set (any name
+  that differs from the default and legacy names in `hue_names`) seeds the store when
+  the lamp has no entry yet, so no name the owner chose on the virtual bridge is lost.
+  A Govee light never seeds: with no store entry its virtual name is only recorded and
+  nothing is renamed, so the core cannot overwrite an Apple Home name.
+- The gateway and the adapter start in the same tick, so the physical bridge's seed
+  may come first. A name the physical proxy takes only because the lamp has none is
+  stored with `"seeded": true` (any later change of the name removes the marker). At
+  the first start a non-default virtual Hue name replaces such a seeded name (source
+  `virtual`, marker removed) and the proxy writes it to the physical bridge on its
+  next pass. A `hue` entry without the marker (a real change in the Hue app) is kept.
 
 ## Left to the builder
 
