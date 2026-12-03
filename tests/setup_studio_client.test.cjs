@@ -1426,6 +1426,12 @@ async function typeLampName(app,value){
  input.value=value;app.dispatch(input,'change');await app.settle();
  return input;
 }
+// A paste into the field as a browser does it: a maxlength attribute cuts the text to that
+// many UTF-16 code units before any script sees it.
+async function pasteLampName(app,value){
+ const input=app.$('#object-menu').querySelector('.card-name'),max=input.getAttribute('maxlength');
+ return typeLampName(app,max===null?value:value.slice(0,+max));
+}
 
 test('every enrolled lamp can be renamed and the rename is not in undo',async()=>{
  const app=await namedRoom();await app.advance(1000);
@@ -1435,7 +1441,8 @@ test('every enrolled lamp can be renamed and the rename is not in undo',async()=
   assert.equal(input.readOnly,false,id+' can be renamed');limits[id]=input.getAttribute('maxlength');
   app.run('closeObjectMenu()');
  }
- assert.deepEqual(limits,{'play-left':'32','govee-left':'64',[third]:'64'},'Hue 32, Govee 64');
+ // The limit is checked when the name is sent, not cut by the field.
+ assert.deepEqual(limits,{'play-left':null,'govee-left':null,[third]:null},'no maxlength');
  const undoDepth=app.run('past.length');
  await openLampCard(app,'play-left');
  const input=await typeLampName(app,'  Reading <lamp>  ');
@@ -1502,6 +1509,48 @@ test('a refused rename restores the field and says why',async()=>{
  assert.equal(input.value,'Hue Play Left');assert.equal(app.requests.names.filter(r=>r.method==='POST').length,before);
  assert.equal(menu.hidden,false,'the card stays open');
  assert.deepEqual(app.server.names,{});
+});
+
+test('a pasted name past the limit is refused, never saved cut',async()=>{
+ const app=await namedRoom();await app.advance(100);
+ const posts=()=>app.requests.names.filter(r=>r.method==='POST').map(r=>r.body);
+ await openLampCard(app,'play-left');
+ let input=await pasteLampName(app,'H'.repeat(33));
+ assert.deepEqual(posts(),[],'nothing is sent');
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.$('#toast').textContent,'Name is too long');
+ // The limit counts characters (code points), not UTF-16 units: 32 emoji fit a Hue lamp.
+ input=await pasteLampName(app,'\u{1F4A1}'.repeat(32));
+ assert.deepEqual(posts(),[{light:'play-left',name:'\u{1F4A1}'.repeat(32)}]);
+ app.run('closeObjectMenu()');
+ await openLampCard(app,'govee-left');
+ input=await pasteLampName(app,'G'.repeat(65));
+ assert.equal(posts().length,1,'a 65-character Govee name is not sent');
+ assert.equal(input.value,'Govee Left');assert.equal(app.$('#toast').textContent,'Name is too long');
+ await pasteLampName(app,'G'.repeat(64));
+ assert.deepEqual(posts()[1],{light:'govee-left',name:'G'.repeat(64)});
+ assert.deepEqual(app.server.names,{'play-left':'\u{1F4A1}'.repeat(32),'govee-left':'G'.repeat(64)});
+});
+
+test('a rename answer keeps a name typed while it was pending',async()=>{
+ let release;
+ const app=await namedRoom({namePost:()=>new Promise(resolve=>{release=resolve})});await app.advance(100);
+ const menu=await openLampCard(app,'play-left');
+ const input=await typeLampName(app,'First');
+ // The owner types again before the answer comes.
+ input.value='Second draft';
+ release({status:200,body:{names:{'play-left':'First'}}});await app.settle();
+ assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'First');
+ assert.equal(menu.querySelector('.card-name'),input);
+ assert.equal(input.value,'Second draft','the draft stays');
+ // A refusal says why and keeps the draft as well.
+ await typeLampName(app,'Third');
+ input.value='Fourth draft';
+ release({status:503,body:{error:'names unavailable'}});await app.settle();
+ assert.equal(input.value,'Fourth draft');assert.equal(app.$('#toast').textContent,'Name not saved');
+ // A field that still holds the sent name is set to the stored one.
+ await typeLampName(app,'  Fifth  ');
+ release({status:200,body:{names:{'play-left':'Fifth'}}});await app.settle();
+ assert.equal(input.value,'Fifth');
 });
 
 test('a lamp the core does not drive cannot be renamed',async()=>{

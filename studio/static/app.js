@@ -1867,7 +1867,7 @@ function cardMenu(l){
  if(connectPrompt===l.id)return connectPromptHtml(l);
  const b=lampBlocker(l),editable=nameEditable(l);
  // The card closes from its corner as well as from the lamp's chip.
- return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(l.name)+'" aria-label="Lamp name" maxlength="'+nameLimit(l.id)+'"'+(editable?'':' readonly')+'>'
+ return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(l.name)+'" aria-label="Lamp name"'+(virtualDevice(l.id)?' maxlength="'+nameLimit(l.id)+'"':'')+(editable?'':' readonly')+'>'
   +'<div class="card-sub">'+esc(lampInfo(l))+'</div>'
   +(b&&!isOff(b)?'<div class="card-alert" style="--h-color:'+levelColor[blockerLevel(b)]+'"><i></i><div><b>'+esc(capital(blockerText(b)))+'</b><span>'+esc(blockerHint(b))+'</span></div></div>':'')+'</div>'
   +powerField(l)+connectedField(l)
@@ -1927,7 +1927,9 @@ function openObjectMenu(anchor){
 function refreshCard(){requestAnimationFrame(()=>{closeObjectMenu();const b=$('#stage').querySelector('[data-chip-action="more"]');if(b)openObjectMenu(b)})}
 // A drawn lamp's name is a layout edit with undo. An enrolled lamp's name goes to the core
 // name store, which Apple Home, the Hue apps and this page share; it is not an undo step.
-// A refusal puts the previous name back in the field and says why.
+// Its field has no maxlength, which would cut a pasted name: a name past the limit (in
+// characters, as the core counts) is refused. A refusal puts the previous name back in
+// the field and says why.
 function renameLamp(id,value){
  const l=lamps.find(l=>l.id===id);if(!l||!nameEditable(l))return;
  const v=String(value).trim();
@@ -1938,9 +1940,12 @@ function renameLamp(id,value){
  }
  return renameEnrolled(l,v);
 }
-function restoreName(l,why){
- const field=menuOpen&&selected===l.id?$('#object-menu')?.querySelector('.card-name'):null;
- if(field)field.value=l.name;
+const nameField=l=>menuOpen&&selected===l.id?$('#object-menu')?.querySelector('.card-name'):null;
+// After an answer (``sent``: the field and the name it sent), only a field that still holds
+// that name is set: one typed in again meanwhile keeps the new draft.
+function restoreName(l,why,sent){
+ const field=nameField(l);
+ if(field&&(!sent||field===sent.field&&field.value.trim()===sent.value))field.value=l.name;
  if(why)tell(why);
 }
 const namesSending=new Map();
@@ -1950,13 +1955,14 @@ async function renameEnrolled(l,v){
  // Enter and the field's change event both ask: one request per name.
  if(namesSending.get(l.id)===v)return;
  namesSending.set(l.id,v);
+ const sent={field:nameField(l),value:v};
  let status=0,body={};
  try{const r=await fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name:v})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
  namesSending.delete(l.id);
  if(status===200&&body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)){
-  takeNames(body.names);restoreName(l);placeOpenMenu();return;
+  takeNames(body.names);restoreName(l,'',sent);placeOpenMenu();return;
  }
- restoreName(l,status===400?'Name not accepted':'Name not saved');
+ restoreName(l,status===400?'Name not accepted':'Name not saved',sent);
 }
 // Blink asks the adapter to flash the real lamp once; the drawing blinks too, so the owner sees which lamp was asked.
 const BLINK_REFUSED={'lamp off':'The lamp is off','writer closed':'The lamp is still turning on','sync active':'The lamp is syncing','busy':'The lamp is already blinking','paused':'Light output is paused','brightness unknown':'The lamp has not reported its brightness yet'};
