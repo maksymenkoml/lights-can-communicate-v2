@@ -34,6 +34,7 @@ from homekit_power import (  # noqa: E402
 from hue_area import HueArea  # noqa: E402
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
 from hue_link import HueBridgeLink  # noqa: E402
+from lamp_names import GOVEE_LIMIT, LampNames  # noqa: E402
 from rooms import Rooms  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
 
@@ -880,7 +881,7 @@ def loopback_server(bind, port, handler, homekit):
 def handler_for(controller, token, hue_proxies=None, video_output=None,
                 power_owner=None, power_token=None, service_info=None, catalog=None, preview=None,
                 power_requests=None, homekit=None, identify=None, sync_off=None,
-                calibration=None, lights=None, lan_address=None):
+                calibration=None, lights=None, lan_address=None, lamp_names=None):
     # Names this adapter process in /status: a restart that lands between two
     # polls of the container still shows as a new process.
     instance = secrets.token_hex(8)
@@ -1057,6 +1058,14 @@ def handler_for(controller, token, hue_proxies=None, video_output=None,
                                               "observed": owner_observed(observed),
                                               **owner_exchange(broker.exchange(
                                                   envelope, capability, observed, accepted))})
+                elif self.path == "/homekit" and isinstance(payload, dict) and "name" in payload:
+                    # A HomeKit rename: a signed write of the one name shared by every app.
+                    light, name = homekit.wire_name(payload)
+                    try:
+                        lamp_names.set(light, name, "homekit", GOVEE_LIMIT)
+                    except OSError:
+                        return self.respond(503, {"accepted": False})
+                    return self.respond(200, {"accepted": True, **homekit.wire_state()})
                 elif self.path == "/homekit":
                     confirmed = homekit.set(homekit.wire_intent(payload))
                     return self.respond(200 if confirmed else 503,
@@ -1221,6 +1230,11 @@ def main(argv=None, service_info=None):
                 if light not in NATIVE_SOURCES} if native_profile else None,
         migrated={light for light in native_profile.channels if light in NATIVE_SOURCES}
         if native_profile else frozenset())
+    # One lamp name per light, shared by Light Studio, the gateway and this adapter. The
+    # first start seeds it from the role names of an older layout, so it opens before any
+    # server thread can save the layout in the new format (which drops those names).
+    lamp_names = LampNames(state_dir / "lamp-names.json", seed=layout_store.legacy_role_names)
+    lamp_names.names()
     composition_profile = layout_store.sync_profile()
     prepare_targets(config["targets"], composition_profile)
     if not args.token_file.exists():
@@ -1246,7 +1260,7 @@ def main(argv=None, service_info=None):
             power_owner = homekit = HomeKitPower(
                 config["targets"], state_dir / "homekit-power.json", power_sender,
                 observe=lambda: controller.power_observations(),
-                idle=lambda light: idle["check"](light), names=layout_store.names,
+                idle=lambda light: idle["check"](light), names=lamp_names.names,
                 release=lambda light: idle["release"](light),
                 core_version=(service_info or {}).get("version"))
             power_requests = HomeKitRequests(homekit)
@@ -1408,6 +1422,7 @@ def main(argv=None, service_info=None):
         calibration=calibration_session,
         lights=enrollment,
         lan_address=args.lan_address,
+        lamp_names=lamp_names,
     )
     server = ThreadingHTTPServer((args.bind, args.port), handler)
     server.by_destination = by_destination(args.bind)
