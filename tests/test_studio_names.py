@@ -127,6 +127,7 @@ class StudioNamesTests(unittest.TestCase):
 
     def test_a_failing_store_is_503_and_reads_still_answer(self):
         # A directory in place of the store file cannot be written or replaced.
+        (self.state / "lamp-names.json").unlink()
         (self.state / "lamp-names.json").mkdir()
         status, body = self.request("/api/names", {"light": HUE, "name": "x"})
         self.assertEqual((status, body), (503, {"error": "names unavailable"}))

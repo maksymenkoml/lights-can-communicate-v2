@@ -1,5 +1,6 @@
 """Rooms of connected lights: the room index and one layout per room (#78 stage 1)."""
 
+import errno
 import json
 import stat
 import subprocess
@@ -7,11 +8,20 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import LayoutStore, validate_layout  # noqa: E402
-from rooms import EDIT_LOCK_FILE, FIRST_ROOM, RoomRefused, Rooms, validate_index  # noqa: E402
+from lamp_names import LampNames  # noqa: E402
+from rooms import (  # noqa: E402
+    EDIT_LOCK_FILE,
+    FIRST_ROOM,
+    NamesUnavailable,
+    RoomRefused,
+    Rooms,
+    validate_index,
+)
 from test_desk_layout import layout  # noqa: E402
 
 SECOND = "room-0a1b2c3d"
@@ -123,8 +133,6 @@ class RoomsTests(unittest.TestCase):
                          {"govee-left": "Desk left", "play-left": "Left Play"})
 
     def test_a_failing_names_guard_blocks_every_layout_write(self):
-        from rooms import NamesUnavailable
-
         data = current(version=9, **{"govee-left": {"name": "Left"}})
         (self.state / "desk-layout.json").write_text(json.dumps(data))
         before = (self.state / "desk-layout.json").read_text()
@@ -149,6 +157,87 @@ class RoomsTests(unittest.TestCase):
         rooms.before_write = lambda: calls.append(1)
         rooms.save(FIRST_ROOM, current())
         self.assertEqual(len(calls), 4)
+
+    def files(self):
+        """Every saved room file with its bytes."""
+        return {str(path.relative_to(self.state)): path.read_bytes()
+                for path in self.state.rglob("*.json")}
+
+    def test_a_failing_names_guard_changes_no_file_in_any_mutator(self):
+        changes = {
+            "save": lambda rooms: rooms.save(SECOND, current("Bedroom", rows=["play-right"])),
+            "create": lambda rooms: rooms.create("Kitchen"),
+            "rename": lambda rooms: rooms.rename(SECOND, "Den"),
+            "reorder": lambda rooms: rooms.reorder([SECOND, FIRST_ROOM]),
+            "delete": lambda rooms: rooms.delete(SECOND, []),
+            "move": lambda rooms: rooms.move("play-right", FIRST_ROOM),
+            "place": lambda rooms: rooms.place("play-left", SECOND),
+            "place_sync_box": lambda rooms: rooms.place_sync_box(None)}
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                rooms = self.two_rooms()
+                before = self.files()
+                rooms.before_write = mock.Mock(side_effect=OSError("names store unwritable"))
+                with self.assertRaises(NamesUnavailable):
+                    change(rooms)
+                self.assertEqual(self.files(), before)
+                rooms.before_write.assert_called_once_with()
+
+    def test_the_names_guard_runs_once_and_never_in_a_restore(self):
+        for materialized in (False, True):
+            with self.subTest(materialized=materialized):
+                if materialized:
+                    rooms = self.two_rooms()
+                else:
+                    (self.state / "desk-layout.json").write_text(json.dumps(current()))
+                    rooms = Rooms(self.state)
+                calls = []
+
+                def guard(calls=calls):
+                    # A second call would fail halfway through the change.
+                    calls.append(1)
+                    if len(calls) > 1:
+                        raise OSError("names store unwritable")
+
+                rooms.before_write = guard
+                before = rooms.state()
+                rooms.create("Kitchen")
+                rooms.restore(before)
+                self.assertEqual(calls, [1])
+                self.assertEqual(rooms.state(), before)
+
+    def test_an_unreadable_room_index_gives_no_partial_seed(self):
+        rooms = self.two_rooms()
+        office = current("Office", version=9, rows=[r for r in ROLES if r != "play-right"],
+                         **{"govee-left": {"name": "Desk left"}})
+        (self.state / "rooms" / (FIRST_ROOM + ".json")).write_text(json.dumps(office))
+        names = LampNames(self.state / "lamp-names.json", seed=rooms.legacy_role_names)
+        read_text, failures = Path.read_text, [1]
+
+        def flaky(path, *args, **kwargs):
+            if path.name == "rooms.json" and failures:
+                failures.pop()
+                raise OSError(errno.EIO, "io")
+            return read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", flaky):
+            with self.assertRaises(OSError):
+                names.ensure_seeded()
+            self.assertFalse((self.state / "lamp-names.json").exists())
+            names.ensure_seeded()
+        self.assertEqual(names.names(), {"govee-left": "Desk left", "play-right": "Bed"})
+
+    def test_a_corrupt_room_index_gives_no_seed_and_refuses_the_write(self):
+        rooms = self.two_rooms()
+        (self.state / "rooms.json").write_text("{not json")
+        names = LampNames(self.state / "lamp-names.json", seed=rooms.legacy_role_names)
+        rooms.before_write = names.ensure_seeded
+        before = self.files()
+        with self.assertRaises(OSError):
+            rooms.legacy_role_names()
+        with self.assertRaises(NamesUnavailable):
+            rooms.create("Kitchen")
+        self.assertEqual(self.files(), before)
 
     def test_sync_drives_only_the_lights_of_the_sync_room(self):
         rooms = self.two_rooms()

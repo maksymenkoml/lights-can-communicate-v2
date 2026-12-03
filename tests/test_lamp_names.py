@@ -144,6 +144,53 @@ class LampNamesTests(unittest.TestCase):
         names.ensure_seeded()
         self.assertEqual(names.names(), {"govee-left": "Desk left"})
 
+    def test_an_empty_seed_finishes_with_an_empty_store(self):
+        calls = []
+
+        def seed():
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(errno.EIO, "a room file became unreadable")
+            return {}
+
+        names = self.store(seed=seed)
+        names.ensure_seeded()
+        self.assertEqual(json.loads(self.path.read_text()), {"version": 1, "lights": {}})
+        # The seed is done for every process; a later read error blocks nothing.
+        names.ensure_seeded()
+        self.store(seed=seed).ensure_seeded()
+        self.assertEqual(calls, [1])
+
+    def test_an_empty_store_answers_like_a_missing_one(self):
+        self.store(seed=dict).ensure_seeded()
+        self.assertTrue(self.path.exists())
+        names = self.store()
+        self.assertEqual((names.names(), names.entry("hue-monitor")), ({}, None))
+        self.assertEqual(names.prune({"hue-monitor"}), [])
+        self.assertIs(names.seed("hue-monitor", "Strip", "hue", HUE_LIMIT), True)
+        self.assertIs(names.adopt("play-left", "Shelf", "virtual", HUE_LIMIT), True)
+
+    def test_a_store_that_cannot_be_checked_is_not_a_missing_one(self):
+        names = self.store(seed=dict)
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        self.assertEqual(names.names(), {"govee-left": "Desk"})
+        before = self.path.read_text()
+        stat = Path.stat
+
+        def failing(path, **options):
+            if path == self.path:
+                raise OSError(errno.EIO, "io")
+            return stat(path, **options)
+
+        with mock.patch.object(Path, "stat", failing), \
+                mock.patch("os.path.exists", return_value=False):
+            for write in (names.ensure_seeded,
+                          lambda: names.set("govee-right", "R", "studio", GOVEE_LIMIT)):
+                with self.assertRaises(OSError):
+                    write()
+            self.assertEqual(names.names(), {"govee-left": "Desk"})
+        self.assertEqual(self.path.read_text(), before)
+
     def test_seed_runs_before_the_first_set(self):
         names = self.store(seed=lambda: {"govee-left": "Desk left"})
         names.set("govee-right", "Right", "homekit", GOVEE_LIMIT)

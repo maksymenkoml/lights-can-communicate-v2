@@ -188,6 +188,15 @@ class OwnerNamesTests(StoreTestCase):
         self.assertEqual((entry["name"], entry["source"]), ("Desk strip", "studio"))
         self.assertEqual(fixture.lights["3"].name, "Desk strip")
 
+    def test_an_empty_store_takes_the_virtual_name_like_a_missing_one(self):
+        fixture = self.fixture()
+        LampNames(fixture.store.path, seed=dict).ensure_seeded()
+        self.assertTrue(fixture.store.path.exists())
+        fixture.lights["1"].name = "Old Govee name"
+        fixture.lights["3"].name = "Reading lamp"
+        self.assertEqual(fixture.owner.apply(announce=False), [])
+        self.assertEqual(fixture.store.names(), {"strip": "Reading lamp"})
+
     def test_a_default_name_does_not_seed(self):
         fixture = self.fixture()
         fixture.lights["3"].name = "Hue Play Center"

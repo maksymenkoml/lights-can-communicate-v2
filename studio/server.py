@@ -542,7 +542,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     rooms = Rooms(state_dir)
     # The core name store takes the names an older layout holds before anything saves a
     # layout: a save rewrites it without them. A seed that fails at start is retried, and
-    # every layout save is refused until it is stored.
+    # every room change is refused until it is stored.
     lamp_names = LampNames(state_dir / "lamp-names.json", seed=rooms.legacy_role_names)
     rooms.before_write = lamp_names.ensure_seeded
     try:

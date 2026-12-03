@@ -11,6 +11,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -235,6 +236,35 @@ class StudioRoomTests(unittest.TestCase):
         self.assertFalse((self.state / "rooms.json").exists())
         self.assertTrue((self.state / "desk-layout.json").exists())
         self.assertEqual(self.request("/api/rooms")[1]["sync"], FIRST_ROOM)
+
+    def test_a_refused_enrollment_is_answered_when_the_names_store_fails_meanwhile(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        index = (self.state / "rooms.json").read_bytes()
+        # An older layout whose role name is not in the store yet.
+        path = self.state / "rooms" / (FIRST_ROOM + ".json")
+        data = json.loads(path.read_text())
+        data["version"] = 9
+        data["devices"][0]["name"] = "Desk left"
+        path.write_text(json.dumps(data))
+        (self.state / "lamp-names.json").unlink(missing_ok=True)
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
+        post, failing = self.answers, mock.patch(
+            "lamp_names.LampNames._save", side_effect=OSError("disk full"))
+
+        class Answers(dict):
+            def __getitem__(inner, route):
+                # The disk fills up once the adapter has the request.
+                failing.start()
+                return post[route]
+
+        self.answers = Answers()
+        try:
+            result = self.request("/api/lights/enroll", {"id": "device-" + "b" * 32,
+                                                         "room": room})
+        finally:
+            failing.stop()
+        self.assertEqual(result, (409, {"accepted": False, "reason": "unavailable"}))
+        self.assertEqual((self.state / "rooms.json").read_bytes(), index)
 
     def test_an_enrolled_light_joins_the_named_room(self):
         room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]

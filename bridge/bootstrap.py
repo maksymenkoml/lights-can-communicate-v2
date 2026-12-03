@@ -94,7 +94,7 @@ state.chmod(0o700)
 layout_store = Rooms(state)
 # The core name store keeps one name per lamp. It takes the names an older layout
 # holds before anything saves a layout: a save rewrites the layout without them. A
-# seed that fails at start is retried, and every layout save waits until it is stored.
+# seed that fails at start is retried, and every room change waits until it is stored.
 lamp_names = LampNames(state / "lamp-names.json", seed=layout_store.legacy_role_names)
 layout_store.before_write = lamp_names.ensure_seeded
 try:
@@ -1349,6 +1349,9 @@ def apply_desk_placement(placement, reader, response):
         retry = desk_last.get(reader) == placement
         changes, known = ({}, {}) if retry else desk_moves(placement, desk_seen.get(reader, {}))
         if changes:
+            # First, so a refusal here restores nothing: a restore rewrites the layouts
+            # without the role names that the name store could not take.
+            layout_store.ensure_names()
             rooms_before = layout_store.state()
             move_desk_rows(changes)
         hue_placement.save(state, {**desk_placement, **placement})

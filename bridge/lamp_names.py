@@ -14,9 +14,9 @@ file. Every read-modify-write holds an advisory file lock, so two processes neve
 each other's change; a reader sees a change when the file's stat signature moves.
 
 While the file is missing, the seed (the role names of a layout from before version 10)
-is stored first. It is retried until it is written: ``ensure_seeded`` raises when it
-cannot be, and every writer of a layout file calls it first, because the layout it
-writes no longer carries those names.
+is stored first, also when it is empty: the file says that the seed is done. It is
+retried until it is written: ``ensure_seeded`` raises when it cannot be, and every change
+of the rooms calls it first, because a written layout no longer carries those names.
 """
 
 import contextlib
@@ -106,9 +106,6 @@ class LampNames:
         self.lock = threading.RLock()
         self.signature = None
         self.lights = {}
-        # True once the seed was stored, or found empty, without an error. A reader tries
-        # it until then; a writer and ``ensure_seeded`` whenever the file is missing.
-        self.seed_done = False
 
     # -- reading ----------------------------------------------------------------
     def names(self):
@@ -171,24 +168,30 @@ class LampNames:
     def ensure_seeded(self):
         """Store the seed when the file is missing; OSError when it cannot be read or written.
 
-        A writer of a layout file calls it first, so the role names of an older layout
-        are in the store before the layout that drops them replaces it.
+        A change of the rooms calls it first, so the role names of an older layout are in
+        the store before the layout that drops them replaces it.
         """
-        if self.first_names is None or self.path.exists():
-            return
-        with self._update():
-            pass
+        if self.first_names is not None and self._missing():
+            with self._update():
+                pass
 
     def _seed_for_reader(self):
-        """A reader stores the seed while it is not done; a failure is tried again."""
-        if self.first_names is None or self.seed_done or self.path.exists():
-            return
+        """A reader stores the seed while the file is missing; a failure is tried again."""
         try:
             self.ensure_seeded()
         except OSError:
-            # The reader sees no names yet; the next read, any write and every layout
-            # save try again, and a layout save is refused until the seed is stored.
+            # The reader sees no names yet; the next read, any write and every change of
+            # the rooms try again, and such a change is refused until the seed is stored.
             pass
+
+    def _missing(self):
+        """True without a store file; a file that cannot be checked raises ``OSError``
+        (``Path.exists`` may call it missing, and the seed would replace its names)."""
+        try:
+            self.path.stat()
+        except FileNotFoundError:
+            return True
+        return False
 
     def set(self, light, name, source, limit):
         """Store ``name`` for ``light``; False when it is already the stored name.
@@ -306,8 +309,8 @@ class LampNames:
     def _update(self):
         """The entries to change, under both locks; a missing file takes the seed first.
 
-        The seed is read before the locks are taken: it reads the layouts, whose lock a
-        layout writer holds while it calls ``ensure_seeded``.
+        The seed is read before the locks are taken: a writer of the layouts it reads
+        holds their locks while it calls ``ensure_seeded``.
         """
         first = self._first()
         with self._exclusive():
@@ -315,7 +318,7 @@ class LampNames:
 
     def _first(self):
         """The seed's entries while the file is missing, else None."""
-        if self.first_names is None or self.path.exists():
+        if self.first_names is None or not self._missing():
             return None
         lights = {}
         for light, name in (self.first_names() or {}).items():
@@ -326,13 +329,12 @@ class LampNames:
 
     def _load_for_update(self, first):
         """The stored entries; a missing file stores ``first`` (the seed) and starts with it."""
-        if self.path.exists():
+        if not self._missing():
             return self._read()
-        if first:
-            self._save(first)
-        if first is not None:
-            self.seed_done = True
-        return dict(first or {})
+        if first is None:
+            return {}
+        self._save(first)
+        return first
 
     def _save(self, lights):
         _write_json(self.path, {"version": VERSION, "lights": lights})

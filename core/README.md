@@ -973,12 +973,17 @@ bridge once, as before this change; a Hue lamp without a name takes the name its
 physical bridge shows.
 
 On the first start without `lamp-names.json`, the role names of an older layout
-(version 9 or earlier) are copied into the store once as `studio` names. That seed
-is retried until it is written: while the file is missing, every layout write
-(Light Studio's layout and room routes, the gateway's Hue placement) first calls
-`LampNames.ensure_seeded()` through `Rooms.before_write`, and an error refuses the
-write (Light Studio: 503 `{"error": "names unavailable"}`) and leaves the older
-layout as it is. Reads keep working.
+(version 9 or earlier) are copied into the store once as `studio` names; without
+any, an empty store is written, so the file says that this is done. Until then it is
+retried: every change of the rooms (Light Studio's layout and room routes, an
+enrollment into a room, the gateway's Hue placement) first calls
+`LampNames.ensure_seeded()` through `Rooms.ensure_names()`, before it touches
+`rooms.json` or a layout. An error refuses the change (Light Studio: 503
+`{"error": "names unavailable"}`) and leaves every file as it is. A layout that
+cannot be read is such an error, and so is a `rooms.json` that cannot be read or is
+corrupt: the names of some rooms only are never stored. A corrupt `rooms.json`
+without a name store therefore blocks room changes and renames until it is repaired
+or restored from a backup. Reads keep working.
 Version 10 layouts do not load in an older image, so a rollback needs the
 layouts restored by hand (the backup taken at that upgrade, in `backups/`, holds
 them). A name is applied where it changes, and once at start:

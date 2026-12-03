@@ -92,9 +92,11 @@ The owner chose approach 1.
 - The store is the only place the six office roles' owner names live. On the first
   start, the existing role names from the room layouts move into it (source `studio`),
   and the layout stops carrying them (layout version 10). A seed that cannot be stored
-  (a disk error) is retried until it is written: every layout write in Light Studio and
-  the gateway stores it first and is refused while it cannot (Light Studio answers 503
-  `{"error": "names unavailable"}`), so no layout save drops those names. The owner chose no
+  (a disk error) is retried until it is written: every change of the rooms in Light Studio
+  and the gateway stores it first, before it touches a file, and is refused while it cannot
+  (Light Studio answers 503 `{"error": "names unavailable"}`), so no change drops those
+  names. The seed is all or nothing: a room index or layout that cannot be read stores
+  nothing. Without older names an empty store is written, which ends the seed. The owner chose no
   backward compatibility: an older image cannot read a version 10 layout, so a
   rollback needs the layouts restored by hand.
 
