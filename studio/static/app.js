@@ -1953,6 +1953,8 @@ function restoreName(l,why,answered){
 }
 // One request at a time per lamp: a name chosen meanwhile is sent after the answer, so the
 // last choice wins. Enter and the field's change event both ask: the same name is sent once.
+// A request without an answer ends after a while, so it does not hold back the next name.
+const RENAME_TIMEOUT_MS=10000;
 async function renameEnrolled(l,v){
  const long=[...v].length>nameLimit(l.id);
  if(!v||long||v===chosenName(l)){restoreName(l,long?'Name is too long':'');return}
@@ -1962,7 +1964,8 @@ async function renameEnrolled(l,v){
  let status,body,name;
  do{
   name=namesSending.get(l.id);status=0;body={};
-  try{const r=await fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),RENAME_TIMEOUT_MS);
+  try{const r=await fetch('/api/names',{signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name})});status=r.status;body=await r.json().catch(()=>({}))}catch{}finally{clearTimeout(timer)}
   if(status===200&&!(body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)))status=0;
   if(status===200)takeNames(body.names);
  }while(namesSending.get(l.id)!==name);

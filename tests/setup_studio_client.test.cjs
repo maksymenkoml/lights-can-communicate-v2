@@ -231,7 +231,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/names'){
     const post=options.method==='POST',body=post?JSON.parse(options.body):null;requests.names.push({method:post?'POST':'GET',body,at:now});
-    if(post){const result=namePost?await namePost(body,server):null;if(result)return response(result.status,result.body);server.names[body.light]=body.name}
+    if(post){const result=namePost?await namePost(body,server,options):null;if(result)return response(result.status,result.body);server.names[body.light]=body.name}
     return response(200,{names:structuredClone(server.names)});
    }
    if(url==='/api/power'){assert.ok(power,'unexpected power change');const result=await power(JSON.parse(options.body));return response(result.status,result.body)}
@@ -1601,6 +1601,22 @@ test('the last name chosen while a rename is pending wins, the old name too',asy
  await typeLampName(app,'One');await typeLampName(app,'Two');await typeLampName(app,'Three');
  await answer('One');await answer('Three');
  assert.deepEqual(sent().slice(2),['One','Three']);assert.equal(field().value,'Three');
+});
+
+test('a rename that gets no answer ends and the name chosen meanwhile is sent',async()=>{
+ const sent=[];
+ const app=await namedRoom({names:{'play-left':'Desk'},namePost:(body,server,options)=>{
+  sent.push(body.name);
+  if(body.name!=='Lamp')return null;
+  return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
+ }});await app.advance(100);
+ await openLampCard(app,'play-left');const input=await typeLampName(app,'Lamp');
+ await typeLampName(app,'Shelf');assert.deepEqual(sent,['Lamp']);
+ await app.advance(10000);
+ assert.deepEqual(sent,['Lamp','Shelf']);assert.equal(input.value,'Shelf');
+ // Without a newer choice the stored name comes back with a reason.
+ await typeLampName(app,'Lamp');await app.advance(10000);
+ assert.equal(input.value,'Shelf');assert.equal(app.$('#toast').textContent,'Name not saved');
 });
 
 test('an unusable name typed while a rename is pending gives way to the answer',async()=>{

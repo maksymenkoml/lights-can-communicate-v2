@@ -96,7 +96,9 @@ The owner chose approach 1.
   and the gateway stores it first, before it touches a file, and is refused while it cannot
   (Light Studio answers 503 `{"error": "names unavailable"}`), so no change drops those
   names. The seed is all or nothing: a room index or layout that cannot be read stores
-  nothing. Without older names an empty store is written, which ends the seed. The owner chose no
+  nothing. Without older names an empty store is written, which ends the seed. A layout
+  file that is not valid JSON has no names to take, so it does not block the seed; a
+  version 9 layout restored from a backup later is not read for names. The owner chose no
   backward compatibility: an older image cannot read a version 10 layout, so a
   rollback needs the layouts restored by hand.
 
