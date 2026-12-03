@@ -331,12 +331,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-row .lp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lp-hue-address{display:flex;gap:6px;padding:4px 10px 8px}
 .lp-hue-error{padding:0 10px 8px}
-.ah-row{align-items:start}
-.ah-row .lp-glyph{margin-top:2px}
-.ah-row .lp-name,.ah-row .lp-sub{white-space:normal}
-.ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 10px 8px 43px}
 /* The Apple Home setup code: a QR code on white (scanners need the contrast) and its digits. */
-.ah-setup{display:flex;align-items:center;gap:14px;padding:2px 10px 10px 43px}
 .ah-qr{width:112px;height:112px;flex:none;border-radius:4px}
 .ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.08em}
 .lp-row.hue-pairing{grid-template-columns:44px 1fr auto}
@@ -531,6 +526,47 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .box-info div{display:grid;gap:2px}
 .box-info b{font-weight:600}
 .box-info span{color:var(--muted);font-size:var(--fs-small)}
+
+/* Bridge: bottom right, directly left of undo and redo (the group is 90 px wide). It looks
+   like Objects; while pairing is open it shows the countdown and is highlighted. The card
+   opens above it, anchored to its right edge. */
+.bridge-control{position:absolute;right:128px;bottom:25px;z-index:6}
+.bridge-toggle{position:relative;display:flex;align-items:center;gap:10px;height:51px;padding:0 15px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui);white-space:nowrap;transition:border-color .15s ease,background .15s ease,color .15s ease}
+.bridge-toggle svg{width:17px;height:17px;color:var(--muted)}
+.bridge-toggle:hover,.bridge-toggle[aria-expanded=true]{border-color:var(--accent)}
+.bridge-toggle[data-pairing=open]{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.bridge-toggle[data-pairing=open] svg{color:var(--accent)}
+.bridge-time{min-width:3ch;font-weight:600;font-variant-numeric:tabular-nums}
+.bridge-attn i{position:absolute;top:-4px;right:-4px;width:10px;height:10px;border-radius:50%;background:var(--wait);box-shadow:0 0 0 2px var(--surface)}
+.bridge-sr,.bridge-toggle[data-pairing="open"] .bridge-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bridge-card{position:absolute;right:0;bottom:calc(100% + 8px);z-index:8;width:280px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 130px);padding-bottom:4px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui);overflow:auto}
+.bridge-card[hidden]{display:none}
+.bridge-card.opening{animation:card-in .18s cubic-bezier(.2,.8,.2,1) both}
+.bridge-card svg:not(.ah-qr){width:16px;height:16px;flex:none;color:var(--muted)}
+.bridge-card svg:not(.ah-qr) path,.bridge-card svg:not(.ah-qr) rect{fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+/* The name and its address, then one row per connection: icon, name, status or action. */
+.bridge-head{display:grid;gap:1px;padding:11px 14px 9px;border-bottom:1px solid var(--line)}
+.bridge-head b{font-weight:600}
+.bridge-head span{color:var(--muted);font-size:var(--fs-small);font-variant-numeric:tabular-nums}
+.bridge-row{display:grid;grid-template-columns:16px 1fr auto;align-items:center;gap:10px;min-height:40px;padding:4px 14px}
+.bridge-name{min-width:0}
+.bridge-status{color:var(--muted)}
+.bridge-row .btn.sm{height:26px;padding:0 10px;font-size:var(--fs-small)}
+.bridge-row .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent);font-variant-numeric:tabular-nums}
+.bridge-hint{display:block;margin:0;padding:0 14px 6px 40px;color:var(--muted);font-size:var(--fs-small);line-height:1.35}
+.bridge-card .note{padding:2px 14px 6px 40px}
+.bridge-card .ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 14px 8px 40px}
+.bridge-card .ah-setup{display:flex;align-items:center;gap:12px;padding:2px 14px 10px 40px}
+.bridge-card .ah-setup>div{display:grid;gap:2px;padding:0}
+.bridge-card .ah-setup .bridge-hint{padding:0}
+@media(max-width:850px){.bridge-control{right:116px}}
+@media(max-width:550px){
+ .bridge-control{right:88px;bottom:20px}
+ .bridge-toggle{min-width:43px;height:45px;padding:0 12px;justify-content:center;gap:8px}
+ .bridge-toggle .bridge-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ .bridge-card{right:-76px}
+}
+@media (prefers-reduced-motion:reduce){.bridge-card.opening{animation:none}.bridge-toggle{transition:none}}
 
 /* Rooms: the room name opens the room cards. */
 /* The room button sits in the top-right corner and looks like the Objects button. */

@@ -252,7 +252,8 @@ is not reachable. Removing a row from the layout does not disconnect its light.
 ## Objects panel
 
 The Objects button opens one panel for everything in the room: Lamps, Furniture,
-Found lamps, the Sync Box, the Hue bridge and Apple Home. Pointing at a row marks its object in
+Found lamps, the Sync Box and the Hue bridge. Apple Home is not here: it is a
+connection of our bridge and lives in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
 the room (a lamp's outline; a frame round the desk, a nightstand, the display or
 the Sync Box), and clicking the row selects it. Furniture lists the desk, the
 nightstands (cabinets) and the display with their sizes. The trash on a row, or
@@ -265,19 +266,6 @@ on the selected box) removes it from the room after a confirmation; a box in no
 room is offered to every room with a display ("Add here"). Another room never
 lists it: moving it means removing it there and adding it here.
 
-The Apple Home section shows what the built-in HomeKit bridge reports. Before
-the lamps are in Apple Home, it shows the setup code as a QR code and digits to
-scan in the Home app; then it says that the Govee lamps are in Apple Home. When
-the bridge does not run, it says that Apple Home can't reach the lamps; with
-HomeKit power off in `core.json`, that Apple Home is off for these lamps. An
-install whose Homebridge plugin was paired offers **Move from Homebridge**: the
-owner chooses a Homebridge backup, the core takes the plugin's bridge identity
-from it, and the section asks to remove the plugin from Homebridge. The
-built-in bridge starts once the plugin has stopped for a minute, so the old and
-the new bridge never run together. A refused backup says why; **Add as new**
-gives Apple Home the lamps again without their rooms and scenes. While the
-lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
-Apple Home with its rooms and scenes.
 The display of the Sync Box room cannot be removed ("The Sync Box needs a display
 in its room"). "+ Desk" and "+ Display" add a missing one: the desk at the room
 axis, the display on the desk or hanging at 110 cm. A new room is empty.
@@ -419,6 +407,55 @@ Routes (local origin only; answers never contain the token or the certificate):
 
 The page polls the state every 3 s (every second while connecting) and stops
 while hidden.
+
+## Bridge pairing
+
+The Hue app and the Hue Sync app ask the owner to press the link button on the
+virtual Hue bridge. The Bridge button at the bottom right, left of undo and redo,
+presses it. The card is a compact list: the bridge's name with its LAN address below,
+then one row per connection (icon, name, and a status or action on the right). The
+row **Hue app, Sync Box** has a small **Link button**, which opens the gateway's
+30-second window (`POST /probe/link`); what it is for ("Press it when the Hue app or
+Sync Box asks you to press the button on the bridge.") is its tooltip and
+description, not text in the card. While the window is open the Bridge button shows
+the countdown (for example `0:27`) and the Link button reads `Pressed · 0:27` and is
+highlighted; pressing again gives a fresh 30 s. Closing the card (Esc,
+an outside click, the button again) leaves the window open. The server keeps the
+window, so a reloaded page still counts down.
+
+The probe token (`probe-token` in the gateway's state directory) is read by the
+server only, never returned or logged. Routes (local origin only):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable", "ip", "pairing_until", "now"}` when the gateway does not answer: the window Light Studio opened still counts down |
+| `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
+
+The second row is **Apple Home**, with its state on the right (Added, Not added,
+Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
+states what the owner needs shows under the row: the setup code (QR and digits), the
+move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
+needs the owner (any state but Added and Off), the Bridge button shows a small
+attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
+the card never opens by itself. The state is read when the page loads and when the
+card opens, every 5 s while the card is open and the owner has something to do, and
+every 30 s while the card is closed and the dot shows, so the dot goes once Apple Home
+needs nothing. A failed read keeps the last state; only a server without Apple Home
+(404) removes the row. When the gateway does not give its name, the card keeps the
+last name it read and the configured address from the 503 answer.
+
+The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
+are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home
+app; then its status is Added. When the bridge does not run, the status is Not
+running with the reason; with HomeKit power off in `core.json`, it is Off. An
+install whose Homebridge plugin was paired offers **Move from Homebridge**: the
+owner chooses a Homebridge backup, the core takes the plugin's bridge identity
+from it, and the card asks to remove the plugin from Homebridge. The
+built-in bridge starts once the plugin has stopped for a minute, so the old and
+the new bridge never run together. A refused backup says why; **Add as new**
+gives Apple Home the lamps again without their rooms and scenes. While the
+lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
+Apple Home with its rooms and scenes.
 
 ## Hardware notes
 

@@ -1094,17 +1094,17 @@ function displaySvg(g){
 }
 // A cabinet: a wood top from its back edge to its front over a front with one drawer and a
 // plinth, at any width and height.
-// cabinetSvg draws these shapes; cabinetCover gives the solid ones on the screen (the plinth
+// cabinetSvg draws these shapes (top is the height of the front, lid the wood top); cabinetCover gives the solid ones on the screen (the plinth
 // shadow is see-through).
 function cabinetShape(c){
  const w=c.width*3.3,left=500+c.x*3.3-w/2,top=740-c.height*3.3,d0=c.depth??0,d1=d0+(c.deep??PIECE_DEEP.cabinet.fallback),x0=c.x-c.width/2,x1=c.x+c.width/2;
- return {w,left,top,d0,d1,x0,x1,body:{x:left+2,y:top+10,w:w-4,h:732-top-10},edge:{x:left,y:top,w,h:14},top:[[x0,c.height,d0],[x1,c.height,d0],[x1,c.height,d1],[x0,c.height,d1]]};
+ return {w,left,top,d0,d1,x0,x1,body:{x:left+2,y:top+10,w:w-4,h:732-top-10},edge:{x:left,y:top,w,h:14},lid:[[x0,c.height,d0],[x1,c.height,d0],[x1,c.height,d1],[x0,c.height,d1]]};
 }
-function cabinetCover(c){const s=cabinetShape(c);return [roomCover(s.top),wallCover(s.d1,s.body),wallCover(s.d1,s.edge)]}
+function cabinetCover(c){const s=cabinetShape(c);return [roomCover(s.lid),wallCover(s.d1,s.body),wallCover(s.d1,s.edge)]}
 function cabinetSvg(c){
  const sh=cabinetShape(c),{w,left,top,d0,d1,x0,x1}=sh,right=left+w,cx=left+w/2,body=732-top-14,dh=Math.min(18*3.3,body*.4),pw=Math.min(34,w*.4);
  let s='<path class="furniture-shadow" d="M'+spot(x0-2,0,d0)+'L'+spot(x1+2,0,d0)+'L'+spot(x1+4,0,d1+4)+'L'+spot(x0-4,0,d1+4)+'Z" fill="#172334" opacity=".16" filter="url(#furniture-shadow)"/>';
- s+='<path class="cabinet-top" d="M'+sh.top.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
+ s+='<path class="cabinet-top" d="M'+sh.lid.map(p=>spot(...p)).join('L')+'Z" fill="url(#wood-top)"/>';
  let f='<rect x="'+(left+6)+'" y="732" width="'+(w-12)+'" height="8" fill="#2b3442" opacity=".5"/>';
  f+='<rect x="'+sh.body.x+'" y="'+sh.body.y+'" width="'+sh.body.w+'" height="'+sh.body.h+'" rx="2" fill="var(--wood-front)"/>';
  f+='<rect x="'+(left+5)+'" y="'+(top+16)+'" width="'+(w-10)+'" height="'+(dh-3)+'" rx="2" fill="var(--wood-top)" fill-opacity=".3" stroke="#5a3d22" stroke-opacity=".25"/>';
@@ -2365,7 +2365,8 @@ function hueClick(e){
  return true;
 }
 // Apple Home: the built-in HomeKit bridge says itself whether the Govee lamps are in
-// Apple Home. Until they are, the panel shows its setup code to scan in the Home app;
+// Apple Home. It is a connection of our bridge, so the Bridge card shows it. Until they are
+// added, the card shows the setup code to scan in the Home app;
 // an install with the external Homebridge plugin moves to it with a Homebridge backup.
 let appleHome=null,ahBusy=false,ahError='',ahTimer=null;
 const ahGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
@@ -2375,19 +2376,27 @@ const AH_STATES=['not-added','added','not-running','off','external','waiting'];
 function inAppleHome(){return appleHome?.state==='added'||appleHome?.state==='external'}
 async function refreshAppleHome(){
  const r=await hueCall('/api/homekit');
- appleHome=r.status===200&&AH_STATES.includes(r.body.state)?r.body:null;
+ // Only a server without Apple Home clears it; a passing failure keeps the last state,
+ // which is read again below while it needs the owner.
+ if(r.status===200&&AH_STATES.includes(r.body.state))appleHome=r.body;
+ else if(r.status===404)appleHome=null;
  clearTimeout(ahTimer);
- // While the owner scans the code or the move waits, follow the bridge.
- ahTimer=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state)&&panelKind==='list'?setTimeout(()=>refreshAppleHome().then(paintPanel),5000):null;
+ // While the owner scans the code or the move waits, follow the bridge; with the card
+ // closed, follow it slower so the Bridge button's dot goes when nothing is left to do.
+ const follow=appleHome&&['not-added','waiting','not-running'].includes(appleHome.state);
+ ahTimer=follow&&bridgeOpen?setTimeout(refreshAppleHome,5000):appleHomeNeedsAction()?setTimeout(refreshAppleHome,30000):null;
+ paintBridge();
 }
+// Apple Home needs the owner in every state but Added and Off: the Bridge button shows a dot.
+function appleHomeNeedsAction(){return !!appleHome&&!['added','off'].includes(appleHome.state)}
 async function appleHomeAnswer(r){
  ahBusy=false;
  if(r.status===200&&AH_STATES.includes(r.body.state)){appleHome=r.body;ahError=''}
  else ahError=AH_ERRORS[r.body?.error]||'The core is not answering; try again in a moment.';
- await refreshAppleHome();paintPanel();
+ await refreshAppleHome();
 }
 async function appleHomeMove(file){
- if(ahBusy||!file)return;ahBusy=true;ahError='';paintPanel();
+ if(ahBusy||!file)return;ahBusy=true;ahError='';paintBridge();
  let r;
  try{const res=await fetch('/api/homekit/move',{method:'POST',headers:{'Content-Type':'application/gzip'},body:file});r={status:res.status,body:await res.json().catch(()=>({}))}}
  catch{r={status:0,body:{}}}
@@ -2402,22 +2411,22 @@ function qrSvg(rows,code){
  rows.forEach((row,y)=>{for(let x=0;x<n;x++)if(row[x]==='1')d+='M'+(x+4)+' '+(y+4)+'h1v1h-1z'});
  return '<svg class="ah-qr" viewBox="0 0 '+size+' '+size+'" role="img" aria-label="Apple Home setup code '+esc(code)+'" shape-rendering="crispEdges"><rect width="'+size+'" height="'+size+'" fill="#fff"/><path fill="#000" d="'+d+'"/></svg>';
 }
-function appleHomeSection(){
+// Apple Home in the Bridge card: one row with its state on the right; what the owner needs
+// to do (the code to scan, the move, the reason) shows compactly under the row.
+function appleHomeRows(){
  const h=appleHome;if(!h)return '';
- const error=ahError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
- const head=state=>'<div class="lp-section"><span>Apple Home</span><span>'+state+'</span></div>';
- const row=(name,sub)=>'<div class="lp-row found ah-row"><span class="lp-glyph">'+ahGlyph+'</span><span><span class="lp-name">'+name+'</span><span class="lp-sub">'+sub+'</span></span><span></span></div>';
- if(h.state==='off')return head('Off')+row('Apple Home is off for these lamps','HomeKit power is off in core.json');
- if(h.state==='added')return head('Added')+row('Govee lamps are in Apple Home','Rooms, scenes and automations live in the Home app');
- if(h.state==='not-running')return head('Not running')+row("Apple Home can't reach the lamps",esc(h.reason||''));
- if(h.state==='waiting')return head('Moving')+row('Remove the plugin from Homebridge to finish the move','The built-in bridge starts a minute after the plugin stops')+error;
+ const error=ahError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
+ const rowOf=(status,detail='')=>bridgeRow(ahGlyph,'Apple Home','<span class="bridge-status">'+status+'</span>')+detail;
+ const hint=text=>'<p class="bridge-hint">'+text+'</p>';
+ if(h.state==='off')return rowOf('Off',hint('HomeKit power is off in core.json'));
+ if(h.state==='added')return rowOf('Added');
+ if(h.state==='not-running')return rowOf('Not running',h.reason?hint(esc(h.reason)):'');
+ if(h.state==='waiting')return rowOf('Moving',hint('Remove the plugin from Homebridge to finish the move. The built-in bridge starts a minute after the plugin stops.')+error);
  if(h.state==='external'){
-  // The actions get a line of their own: the panel is too narrow for them beside the text.
-  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new','data-tooltip':'Apple Home gets the lamps again, without their rooms and scenes'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
-  return head('Through Homebridge')+row('Govee lamps are in Apple Home through Homebridge','Homebridge, Settings, Backup: download a backup and choose it here')+actions+error;
+  const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
+  return rowOf('Through Homebridge',hint('Homebridge, Settings, Backup: download a backup and choose it here')+actions+error);
  }
- return head('Not added')+row('Add the Govee lamps to Apple Home','Scan it in the Home app')
-  +'<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<span class="ah-code">'+esc(h.setupCode||'')+'</span></div>'+error;
+ return rowOf('Not added','<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<div><span class="ah-code">'+esc(h.setupCode||'')+'</span><span class="bridge-hint">Scan it in the Home app</span></div></div>'+error);
 }
 function appleHomeClick(e){
  const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
@@ -2483,7 +2492,7 @@ function boxRoomClick(e){
  else if(action==='connect'){closePanel();openBoxCard('connect')}
  return true;
 }
-const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-ah','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
  const active=p.contains(document.activeElement)?document.activeElement:null;
@@ -2493,7 +2502,7 @@ function paintPanel(){
   +'<div class="lp-section"><span>Lamps</span></div>'+roomRows()
   +'<div class="lp-section"><span>Furniture</span></div>'+furnitureRows()
   +(found?'<div class="lp-section" id="lp-found"><span>Found</span></div>'+found:'')
-  +boxSection()+hueSection()+appleHomeSection();
+  +boxSection()+hueSection();
  p.scrollTop=top;
  const caret=active?.selectionStart;
  if(focusAttr){const next=p.querySelector('['+focusAttr+(focusValue?'="'+focusValue+'"':'')+']');next?.focus({preventScroll:true});if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret)}
@@ -2545,7 +2554,7 @@ function restoreLamp(id){const l=lamps.find(l=>l.id===id&&l.enabled===false);if(
 function askRemove(id){
  if(id in FURNITURE){const refusal=furnitureRefusal(id);if(refusal){tell(refusal);return}if(!furnitureHere(id))return}
  else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus()}
-function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel);refreshAppleHome().then(paintPanel)}
+function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel)}
 function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null;clearTimeout(hueTimer);hueTimer=null}
 async function refreshDiscovery(session){
  if(panelKind!=='list'||session!==discoverySession||discoveryLoading===session)return;
@@ -2920,6 +2929,10 @@ function tooltipLabelText(node){
  if(node.id==='undo')return node.disabled?'Nothing to undo':'Undo · ⌘Z';
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
  if(node.id==='list-toggle')return 'All objects';
+ if(node.dataset.bridge==='press')return BRIDGE_HINT;
+ if(node.dataset.ah==='new')return 'Apple Home gets the lamps again, without their rooms and scenes';
+ if(node.closest('#bridge-card'))return '';
+ if(node.id==='bridge-toggle')return bridgeOpen?'':(bridgeLeft()?'Link button pressed':'Press the link button for the Hue app or a Sync Box')+(appleHomeNeedsAction()?' · Apple Home needs setup':'');
  if(node.dataset.lamp)return '';
  if(node.closest('#stage')&&(['zone','desk','monitor','box'].includes(node.dataset.select)||isCabinet(node.dataset.select)))return '';
  return node.dataset.originalTitle||node.getAttribute('aria-label')||node.textContent.trim().replace(/\s+/g,' ');
@@ -2928,6 +2941,7 @@ function tooltipLabel(node){const label=tooltipLabelText(node);return repeatsTex
 function annotateTooltips(){
  document.querySelectorAll('#app button,#app [role="button"],#app [title],#app [data-tooltip]').forEach(node=>{
   const label=tooltipLabel(node);if(label&&node.dataset.tooltip!==label)node.dataset.tooltip=label;
+  else if(!label&&node.dataset.tooltip!==undefined)delete node.dataset.tooltip;
  });
  if(tooltipTarget&&!tooltipTarget.isConnected)hideTooltip();else if(tooltipTarget&&!$('#ui-tooltip').hidden&&$('#ui-tooltip').textContent!==tooltipTarget.dataset.tooltip)revealTooltip(tooltipTarget);
 }
@@ -3151,11 +3165,11 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
 $('#object-menu').addEventListener('click',e=>{const b=e.target.closest('[data-menu]');if(!b||b.disabled)return;e.stopPropagation();menuAction(b.dataset.menu)});
 const panel=$('#lamp-panel');
-// The backup picker lives outside the panel, which repaints while the owner chooses.
+// The backup picker lives outside the Bridge card, which repaints while the owner chooses.
 $('#ah-file').addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';appleHomeMove(file)});
 panel.addEventListener('click',e=>{
  if(e.target.closest('[data-close]')){e.stopPropagation();closePanel();return}
- if(hueClick(e)||appleHomeClick(e)||boxRoomClick(e))return;
+ if(hueClick(e)||boxRoomClick(e))return;
  const rm=e.target.closest('[data-remove]');if(rm){e.stopPropagation();askRemove(rm.dataset.remove);return}
  const furnish=e.target.closest('[data-furniture-add]');if(furnish){e.stopPropagation();addFurniture(furnish.dataset.furnitureAdd);return}
  if(e.target.closest('[data-remove-cancel]')){e.stopPropagation();const id=confirmRemove;confirmRemove=null;paintPanel();panel.querySelector('[data-list-lamp="'+id+'"]')?.focus();return}
@@ -3176,7 +3190,7 @@ $('#undo').addEventListener('click',undo);
 $('#redo').addEventListener('click',redo);
 $('#empty-add').addEventListener('click',e=>{e.stopPropagation();openAdd()});
 $('#sync-status').addEventListener('click',()=>{const st=cornerStatus();if(st.lamp)select(st.lamp);else if(['ready','offline','unauthorized'].includes(box.state))boxCard==='info'?closeBoxCard():openBoxCard('info')});
-new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state']});
+new MutationObserver(annotateTooltips).observe($('#app'),{subtree:true,childList:true,attributes:true,attributeFilter:['title','aria-label','disabled','aria-pressed','aria-expanded','data-state','data-pairing','data-attention']});
 document.addEventListener('pointermove',event=>{
  if(event.buttons||drag||pendingDevice){hideTooltip();return}
  const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-tooltip]');queueTooltip(target);
@@ -3195,6 +3209,7 @@ window.addEventListener('blur',hideTooltip);window.addEventListener('resize',hid
 const BOX_POLL_MS=3000,BOX_FAST_MS=1000,BOX_PAIR_S=30,BOX_RING=119.4,BOX_SAY_MS=4000;
 const boxIcons={
  box:'<rect x="3" y="7" width="14" height="6.5" rx="1.6"/><path d="M6 10.2h.01M14 10.2h2"/>',
+ bridge:'<rect x="3" y="10.5" width="14" height="6" rx="2"/><path d="M6.5 13.5h.01M7 7.8a4.2 4.2 0 0 1 6 0M4.8 5.4a7.5 7.5 0 0 1 10.4 0"/>',
  link:'<path d="M8.5 11.5l3-3M7 9l-1.8 1.8a2.6 2.6 0 0 0 3.7 3.7L10.7 13M13 11l1.8-1.8a2.6 2.6 0 0 0-3.7-3.7L9.3 7"/>',
  play:'<path d="M7 5.2v9.6L15 10z" fill="currentColor"/>',
  stop:'<rect x="6" y="6" width="8" height="8" rx="1.3" fill="currentColor"/>',
@@ -3344,6 +3359,96 @@ $('#sync-box').addEventListener('keydown',e=>{if(e.target.id==='box-ip'&&e.key==
 document.addEventListener('pointerdown',e=>{if(boxCard==='info'&&!e.target.closest('#sync-box,#stage [data-select="box"]'))closeBoxCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&boxCard){e.preventDefault();e.stopImmediatePropagation();closeBoxCard();$('#sync-box .box-bar button')?.focus()}},true);
 document.addEventListener('visibilitychange',()=>{++boxGeneration;clearTimeout(boxTimer);if(!document.hidden)refreshBox()});
+
+// ---------------------------------------------------------------- bridge --
+// The Bridge button opens the virtual Hue bridge's link-button window (30 s) for the Hue app
+// or a Sync Box. The server keeps the window; the page counts down on its own clock from
+// the seconds left when the answer arrived, so a different clock on the server does not matter.
+const BRIDGE_TICK_MS=250;
+// Said by the button's tooltip and description, not as text in the card.
+const BRIDGE_HINT='Press it when the Hue app or Sync Box asks you to press the button on the bridge.';
+const bridgeRow=(icon,name,end)=>'<div class="bridge-row">'+icon+'<span class="bridge-name">'+name+'</span>'+end+'</div>';
+const bridgeErrors={token:"Light Studio has no access to the bridge's link button. Restart the core and try again.",unavailable:'The bridge did not answer. Try again in a moment.'};
+let bridge=null,bridgeOpen=false,bridgeEnd=null,bridgeError='',bridgeBusy=false,bridgeTimer=null,bridgeKeyHtml='',bridgePresses=0;
+async function bridgeCall(route,body){
+ try{
+  const r=await fetch('/api/bridge'+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+  return {status:r.status,body:await r.json().catch(()=>({}))};
+ }catch{return {status:0,body:{}}}
+}
+function bridgeLeft(){return bridgeEnd===null?0:Math.max(0,Math.ceil((bridgeEnd-performance.now())/1000))}
+const bridgeClock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+// The window Light Studio keeps, on the server's clock; an answer without one changes nothing.
+function takeWindow(next){
+ if(typeof next?.now!=='number')return;
+ const left=typeof next.pairing_until==='number'?next.pairing_until-next.now:0;
+ bridgeEnd=left>0?performance.now()+left*1000:null;
+}
+async function refreshBridge(){
+ const presses=bridgePresses,r=await bridgeCall('');
+ if(r.status===200){bridge={name:typeof r.body.name==='string'?r.body.name:'',ip:typeof r.body.ip==='string'?r.body.ip:''};bridgeError=''}
+ else{
+  // Without the gateway's name the card keeps the last one and the configured address.
+  if(typeof r.body?.ip==='string')bridge={name:bridge?.name||'',ip:r.body.ip};
+  bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
+ }
+ // A read sent before a press may say the window is closed: the press's answer is newer.
+ if(presses===bridgePresses)takeWindow(r.body);
+ paintBridge();
+}
+async function pressLinkButton(){
+ if(bridgeBusy)return;
+ bridgeBusy=true;bridgeError='';bridgePresses++;paintBridge();
+ const r=await bridgeCall('/pairing',{});
+ bridgeBusy=false;
+ if(r.status===200){takeWindow(r.body);bridgeError=''}
+ else bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
+ paintBridge();
+}
+function paintBridge(){
+ clearTimeout(bridgeTimer);bridgeTimer=null;
+ const left=bridgeLeft();if(left===0)bridgeEnd=null;
+ const toggle=$('#bridge-toggle'),time=toggle.querySelector('.bridge-time'),card=$('#bridge-card');
+ toggle.setAttribute('aria-expanded',String(bridgeOpen));
+ if(left>0)toggle.dataset.pairing='open';else delete toggle.dataset.pairing;
+ const attention=appleHomeNeedsAction();
+ if(attention)toggle.dataset.attention='apple-home';else delete toggle.dataset.attention;
+ toggle.querySelector('.bridge-attn').hidden=!attention;
+ time.hidden=!left;time.textContent=left?bridgeClock(left):'';
+ card.hidden=!bridgeOpen;
+ if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
+ else{
+  const html='<div class="bridge-head"><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div>'
+   +bridgeRow(boxSvg('bridge'),'Hue app, Sync Box','<button type="button" class="btn sm" data-bridge="press" aria-description="'+esc(BRIDGE_HINT)+'"></button>')
+   +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
+   +appleHomeRows();
+  // The words change every second; the rest of the card is replaced only when it changes,
+  // and the focus stays on the Link button or the Apple Home action the owner is on.
+  if(html!==bridgeKeyHtml){
+   const active=card.contains(document.activeElement)?document.activeElement:null;
+   const had=active?.hasAttribute('data-ah')?'[data-ah="'+active.getAttribute('data-ah')+'"]':active?.hasAttribute('data-bridge')?'[data-bridge="'+active.getAttribute('data-bridge')+'"]':null;
+   bridgeKeyHtml=html;card.innerHTML=html;
+   if(had)card.querySelector(had)?.focus({preventScroll:true});
+  }
+  const press=card.querySelector('[data-bridge="press"]');
+  press.textContent=left?'Pressed · '+bridgeClock(left):'Link button';
+  press.classList.toggle('on',left>0);
+  press.disabled=bridgeBusy;
+ }
+ if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
+}
+function openBridgeCard(){
+ bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();refreshAppleHome();
+ const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
+ card.querySelector('[data-bridge="press"]')?.focus();
+}
+function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;paintBridge()}
+$('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
+$('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
+document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
+$('#bridge-toggle').insertAdjacentHTML('afterbegin',boxSvg('bridge'));
+refreshBridge();
 
 // ----------------------------------------------------------------- rooms --
 // The room name opens the room cards: each card draws its room small, the current one
