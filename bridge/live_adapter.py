@@ -720,12 +720,15 @@ class GoveeController:
                     # whether or not every command was delivered.
                     self.unconfirmed[light]["sent"] = now
                     self.unconfirmed[light]["refreshes"] += 1
-                handled = light in self.new_commands and bool(updates) and not self.streaming
-                if handled:
-                    # The attempt handles the command, delivered or not: further
-                    # attempts for it follow the bounded refresh rule.
+                if light in self.new_commands and not self.streaming:
+                    # A fresh status has been checked against the command (and the
+                    # send is not waiting for its slot), so it is handled, delivered
+                    # or not: later attempts follow the bounded refresh rule, and a
+                    # later change by another writer is never retaken for it.
                     self.new_commands.discard(light)
-                    self.unconfirmed[light] = {"target": target, "sent": now, "refreshes": 0}
+                    if updates:
+                        self.unconfirmed[light] = {
+                            "target": target, "sent": now, "refreshes": 0}
                 if updates and rate is not None:
                     interval = len(updates) / rate
                     previous = self.next_send.get(light)

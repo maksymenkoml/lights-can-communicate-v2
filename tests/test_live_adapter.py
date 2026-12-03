@@ -931,6 +931,18 @@ class LiveAdapterTests(unittest.TestCase):
         for at in (71, 100, 200):
             self.assertEqual(self.refresh_tick(at), [])
 
+    def test_a_command_the_lamp_already_shows_leaves_no_flag_for_a_later_app_scene(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.assertEqual(self.refresh_tick(2, colormode="rgb", rgb=[0, 200, 0]), [])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+        self.status_left = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        for at in (3, 10, 40, 100):
+            self.assertEqual(self.refresh_tick(at), [])
+
     def test_a_confirmed_plain_colour_is_not_sent_again(self):
         self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
                             "colorTemInKelvin": 0}
