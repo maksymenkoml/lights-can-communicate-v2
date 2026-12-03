@@ -1006,11 +1006,14 @@ them). A name is applied where it changes, and once at start:
   identifiers never change. See `homebridge/README.md`.
 - Physical Hue lights (`hue_strip_proxy.py`): the Hue app shows the name of the
   light's owner device, not the light resource's own name, so the core reads and
-  writes the device. `PinnedHueClient.read_owner_name()` reads the light, takes its
-  `owner` (`rtype` must be `device`; otherwise the pass fails and backs off) and
-  returns the device's `metadata.name`. `PinnedHueClient.rename(name)` sends only
-  `{"metadata": {"name": name}}` to that device (`PUT /clip/v2/resource/device/<id>`);
-  the bridge copies the device name to the light. Besides the pinned light path, the
+  writes the device when the device has only that light; otherwise the light's own name
+  (a multi-light fixture keeps one name per light). `PinnedHueClient.read_owner_name()`
+  reads the light, takes its `owner` (`rtype` must be `device`; otherwise the pass fails
+  and backs off) and reads the device; with exactly one `light` service, this light, it
+  returns the device's `metadata.name`, otherwise the light's own. `PinnedHueClient.rename(name)`
+  follows the last read and sends only `{"metadata": {"name": name}}` to that device
+  (`PUT /clip/v2/resource/device/<id>`; the bridge copies the device name to the light)
+  or to the pinned light, and refuses before any read. Besides the pinned light path, the
   client allows exactly that owner device path, learned from a read of the light, for
   a `GET` and for a `PUT` of exactly that body; the color `write()` allowlist is
   unchanged. `HueStripProxy.sync_owner_name()` runs in the

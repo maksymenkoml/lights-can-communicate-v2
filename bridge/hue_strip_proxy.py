@@ -114,6 +114,9 @@ class PinnedHueClient:
         # The owner device of the pinned light, learned from a read of the light. Its
         # name is the one the Hue app shows, so it is the only other thing reachable.
         self.owner_id = None
+        # Where the name lives, decided by the last read_owner_name(): "device" when the
+        # owner device has only this light, "light" otherwise (None before any read).
+        self.name_target = None
         self.requester = requester or self.request
         # The verified connection to the pinned bridge (HueBridgeLink).
         self.link = link
@@ -196,12 +199,16 @@ class PinnedHueClient:
         return light
 
     def read_owner_name(self):
-        """The light's name on the bridge: the name of its owner device.
+        """The light's name on the bridge.
 
-        The Hue app shows the device's name and the bridge copies it to the light, so
-        the light's own name is not the one to compare or write.
+        The Hue app shows the name of the owner device and the bridge copies it to the
+        light, so when the device has exactly one light service and it is this light,
+        the device name is the one to compare and write. A device with more than one
+        light (a multi-light fixture) is shared, so each light keeps its own name:
+        then this light's own ``metadata.name`` is read and written. Decided per read.
         """
-        self.read()
+        self.name_target = None
+        light = self.read()
         if self.owner_id is None:
             raise ValueError("The Hue light has no owner device")
         owner = self.owner_id
@@ -209,7 +216,14 @@ class PinnedHueClient:
         device = result["data"][0]
         if device.get("id") != owner:
             raise ValueError("Wrong native Hue device")
-        return (device.get("metadata") or {}).get("name")
+        services = device.get("services")
+        lights = [item for item in services if isinstance(item, dict)
+                  and item.get("rtype") == "light"] if isinstance(services, list) else []
+        if len(lights) == 1 and lights[0].get("rid") == self.resource_id:
+            self.name_target = "device"
+            return (device.get("metadata") or {}).get("name")
+        self.name_target = "light"
+        return (light.get("metadata") or {}).get("name")
 
     def write(self, body):
         if (
@@ -236,20 +250,25 @@ class PinnedHueClient:
             raise ValueError("Native power write not confirmed")
 
     def rename(self, name):
-        """Set the name of this pinned light's owner device; the bridge copies it to the light.
+        """Set the name of this pinned light, where the last read_owner_name() found it.
 
-        Only the device name is written, never the light's own name, color, power or
-        any other field. The owner is the one the last read of the light showed.
+        When the owner device has only this light, the device name is written (the
+        bridge copies it to the light); otherwise the light's own name. Only the name
+        is written, never color, power or any other field.
         """
         if not isinstance(name, str) or not 1 <= len(name) <= HUE_NAME_MAX:
             raise ValueError("Invalid native Hue light name")
-        owner = self.owner_id
-        if owner is None:
-            raise ValueError("The Hue light has no owner device")
-        result = self.requester(
-            "PUT", "/clip/v2/resource/device/" + owner, {"metadata": {"name": name}})
+        if self.name_target == "device" and self.owner_id is not None:
+            path = "/clip/v2/resource/device/" + self.owner_id
+            expected = self.owner_id
+        elif self.name_target == "light":
+            path = self.path
+            expected = self.resource_id
+        else:
+            raise ValueError("The Hue light name was not read yet")
+        result = self.requester("PUT", path, {"metadata": {"name": name}})
         if result.get("errors") or not any(
-            item.get("rid") == owner for item in result.get("data", [])
+            item.get("rid") == expected for item in result.get("data", [])
         ):
             raise ValueError("Native rename not confirmed")
 

@@ -371,7 +371,8 @@ class OwnerNameTests(unittest.TestCase):
             owner = {"rid": DEVICE_ID, "rtype": "device"}
         if owner:
             light["owner"] = owner
-        device = {"id": DEVICE_ID, "metadata": {"name": name}}
+        device = {"id": DEVICE_ID, "metadata": {"name": name},
+                  "services": [{"rid": STRIP_ID, "rtype": "light"}]}
         paths = {"/clip/v2/resource/light/" + STRIP_ID: light,
                  "/clip/v2/resource/device/" + DEVICE_ID: device}
 
@@ -471,6 +472,129 @@ class OwnerNameTests(unittest.TestCase):
             client, "hue-monitor", layout_store=FakeNames({"hue-monitor": "Desk strip"}),
             clock=lambda: 10).sync_owner_name())
         self.assertEqual(requests, [])
+
+    def shared_device(self, services, names):
+        """Pinned clients for lights on one fake device; ``names`` maps light id to name.
+
+        Writes to a light change only that light; a write to the device name would
+        reach every light on it, as the bridge copies it. ``services`` are the device's.
+        """
+        requests = []
+        lights = {rid: {"id": rid, "metadata": {"name": name}, "on": {"on": True},
+                        "owner": {"rid": DEVICE_ID, "rtype": "device"}}
+                  for rid, name in names.items()}
+        device = {"id": DEVICE_ID, "metadata": {"name": "Fixture"}, "services": services}
+        paths = {"/clip/v2/resource/light/" + rid: light for rid, light in lights.items()}
+        paths[DEVICE_PATH] = device
+
+        def request(method, path, body):
+            requests.append((method, path, body))
+            resource = paths[path]
+            if method == "PUT" and "metadata" in body:
+                resource["metadata"] = dict(body["metadata"])
+                if resource is device:
+                    for light in lights.values():
+                        light["metadata"] = dict(body["metadata"])
+            return {"data": [dict(resource, rid=resource["id"])], "errors": []}
+
+        clients = {rid: PinnedHueClient(
+            {"bridge": "192.168.10.21", "hue_key": "test"}, requester=request,
+            resource_id=rid, profile=NativeHueProfile.from_dict(profile_data()))
+            for rid in names}
+        return clients, lights, device, requests
+
+    def test_a_device_with_two_lights_keeps_names_on_the_lights(self):
+        left = PLAY_IDS["play-left"]
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"}, {"rid": left, "rtype": "light"},
+             {"rid": "c3333333-3333-4333-8333-333333333333", "rtype": "zigbee_connectivity"}],
+            {STRIP_ID: "Strip one", left: "Strip two"})
+        store = self.names()
+        clock = [10.0]
+        proxies = {
+            STRIP_ID: HueStripProxy(clients[STRIP_ID], "hue-monitor", names_store=store,
+                                    clock=lambda: clock[0]),
+            left: HueStripProxy(clients[left], "play-left", names_store=store,
+                                clock=lambda: clock[0])}
+
+        def passes(count=4):
+            for _ in range(count):
+                clock[0] += 11
+                for proxy in proxies.values():
+                    proxy.sync_owner_name()
+
+        def names():
+            return (store.entry("hue-monitor")["name"], store.entry("play-left")["name"])
+
+        passes()
+        # Each lamp took its own light's name, not the shared device's.
+        self.assertEqual(names(), ("Strip one", "Strip two"))
+        # A store rename is written to that light only.
+        store.set("hue-monitor", "Desk one", "studio", HUE_LIMIT)
+        passes()
+        self.assertEqual(names(), ("Desk one", "Strip two"))
+        self.assertEqual((lights[STRIP_ID]["metadata"]["name"],
+                          lights[left]["metadata"]["name"]), ("Desk one", "Strip two"))
+        # A Hue app rename of one light changes only that lamp's store name.
+        lights[left]["metadata"] = {"name": "Shelf two"}
+        passes()
+        self.assertEqual(names(), ("Desk one", "Shelf two"))
+        self.assertEqual(lights[STRIP_ID]["metadata"]["name"], "Desk one")
+        # The device is only read, its name is never written, and no light is PUT but
+        # with its own name path.
+        self.assertEqual(device["metadata"]["name"], "Fixture")
+        self.assertEqual([r for r in requests if r[0] == "PUT" and r[1] == DEVICE_PATH], [])
+        self.assertEqual(
+            [(r[1], r[2]) for r in requests if r[0] == "PUT"],
+            [("/clip/v2/resource/light/" + STRIP_ID, {"metadata": {"name": "Desk one"}})])
+        self.assertEqual(clients[STRIP_ID].name_target, "light")
+
+    def test_a_device_whose_only_light_is_another_is_not_renamed(self):
+        left = PLAY_IDS["play-left"]
+        for services in ([{"rid": left, "rtype": "light"}], [], None,
+                         [{"rid": STRIP_ID, "rtype": "motion"}],
+                         [{"rid": STRIP_ID, "rtype": "light"},
+                          {"rid": STRIP_ID, "rtype": "light"}]):
+            clients, lights, device, requests = self.shared_device(
+                services, {STRIP_ID: "Strip one"})
+            if services is None:
+                del device["services"]
+            client = clients[STRIP_ID]
+            self.assertEqual(client.read_owner_name(), "Strip one", services)
+            client.rename("Desk")
+            self.assertEqual(requests[-1], (
+                "PUT", "/clip/v2/resource/light/" + STRIP_ID, {"metadata": {"name": "Desk"}}))
+            self.assertEqual(device["metadata"]["name"], "Fixture", services)
+            self.assertNotIn(("PUT", DEVICE_PATH), [r[:2] for r in requests], services)
+
+    def test_a_device_with_only_this_light_is_read_and_renamed_as_the_device(self):
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"},
+             {"rid": "c3333333-3333-4333-8333-333333333333", "rtype": "zigbee_connectivity"}],
+            {STRIP_ID: "Stale"})
+        client = clients[STRIP_ID]
+        self.assertEqual(client.read_owner_name(), "Fixture")
+        client.rename("Desk")
+        self.assertEqual(requests[-1], ("PUT", DEVICE_PATH, {"metadata": {"name": "Desk"}}))
+        self.assertEqual(device["metadata"]["name"], "Desk")
+
+    def test_the_name_target_follows_the_last_read(self):
+        left = PLAY_IDS["play-left"]
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"}], {STRIP_ID: "Strip one"})
+        client = clients[STRIP_ID]
+        client.read_owner_name()
+        self.assertEqual(client.name_target, "device")
+        device["services"].append({"rid": left, "rtype": "light"})
+        client.read_owner_name()
+        client.rename("Desk")
+        self.assertEqual(requests[-1][1], "/clip/v2/resource/light/" + STRIP_ID)
+        # A failed read leaves no target behind.
+        device["id"] = "other"
+        with self.assertRaises(ValueError):
+            client.read_owner_name()
+        with self.assertRaises(ValueError):
+            client.rename("Desk")
 
     def test_a_hue_lamp_without_an_entry_is_seeded_from_the_bridge(self):
         client, requests = self.pinned(name="Lightstrip 27")
