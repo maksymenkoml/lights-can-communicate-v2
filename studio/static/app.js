@@ -1867,7 +1867,7 @@ function cardMenu(l){
  if(connectPrompt===l.id)return connectPromptHtml(l);
  const b=lampBlocker(l),editable=nameEditable(l);
  // The card closes from its corner as well as from the lamp's chip.
- return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(l.name)+'" aria-label="Lamp name"'+(virtualDevice(l.id)?' maxlength="'+nameLimit(l.id)+'"':'')+(editable?'':' readonly')+'>'
+ return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(chosenName(l))+'" aria-label="Lamp name"'+(virtualDevice(l.id)?' maxlength="'+nameLimit(l.id)+'"':'')+(editable?'':' readonly')+'>'
   +'<div class="card-sub">'+esc(lampInfo(l))+'</div>'
   +(b&&!isOff(b)?'<div class="card-alert" style="--h-color:'+levelColor[blockerLevel(b)]+'"><i></i><div><b>'+esc(capital(blockerText(b)))+'</b><span>'+esc(blockerHint(b))+'</span></div></div>':'')+'</div>'
   +powerField(l)+connectedField(l)
@@ -1922,7 +1922,7 @@ function openObjectMenu(anchor){
  menu.innerHTML='<div class="card-pages"><div class="card-page">'+(l?cardMenu(l):furnitureCard(selected))+'</div><div class="card-page"></div></div>';menu.hidden=false;menu.style.height='';
  menu.style.transition='none';placeMenu(menu,anchor.closest('.obj-chip').getBoundingClientRect());void menu.offsetWidth;menu.style.transition='';
  const name=menu.querySelector('.card-name');
- if(l&&name&&!name.readOnly){name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();renameLamp(l.id,name.value);name.blur()}else if(e.key==='Escape'){name.value=l.name;closeObjectMenu()}});name.addEventListener('change',()=>renameLamp(l.id,name.value))}
+ if(l&&name&&!name.readOnly){name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();renameLamp(l.id,name.value);name.blur()}else if(e.key==='Escape'){restoreName(l);closeObjectMenu()}});name.addEventListener('change',()=>renameLamp(l.id,name.value))}
 }
 function refreshCard(){requestAnimationFrame(()=>{closeObjectMenu();const b=$('#stage').querySelector('[data-chip-action="more"]');if(b)openObjectMenu(b)})}
 // A drawn lamp's name is a layout edit with undo. An enrolled lamp's name goes to the core
@@ -1940,29 +1940,36 @@ function renameLamp(id,value){
  }
  return renameEnrolled(l,v);
 }
+// The last name chosen for a lamp whose rename has no answer yet; its field shows it.
+const namesSending=new Map();
+const chosenName=l=>namesSending.get(l.id)??l.name;
 const nameField=l=>menuOpen&&selected===l.id?$('#object-menu')?.querySelector('.card-name'):null;
-// After an answer (``sent``: the field and the name it sent), only a field that still holds
-// that name is set: one typed in again meanwhile keeps the new draft.
-function restoreName(l,why,sent){
+// The field's value attribute is the text that the card or a commit put there. After an
+// answer, a field that holds something else has a newer draft and keeps it.
+function restoreName(l,why,answered){
  const field=nameField(l);
- if(field&&(!sent||field===sent.field&&field.value.trim()===sent.value))field.value=l.name;
+ if(field&&(!answered||field.value===field.getAttribute('value'))){const name=chosenName(l);field.setAttribute('value',name);field.value=name}
  if(why)tell(why);
 }
-const namesSending=new Map();
+// One request at a time per lamp: a name chosen meanwhile is sent after the answer, so the
+// last choice wins. Enter and the field's change event both ask: the same name is sent once.
 async function renameEnrolled(l,v){
- if(!v||v===l.name){restoreName(l);return}
- if([...v].length>nameLimit(l.id)){restoreName(l,'Name is too long');return}
- // Enter and the field's change event both ask: one request per name.
- if(namesSending.get(l.id)===v)return;
- namesSending.set(l.id,v);
- const sent={field:nameField(l),value:v};
- let status=0,body={};
- try{const r=await fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name:v})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
+ const long=[...v].length>nameLimit(l.id);
+ if(!v||long||v===chosenName(l)){restoreName(l,long?'Name is too long':'');return}
+ const sending=namesSending.has(l.id),field=nameField(l);
+ namesSending.set(l.id,v);field?.setAttribute('value',field.value);
+ if(sending)return;
+ let status,body,name;
+ do{
+  name=namesSending.get(l.id);status=0;body={};
+  try{const r=await fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
+  if(status===200&&!(body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)))status=0;
+  if(status===200)takeNames(body.names);
+ }while(namesSending.get(l.id)!==name);
  namesSending.delete(l.id);
- if(status===200&&body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)){
-  takeNames(body.names);restoreName(l,'',sent);placeOpenMenu();return;
- }
- restoreName(l,status===400?'Name not accepted':'Name not saved',sent);
+ // An undo or another room may have replaced the lamp meanwhile.
+ restoreName(lamps.find(x=>x.id===l.id)??l,status===200?'':status===400?'Name not accepted':'Name not saved',true);
+ if(status===200)placeOpenMenu();
 }
 // Blink asks the adapter to flash the real lamp once; the drawing blinks too, so the owner sees which lamp was asked.
 const BLINK_REFUSED={'lamp off':'The lamp is off','writer closed':'The lamp is still turning on','sync active':'The lamp is syncing','busy':'The lamp is already blinking','paused':'Light output is paused','brightness unknown':'The lamp has not reported its brightness yet'};

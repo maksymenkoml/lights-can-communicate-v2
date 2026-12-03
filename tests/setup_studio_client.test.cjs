@@ -1553,6 +1553,70 @@ test('a rename answer keeps a name typed while it was pending',async()=>{
  assert.equal(input.value,'Fifth');
 });
 
+// A name server that answers when the test says so, in order.
+async function pendingNames(){
+ const waiting=[];
+ const app=await namedRoom({names:{'play-left':'Desk'},namePost:()=>new Promise(resolve=>waiting.push(resolve))});await app.advance(100);
+ const sent=()=>app.requests.names.filter(r=>r.method==='POST').map(r=>r.body.name);
+ const answer=async name=>{app.server.names['play-left']=name;waiting.shift()({status:200,body:{names:{'play-left':name}}});await app.settle()};
+ const refuse=async()=>{waiting.shift()({status:503,body:{error:'names unavailable'}});await app.settle()};
+ const field=()=>app.$('#object-menu').querySelector('.card-name');
+ return {app,sent,answer,refuse,field};
+}
+
+test('a card opened again while a rename is pending ends with the new name',async()=>{
+ for(const how of ['reopened','refreshed']){
+  const {app,sent,answer,refuse,field}=await pendingNames();
+  const again=async()=>{
+   if(how==='reopened'){app.run('closeObjectMenu()');await openLampCard(app,'play-left')}
+   else{app.run('refreshCard()');await app.advance(100)}
+  };
+  await openLampCard(app,'play-left');const first=await typeLampName(app,'Lamp');
+  await again();
+  assert.notEqual(field(),first,how);
+  // Enter in the untouched field is no new choice.
+  app.dispatch(field(),'keydown',{key:'Enter'});await app.settle();
+  await answer('Lamp');
+  assert.equal(field().value,'Lamp',how);assert.deepEqual(sent(),['Lamp'],how);
+  // A refused name leaves the stored one in the new field.
+  await typeLampName(app,'Shelf');await again();await refuse();
+  assert.equal(field().value,'Lamp',how);
+  // A draft in the new field stays.
+  await typeLampName(app,'Window');await again();field().value='My draft';await answer('Window');
+  assert.equal(field().value,'My draft',how);
+ }
+});
+
+test('the last name chosen while a rename is pending wins, the old name too',async()=>{
+ const {app,sent,answer,field}=await pendingNames();
+ await openLampCard(app,'play-left');
+ await typeLampName(app,'Lamp');
+ await typeLampName(app,'Desk');
+ assert.deepEqual(sent(),['Lamp'],'one request at a time');
+ await answer('Lamp');
+ assert.deepEqual(sent(),['Lamp','Desk']);assert.equal(field().value,'Desk','the choice stays in the field');
+ await answer('Desk');
+ assert.equal(field().value,'Desk');assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'Desk');
+ // Only the last of several choices follows.
+ await typeLampName(app,'One');await typeLampName(app,'Two');await typeLampName(app,'Three');
+ await answer('One');await answer('Three');
+ assert.deepEqual(sent().slice(2),['One','Three']);assert.equal(field().value,'Three');
+});
+
+test('an unusable name typed while a rename is pending gives way to the answer',async()=>{
+ for(const bad of ['   ','x'.repeat(33)]){
+  const {app,sent,answer,refuse,field}=await pendingNames();
+  await openLampCard(app,'play-left');
+  await typeLampName(app,'Lamp');await typeLampName(app,bad);
+  await answer('Lamp');
+  assert.equal(field().value,'Lamp');
+  await typeLampName(app,'Shelf');await typeLampName(app,bad);
+  await refuse();
+  assert.equal(field().value,'Lamp','the stored name after a refusal');
+  assert.deepEqual(sent(),['Lamp','Shelf']);
+ }
+});
+
 test('a lamp the core does not drive cannot be renamed',async()=>{
  const app=await namedRoom({live:()=>liveOk({lights:coreLights().filter(l=>l.id!==discovered().id)})});await app.advance(1000);
  await openLampCard(app,discovered().id);
