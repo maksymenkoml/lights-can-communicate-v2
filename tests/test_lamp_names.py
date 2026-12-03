@@ -1,11 +1,13 @@
 """The core name store: one name per lamp, shared by the three processes."""
 
+import errno
 import json
 import multiprocessing
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames, clean_name  # noqa: E402
@@ -73,7 +75,7 @@ class LampNamesTests(unittest.TestCase):
         names = self.store()
         names.set("govee-left", "  Lamp  ", "studio", GOVEE_LIMIT)
         self.assertEqual(names.names()["govee-left"], "Lamp")
-        for bad in ("", "   ", "a\x07b", "a​b", None, 5):
+        for bad in ("", "   ", "a\x07b", "a\u200bb", None, 5):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 names.set("govee-left", bad, "studio", GOVEE_LIMIT)
         with self.assertRaises(ValueError):
@@ -170,6 +172,36 @@ class LampNamesTests(unittest.TestCase):
             "hue-monitor": {"name": "M", "changed": 1, "source": "app"},
             "play-left": "Name"}}))
         self.assertEqual(self.store().names(), {"govee-left": "Desk"})
+
+    def test_non_finite_time_drops_the_entry(self):
+        self.path.write_text('{"version": 1, "lights": {"govee-left": '
+                             '{"name": "Desk", "changed": NaN, "source": "studio"}, '
+                             '"govee-right": {"name": "R", "changed": Infinity, '
+                             '"source": "studio"}}}')
+        self.assertEqual(self.store().names(), {})
+
+    def test_a_failed_read_never_wipes_the_other_lights(self):
+        names = self.store()
+        names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        names.set("govee-right", "Right", "studio", GOVEE_LIMIT)
+        before = self.path.read_text()
+        failing = mock.patch.object(Path, "read_text", side_effect=OSError(errno.EIO, "io"))
+        with failing:
+            for write in (lambda: names.set("hue-monitor", "M", "studio", HUE_LIMIT),
+                          lambda: names.set_bridge("hue-monitor", "M"),
+                          lambda: names.prune(set())):
+                with self.assertRaises(OSError):
+                    write()
+        self.assertEqual(self.path.read_text(), before)
+
+    def test_a_failed_read_keeps_the_last_names_until_the_file_reads_again(self):
+        reader, writer = self.store(), self.store()
+        writer.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+        self.assertEqual(reader.names(), {"govee-left": "Desk"})
+        writer.set("govee-left", "Desk 2", "homekit", GOVEE_LIMIT)
+        with mock.patch.object(Path, "read_text", side_effect=OSError(errno.EMFILE, "files")):
+            self.assertEqual(reader.names(), {"govee-left": "Desk"})
+        self.assertEqual(reader.names(), {"govee-left": "Desk 2"})
 
 
 if __name__ == "__main__":

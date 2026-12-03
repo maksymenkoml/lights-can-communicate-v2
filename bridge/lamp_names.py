@@ -14,6 +14,7 @@ each other's change; a reader sees a change when the file's stat signature moves
 import copy
 import fcntl
 import json
+import math
 import os
 import tempfile
 import threading
@@ -41,7 +42,8 @@ def clean_name(value, limit):
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
 
 
 def _entry(value):
@@ -116,15 +118,24 @@ class LampNames:
             return self.lights
         signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
         if signature != self.signature:
-            self.lights = self._read()
+            try:
+                self.lights = self._read()
+            except OSError:
+                # A transient read error keeps the last names and is tried again.
+                return self.lights
             self.signature = signature
         return self.lights
 
     def _read(self):
-        """The entries in the file; a corrupt or foreign-version file reads as empty."""
+        """The entries in the file; a corrupt or foreign-version file reads as empty.
+
+        A read error (``OSError``) is not an empty file: it propagates.
+        """
         try:
             data = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return {}
+        except ValueError:
             return {}
         if (not isinstance(data, dict) or data.get("version") != VERSION
                 or type(data.get("version")) is not int
