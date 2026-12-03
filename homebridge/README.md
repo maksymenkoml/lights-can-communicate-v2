@@ -123,7 +123,8 @@ container install; in that mode the legacy `/power-owner` route is closed.
 
 1. Rehearse on copies, read-only:
    `node homebridge/tools/rehearse-identity.mjs <IdentifierCache copy> <lamps.json>`
-   must report `known: true` and empty `added`/`unused` for both lamps.
+   must report `known: true` and an empty `unused` for both lamps; `added`
+   must be empty or hold only the Lightbulb `ConfiguredName`.
 2. Back up `config.json`, `accessories/` and `persist/`.
 3. Stop Homebridge. In `config.json`, give the Govee platform a new
    `_bridge` username and port and add both lamps to `lightDevices` with

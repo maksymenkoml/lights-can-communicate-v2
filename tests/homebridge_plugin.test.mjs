@@ -500,6 +500,22 @@ test('an unusable name written in Home is refused without a request', async () =
   assert.equal(lamp.accessory.displayName, 'Mykola office L');
 });
 
+test('a padded name written in Home is stored trimmed on the written characteristic', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  const configured = lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await configured.handleSetRequest('  X ');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(client.sent, [{ device: LEFT, name: 'X' }]);
+  assert.equal(configured.value, 'X');
+  const infoConfigured = lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await infoConfigured.handleSetRequest(' Y');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(infoConfigured.value, 'Y');
+  assert.equal(configured.value, 'Y');
+});
+
 test('a name the core pushed is not sent back', async () => {
   const { platform, client } = harness();
   await platform.start();

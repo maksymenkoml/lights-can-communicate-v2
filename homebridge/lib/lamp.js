@@ -61,7 +61,8 @@ export class Lamp {
       this.service.setCharacteristic(Characteristic.ConfiguredName, accessory.displayName);
     }
     for (const service of [info, this.service]) {
-      service.getCharacteristic(Characteristic.ConfiguredName).onSet(name => this.setName(name));
+      const configured = service.getCharacteristic(Characteristic.ConfiguredName);
+      configured.onSet(name => this.setName(name, configured));
     }
     const characteristic = (type) => this.service.getCharacteristic(type);
     characteristic(Characteristic.On).onSet(value => this.send({ on: value === true }));
@@ -110,7 +111,7 @@ export class Lamp {
    * Studio and the other bridges. The name is shown only after the core took
    * it; a name the core pushed itself is not sent back.
    */
-  async setName(name) {
+  async setName(name, written) {
     const value = typeof name === 'string' ? name.trim() : '';
     if (!value || value.length > NAME_MAX) {
       throw new this.hap.HapStatusError(this.hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
@@ -123,6 +124,9 @@ export class Lamp {
       throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
     }
     this.rename(value);
+    // HAP stores the raw written string once this handler returns (ConfiguredName
+    // has no write response), so put the trimmed name back right after.
+    if (written && name !== value) setImmediate(() => written.updateValue(value));
   }
 
   /**
