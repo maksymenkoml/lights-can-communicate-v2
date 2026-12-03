@@ -5,7 +5,9 @@ has the lamp's ``name``, ``changed`` (the core's clock when the name last change
 ``source`` (where that change came from); ``seeded: true`` marks a name that only came
 from the physical bridge because the lamp had none. A Hue lamp's entry may also keep ``bridge``,
 the last name seen on, or written to, the physical Hue bridge; an entry can hold only
-``bridge`` until the lamp is named.
+``bridge`` until the lamp is named. ``pending`` is a name the core is writing to the
+physical bridge and has not recorded as ``bridge`` yet, so the core knows its own write
+when that record was cut short.
 
 Light Studio, the gateway and the adapter each open their own ``LampNames`` on the same
 file. Every read-modify-write holds an advisory file lock, so two processes never lose
@@ -68,9 +70,10 @@ def _entry(value):
         entry.update(name=name, changed=value["changed"], source=value["source"])
         if value.get("seeded") is True:
             entry["seeded"] = True
-    bridge = value.get("bridge")
-    if isinstance(bridge, str) and clean_name(bridge, GOVEE_LIMIT) == bridge:
-        entry["bridge"] = bridge
+    for key in ("bridge", "pending"):
+        text = value.get(key)
+        if isinstance(text, str) and clean_name(text, GOVEE_LIMIT) == text:
+            entry[key] = text
     return entry or None
 
 
@@ -248,15 +251,29 @@ class LampNames:
         return cleaned
 
     def set_bridge(self, light, name):
-        """Record the last name the physical bridge had (a Hue lamp)."""
+        """Record the last name the physical bridge had (a Hue lamp); clears ``pending``."""
         cleaned = clean_name(name, GOVEE_LIMIT)
         if cleaned is None:
             raise ValueError("Invalid bridge name")
         with self._update() as lights:
             entry = lights.get(light, {})
-            if entry.get("bridge") == cleaned:
+            if entry.get("bridge") == cleaned and "pending" not in entry:
                 return
             entry["bridge"] = cleaned
+            entry.pop("pending", None)
+            lights[light] = entry
+            self._save(lights)
+
+    def set_pending(self, light, name):
+        """Record ``name`` as being written to the physical bridge, before the write."""
+        cleaned = clean_name(name, GOVEE_LIMIT)
+        if cleaned is None:
+            raise ValueError("Invalid bridge name")
+        with self._update() as lights:
+            entry = lights.get(light, {})
+            if entry.get("pending") == cleaned:
+                return
+            entry["pending"] = cleaned
             lights[light] = entry
             self._save(lights)
 

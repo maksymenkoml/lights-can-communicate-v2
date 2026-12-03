@@ -599,8 +599,11 @@ class HueStripProxy:
         when the device has only this light, else the light's own name; a rename is
         written to the same resource. S is the store name and L the last bridge name
         the store saw. A name on the bridge that is not L (renamed in the Hue app, also
-        while the core was stopped) becomes the store name. Otherwise a store name that
-        is not C is written to the bridge. A light without a store name takes C. An
+        while the core was stopped) becomes the store name, unless it is the store's
+        ``pending`` name: this proxy's own write whose record was cut short, which is
+        only recorded as L. Otherwise a store name that is not C is written to the
+        bridge, recorded as ``pending`` before the write and as L after it. A light
+        without a store name takes C. An
         invalid C changes nothing. The bridge is read at most every
         NAME_POLL_SECONDS, sooner when the store name changed. A failed pass is
         retried after NAME_RETRY_SECONDS. Returns True after a write to the bridge.
@@ -625,6 +628,10 @@ class HueStripProxy:
                     self.name_acted = stored
                     return False
                 last = entry.get("bridge")
+                if bridge != last and bridge == entry.get("pending"):
+                    # The bridge shows this proxy's own write, not a Hue app rename.
+                    store.set_bridge(self.light, bridge)
+                    last = bridge
                 if stored is None or (last is not None and bridge != last):
                     if stored is None:
                         # The store decides under its lock whether the lamp still has no
@@ -639,10 +646,11 @@ class HueStripProxy:
                     self.name_acted = bridge
                     return False
                 if stored == bridge:
-                    if last != bridge:
+                    if last != bridge or "pending" in entry:
                         store.set_bridge(self.light, bridge)
                     self.name_acted = stored
                     return False
+                store.set_pending(self.light, stored)
                 self.client.rename(stored)
                 self.name_acted = stored
                 store.set_bridge(self.light, stored)

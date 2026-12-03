@@ -654,12 +654,42 @@ class OwnerNameTests(unittest.TestCase):
         entry = store.entry("hue-monitor")
         self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
                          ("Desk", "studio", "Desk"))
+        self.assertNotIn("pending", entry)
         # The echo of our own write and the polls after it change and write nothing.
         for _ in range(3):
             clock[0] += 11
             self.assertFalse(proxy.sync_owner_name())
         self.assertEqual(len(writes()), 1)
         self.assertEqual(store.entry("hue-monitor")["source"], "studio")
+
+    def test_an_interrupted_write_is_not_taken_for_a_hue_app_rename(self):
+        clock = [10.0]
+        client, requests = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("B", "A")})
+        proxy = self.proxy(client, store, clock=lambda: clock[0])
+
+        def stopped(*args):
+            raise OSError("stopped before the record")
+
+        # B reaches the bridge, but the record of it does not reach the store.
+        store.set_bridge = stopped
+        self.assertFalse(proxy.sync_owner_name())
+        del store.set_bridge
+        self.assertEqual(client.fake["device"]["metadata"]["name"], "B")
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["bridge"], entry["pending"]), ("A", "B"))
+        # A Light Studio rename arrives before the next pass.
+        LampNames(store.path).set("hue-monitor", "C", "studio", HUE_LIMIT)
+        for _ in range(3):
+            clock[0] += 31
+            proxy.sync_owner_name()
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("C", "studio", "C"))
+        self.assertNotIn("pending", entry)
+        self.assertEqual(client.fake["device"]["metadata"]["name"], "C")
+        self.assertEqual([r[2] for r in requests if r[0] == "PUT"],
+                         [{"metadata": {"name": "B"}}, {"metadata": {"name": "C"}}])
 
     def test_a_store_change_is_written_without_waiting_for_the_poll(self):
         client, requests = self.pinned(name="A")

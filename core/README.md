@@ -952,7 +952,8 @@ Every enrolled lamp has one name, kept in the core name store
 (the virtual Hue bridge). The file is written atomically under a file lock, so
 Light Studio, the gateway and the adapter can all send changes. A Hue lamp's
 entry also keeps `bridge`, the last name seen on or written to the physical
-bridge. A name is stripped, has no Unicode category C characters (control, format,
+bridge, and while a write to the physical bridge is under way `pending`, the name
+being written (recorded before the write, removed when `bridge` records it). A name is stripped, has no Unicode category C characters (control, format,
 unassigned) and is at most 32 characters for a Hue lamp and 64 for a Govee
 lamp; a longer name is refused, never cut. The last change to arrive wins; a
 change with the stored name changes nothing, and the source that sent a change
@@ -1027,8 +1028,10 @@ them). A name is applied where it changes, and once at start:
   proxy loop and reads the device at most every 10 seconds (sooner when the
   store name changed). A bridge name that differs from the last name the store
   saw or wrote for the lamp (`bridge`), also when the Hue app renamed it while
-  the core was stopped, becomes a `hue` change to the store. Otherwise a store
-  name that differs from the bridge name is written to the bridge. A Hue lamp
+  the core was stopped, becomes a `hue` change to the store, unless it is the
+  entry's `pending` name: the proxy's own write whose record was cut short (a
+  restart or a store error after the write), which is only recorded as `bridge`.
+  Otherwise a store name that differs from the bridge name is written to the bridge. A Hue lamp
   without a store name takes its bridge name with no write and marks it
   `"seeded": true`; the store makes that decision under its file lock, so a name
   stored while the bridge was read (an owner's name from the virtual bridge) is

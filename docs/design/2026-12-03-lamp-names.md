@@ -81,7 +81,10 @@ The owner chose approach 1.
 - For each Hue lamp the store also keeps the last name the core saw on, or wrote to,
   the physical bridge. A Hue app rename made while the core was stopped or the bridge
   was unreachable is therefore still seen as a change on the next read, and wins over
-  the stored name (decided by the designer).
+  the stored name (decided by the designer). Before the core writes a name to the
+  physical bridge it records it as `pending`; recording the bridge name removes it. A
+  bridge name equal to `pending` is the core's own write whose record was cut short,
+  not a Hue app rename, so it never replaces a newer store name.
 - A change with the same name as the stored one changes nothing, whatever its source.
   Otherwise the store takes it, records time and source, and every other place gets the
   new name. The source does not get it back.

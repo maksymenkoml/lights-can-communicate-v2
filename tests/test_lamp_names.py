@@ -192,6 +192,34 @@ class LampNamesTests(unittest.TestCase):
         names.set("hue-monitor", "Other", "homekit", HUE_LIMIT)
         self.assertEqual(names.entry("hue-monitor")["bridge"], "Monitor")
 
+    def test_a_pending_bridge_write_is_kept_until_the_bridge_is_recorded(self):
+        names = self.store()
+        names.set("hue-monitor", "Desk", "studio", HUE_LIMIT)
+        names.set_bridge("hue-monitor", "Strip")
+        names.set_pending("hue-monitor", " Desk ")
+        self.assertEqual(self.store().entry("hue-monitor"),
+                         {"name": "Desk", "changed": 1, "source": "studio",
+                          "bridge": "Strip", "pending": "Desk"})
+        names.set_bridge("hue-monitor", "Desk")
+        self.assertEqual(self.store().entry("hue-monitor"),
+                         {"name": "Desk", "changed": 1, "source": "studio", "bridge": "Desk"})
+        # The bridge already shows the name: recording it still clears a pending write.
+        names.set_pending("hue-monitor", "Desk")
+        names.set_bridge("hue-monitor", "Desk")
+        self.assertNotIn("pending", self.store().entry("hue-monitor"))
+        with self.assertRaises(ValueError):
+            names.set_pending("hue-monitor", "")
+
+    def test_an_invalid_pending_name_is_dropped_on_read(self):
+        self.path.write_text(json.dumps({"version": 1, "lights": {
+            "a": {"name": "A", "changed": 1, "source": "hue", "pending": 5},
+            "b": {"name": "B", "changed": 1, "source": "hue", "pending": "x\u0007"},
+            "c": {"name": "C", "changed": 1, "source": "hue", "pending": "Desk"}}}))
+        names = self.store()
+        self.assertNotIn("pending", names.entry("a"))
+        self.assertNotIn("pending", names.entry("b"))
+        self.assertEqual(names.entry("c")["pending"], "Desk")
+
     def test_corrupt_or_foreign_version_reads_empty_and_is_replaced(self):
         for text in ("{not json", json.dumps({"version": 2, "lights": {"a": {}}}),
                      json.dumps({"version": 1, "lights": []})):
