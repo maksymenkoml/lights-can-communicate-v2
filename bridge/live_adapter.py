@@ -193,6 +193,37 @@ def native_target(status, fallback):
 STREAM_FRAMES_PER_SECOND = 30
 RAZER_IDLE_SECONDS = 45
 RAZER_LOST_SECONDS = 5
+# Outside DreamView a sent target is resent only to recover a lost command: 30 s after
+# the last send, at most twice, and never once a fresh status shows the target. Later
+# changes by another writer (such as a scene picked in the Govee app) are left alone.
+TARGET_REFRESH_SECONDS = 30
+MAX_TARGET_REFRESHES = 2
+# Status tolerances for a target counted as shown by the lamp.
+CONFIRM_BRIGHTNESS = 1
+CONFIRM_RGB = 2
+CONFIRM_KELVIN = 50
+
+
+def shows_target(status, target):
+    """True when a fresh lamp status matches a plain colour target; segments never do."""
+    if "segments" in target:
+        return False
+    brightness = status.get("brightness")
+    if type(brightness) is not int or abs(brightness - target["brightness"]) > CONFIRM_BRIGHTNESS:
+        return False
+    if "kelvin" in target:
+        kelvin = status.get("colorTemInKelvin")
+        return type(kelvin) is int and abs(kelvin - target["kelvin"]) <= CONFIRM_KELVIN
+    kelvin = status.get("colorTemInKelvin")
+    if type(kelvin) is int and kelvin != 0:
+        # The lamp is in white-temperature mode, so it does not show an RGB colour.
+        return False
+    color = status.get("color")
+    if not isinstance(color, dict):
+        return False
+    values = [color.get(key) for key in ("r", "g", "b")]
+    return all(type(value) is int and abs(value - wanted) <= CONFIRM_RGB
+               for value, wanted in zip(values, target.get("rgb", (0, 0, 0))))
 
 
 class GoveeController:
@@ -260,6 +291,13 @@ class GoveeController:
         # brightness must not take a frame slot.
         self.stream_brightness = {}
         self.next_send = {}
+        # Light -> {"target", "sent", "refreshes"} for the last target sent outside
+        # DreamView until a fresh status shows it or its refreshes are used up.
+        self.unconfirmed = {}
+        # Light -> time its newest explicit command was accepted, until it is handled.
+        # Such a command re-takes the lamp even when its target equals the last one
+        # sent, judged by a status that arrived after the command.
+        self.new_commands = {}
         self.ids = {lan.device_key(item) for item in self.targets}
         if len(self.ids) != len(self.targets):
             raise ValueError("Pinned IDs must be distinct")
@@ -293,6 +331,8 @@ class GoveeController:
             if self.streaming != bool(active):
                 self.streaming = bool(active)
                 self.last_sent.clear()
+                self.unconfirmed.clear()
+                self.new_commands.clear()
                 self.stream_brightness.clear()
                 # A ptReal slot can lie seconds ahead; it must not hold the stream.
                 self.next_send.clear()
@@ -381,7 +421,8 @@ class GoveeController:
     def clear_light(self, light):
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
-            for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send):
+            for values in (self.jobs, self.last_sent, self.last_refresh, self.next_send,
+                       self.unconfirmed, self.new_commands):
                 values.pop(light, None)
 
     def target(self, light):
@@ -445,6 +486,11 @@ class GoveeController:
             if not desired["on"] or not self.included(light):
                 self.clear_light(light)
                 return True
+            if payload["state"].get("_changed") == ["on"]:
+                # A power-only resume (Home On, Sync release, gateway start) carries
+                # the stored diyHue state, but only the power changed. Power is the
+                # power owner's job; keep the lamp's own mode and any current target.
+                return True
             initial = self.target(light)
             if initial is None:
                 status = self.statuses.get(lan.device_key(device), (None, 0))[0]
@@ -458,6 +504,7 @@ class GoveeController:
                         scale *= sum(gains) / len(gains)
                     if base and scale:
                         initial["brightness"] *= base / scale
+            self.new_commands[light] = self.clock()
             self.jobs[light] = {
                 "from": initial,
                 "to": desired,
@@ -537,9 +584,34 @@ class GoveeController:
                 if target is None:
                     continue
                 old = self.last_sent.get(light, {})
-                refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
+                retake = False
+                checked = light in self.new_commands and seen >= self.new_commands[light]
+                if (not self.streaming and old and checked and "segments" not in target):
+                    # A newer explicit command: the lamp may have left the target
+                    # (a Govee app scene) since it was last sent, so check it against
+                    # a status that arrived after the command. A cached status that
+                    # predates the command proves nothing: the flag waits for the poll.
+                    if shows_target(status, target):
+                        self.new_commands.pop(light, None)
+                    else:
+                        retake = True
                 updates = []
                 stream = self.streaming and "segments" in target
+                if stream:
+                    refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
+                else:
+                    pending = self.unconfirmed.get(light)
+                    if (pending is not None and seen > pending["sent"]
+                            and shows_target(status, pending["target"])):
+                        # The lamp shows the target: later changes are not ours to undo.
+                        self.unconfirmed.pop(light)
+                        pending = None
+                    refresh = (
+                        pending is not None
+                        and pending["refreshes"] < MAX_TARGET_REFRESHES
+                        and now - pending["sent"] >= TARGET_REFRESH_SECONDS
+                    )
+                fresh_target = False
                 if held and not stream:
                     self.last_sent.pop(light, None)
                     self.skipped_state[light] += 1
@@ -575,8 +647,22 @@ class GoveeController:
                             else (old.get("rgb"), old.get("kelvin"), old.get("segments"))
                             != (target.get("rgb"), target.get("kelvin"), target.get("segments"))
                         )
+                        if retake and not changed:
+                            # Resend what the fresh status does not show.
+                            reading = status.get("brightness")
+                            if name == "brightness":
+                                changed = (type(reading) is not int or abs(
+                                    reading - target["brightness"]) > CONFIRM_BRIGHTNESS)
+                            else:
+                                changed = not shows_target(
+                                    status, {**target, "brightness": reading})
                     if changed or refresh:
                         updates.append((name, data))
+                    fresh_target = fresh_target or changed
+                if not stream and light in self.new_commands and not checked and updates:
+                    # No poll after the command has judged the lamp yet: send every
+                    # field of it, since the lamp may differ in any of them.
+                    updates = list(commands)
                 mode = None
                 if stream and (light not in self.razer or light not in self.razer_frame
                                or now - self.razer_frame[light] >= self.razer_idle_seconds(light)):
@@ -612,12 +698,14 @@ class GoveeController:
                 ):
                     continue
                 complete = True
+                delivered = False
                 for name, data in updates:
                     try:
                         success = self.sender(device, name, data)
                     except OSError:
                         success = False
                     complete = success and complete
+                    delivered = delivered or success
                     if success and data is mode:
                         self.razer[light] = now
                     if success and stream and name == "razer":
@@ -635,6 +723,21 @@ class GoveeController:
                                 "kelvin": data["colorTemInKelvin"],
                             }
                         )
+                # A command is handled once a fresh status was checked against it or
+                # it was sent, delivered or not: later attempts follow the bounded
+                # refresh rule, and a later change by another writer is not retaken.
+                new_command = light in self.new_commands and not stream and (
+                    checked or bool(updates))
+                if new_command:
+                    self.new_commands.pop(light, None)
+                if not stream and updates:
+                    if fresh_target or new_command:
+                        # One retry record per send, whether or not it was delivered.
+                        self.unconfirmed[light] = {
+                            "target": target, "sent": now, "refreshes": 0}
+                    elif refresh and light in self.unconfirmed:
+                        self.unconfirmed[light]["sent"] = now
+                        self.unconfirmed[light]["refreshes"] += 1
                 if updates and rate is not None:
                     interval = len(updates) / rate
                     previous = self.next_send.get(light)
@@ -644,9 +747,12 @@ class GoveeController:
                         self.next_send[light] = previous + interval
                     else:
                         self.next_send[light] = now + interval
-                if complete:
+                if complete or (delivered and not stream):
+                    # A static target counts as sent once part of it was delivered, so
+                    # an unchanged one is resent only by the bounded refresh; a send
+                    # that reached nothing, or a stream frame, is retried next frame.
                     self.last_sent[light] = target
-                    if refresh:
+                    if stream and refresh:
                         self.last_refresh[light] = now
 
     def snapshot(self):

@@ -131,6 +131,26 @@ After owner resume, the same two lamps completed this 14-second live window:
 Identical RGB frames are deduplicated. These command gaps do not measure LED
 update times. The owner separately confirmed that transitions looked smooth.
 
+Outside DreamView a sent target is resent only to recover a lost command. It is
+refreshed 30 seconds after the last send, at most twice, and not at all once a
+fresh status shows it (brightness within 1; RGB within 2 per channel or colour
+temperature within 50 K). Segment targets cannot be read back and use only the
+two-refresh bound. After that, a change by another writer, such as a scene
+chosen in the Govee app, is left alone until a new target arrives. DreamView
+frames keep the 30-second refresh. A status counts only when it arrived after
+the send, and an RGB target is not shown while the lamp reports a colour
+temperature. A new explicit command whose target equals the last one sent
+re-takes the lamp when a status received after the command no longer shows it, and arms the
+two refreshes again; the same command repeated while the lamp shows the target
+sends nothing. A target of which any command was delivered is resent only by the
+refresh rule, and every refresh attempt uses its retry and 30-second delay
+even when a command was not delivered.
+
+A power-only resume (a state with `_changed` equal to `["on"]`, sent when Home
+turns a lamp on, a Sync hold ends or the gateway starts) is validated and
+ordered like any command but creates and replaces no target, so the lamp keeps
+its own last mode. Power itself comes from the HomeKit power authority.
+
 ## Play lifecycle
 
 The pinned upstream starts a new worker for every Play. Its shared status

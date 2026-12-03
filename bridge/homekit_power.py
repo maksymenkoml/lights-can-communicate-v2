@@ -306,7 +306,11 @@ class HomeKitPower:
         """Home color applies only while no scene or Sync owns the lamp.
 
         An explicit Home brightness or color has already ended a Hue scene
-        (``release``); Sync output still keeps the lamp.
+        (``release``); Sync output still keeps the lamp. A power-only On sends
+        the stored brightness but never the stored color: the lamp resumes its
+        own last mode, such as a Govee app scene, and Home's remembered color
+        must not override it. Color is sent only when the intent carries hue,
+        saturation or color_temperature.
 
         Returns the names ("brightness", "color") of commands that were not
         delivered to a verified route.
@@ -315,7 +319,7 @@ class HomeKitPower:
         commands = []
         if ("brightness" in payload or payload.get("on") is True) and intent["brightness"]:
             commands.append(("brightness", "brightness", {"value": intent["brightness"]}))
-        if set(payload) & {"hue", "saturation", "color_temperature"} or payload.get("on") is True:
+        if set(payload) & {"hue", "saturation", "color_temperature"}:
             if intent["kelvin"] is not None:
                 commands.append(("color", "colorwc", {"color": {"r": 255, "g": 255, "b": 255},
                                                       "colorTemInKelvin": intent["kelvin"]}))

@@ -771,6 +771,350 @@ class LiveAdapterTests(unittest.TestCase):
         self.controller.submit(command(sequence=2, xy=(0.17, 0.7)))
         self.assertEqual(self.controller.target("govee-left")["rgb"], (128, 0, 128))
 
+    def refresh_tick(self, at, status=None, **values):
+        """Render at `at`; return the rows sent to the left lamp."""
+        self.now = at
+        if values:
+            state = {"on": True, "bri": 254, **values}
+            self.controller.submit(
+                command(sequence=int(at * 1000) + 2, transitiontime=0, state=state)
+            )
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **(status or self.status_left)}, at)})
+        before = len(self.sent)
+        self.controller.render()
+        return [(name, data) for device, name, data in self.sent[before:] if device == LEFT]
+
+    def test_a_power_only_resume_with_no_job_sends_no_colour_or_brightness(self):
+        self.status_left = {"brightness": 40, "color": {"r": 9, "g": 9, "b": 9},
+                            "colorTemInKelvin": 0}
+        sent = self.refresh_tick(0, colormode="rgb", rgb=[255, 0, 0], _changed=["on"])
+        self.assertEqual(sent, [])
+        self.assertNotIn("govee-left", self.controller.jobs)
+        for at in (1, 30, 60):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_a_power_only_resume_keeps_an_existing_job_target(self):
+        self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        job = self.controller.jobs["govee-left"]
+        self.assertEqual(self.refresh_tick(5, colormode="rgb", rgb=[255, 0, 0],
+                                           _changed=["on"]), [])
+        self.assertIs(self.controller.jobs["govee-left"], job)
+        self.assertEqual(job["to"]["rgb"], (0, 200, 0))
+        # The ordering fence still advances: an older envelope is refused.
+        self.assertFalse(self.controller.submit(command(sequence=1000, transitiontime=0)))
+
+    def test_a_resume_naming_colour_or_brightness_still_sets_the_job(self):
+        for index, changed in enumerate((["on", "bri", "xy"], ["on", "bri"], ["bri"],
+                                         ["on", "xy"])):
+            controller = adapter.GoveeController(
+                targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0)
+            state = {"on": True, "bri": 254, "colormode": "rgb", "rgb": [255, 0, 0],
+                     "_changed": changed}
+            self.assertTrue(controller.submit(command(transitiontime=0, state=state)),
+                            changed)
+            self.assertEqual(controller.jobs["govee-left"]["to"]["rgb"], (255, 0, 0), changed)
+
+    def test_a_full_state_after_a_power_only_resume_is_applied(self):
+        self.status_left = {"brightness": 40, "color": {"r": 9, "g": 9, "b": 9},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[255, 0, 0], _changed=["on"])
+        sent = self.refresh_tick(1, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+
+    def test_a_power_only_resume_still_validates_the_state(self):
+        with self.assertRaises(ValueError):
+            self.controller.submit(command(transitiontime=0, state={
+                "on": True, "bri": 999, "colormode": "rgb", "rgb": [1, 2, 3],
+                "_changed": ["on"]}))
+
+    def test_a_status_older_than_the_send_does_not_confirm_the_target(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(5, colormode="rgb", rgb=[0, 200, 0])
+        # No new status arrives: the cached sample (seen at 5) is not newer than the send.
+        self.now = 5.4
+        self.controller.render()
+        self.assertIn("govee-left", self.controller.unconfirmed)
+        # A status received after the send confirms it.
+        self.refresh_tick(6)
+        self.assertNotIn("govee-left", self.controller.unconfirmed)
+
+    def test_a_colour_target_is_not_confirmed_in_white_temperature_mode(self):
+        self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
+                            "colorTemInKelvin": 4000}
+        self.assertEqual(len(self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])), 2)
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        self.assertEqual(self.refresh_tick(90), [])
+        self.assertFalse(adapter.shows_target(self.status_left, {"brightness": 65,
+                                                                 "rgb": (0, 200, 0)}))
+        self.assertTrue(adapter.shows_target({**self.status_left, "colorTemInKelvin": 0},
+                                             {"brightness": 65, "rgb": (0, 200, 0)}))
+
+    def test_the_same_colour_requested_again_after_an_app_scene_is_sent(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(self.refresh_tick(1), [])
+        self.assertNotIn("govee-left", self.controller.unconfirmed)
+        # A repeated identical command while the lamp shows the target sends nothing.
+        self.assertEqual(self.refresh_tick(2, colormode="rgb", rgb=[0, 200, 0]), [])
+        self.assertEqual(self.refresh_tick(3, colormode="rgb", rgb=[0, 200, 0]), [])
+        # The owner picks an app scene; the same colour requested again is sent and re-armed.
+        self.status_left = scene
+        self.assertEqual(self.refresh_tick(10), [])
+        sent = self.refresh_tick(20, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc"])
+        self.assertEqual(len(self.refresh_tick(50)), 2)
+        self.assertEqual(len(self.refresh_tick(80)), 2)
+        self.assertEqual(self.refresh_tick(110), [])
+
+    def test_a_power_only_resume_does_not_retake_the_lamp_after_an_app_scene(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.status_left = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        self.assertEqual(self.refresh_tick(10, colormode="rgb", rgb=[0, 200, 0],
+                                           _changed=["on"]), [])
+
+    def test_a_failed_refresh_batch_still_uses_its_retry_and_delay(self):
+        self.status_left = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        failing = {"on": True}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            return not (failing["on"] and name == "brightness")
+
+        self.controller.sender = flaky
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        # The failed batch counted: no resend before another 30 s.
+        self.assertEqual(self.refresh_tick(31), [])
+        self.assertEqual(self.refresh_tick(59), [])
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        # Two refreshes are used up, whatever their outcome.
+        self.assertEqual(self.refresh_tick(90), [])
+        self.assertEqual(self.refresh_tick(120), [])
+
+    def test_a_partly_failed_retake_is_retried_only_by_the_bounded_refresh(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(self.refresh_tick(1), [])
+        # A dimmer app scene; green is requested again and its brightness is not delivered.
+        self.status_left = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        failing = {"brightness": 1}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            if name == "brightness" and failing["brightness"]:
+                failing["brightness"] -= 1
+                return False
+            return True
+
+        self.controller.sender = flaky
+        sent = self.refresh_tick(10, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+        # No immediate second retake: only the 30 s rule resends, twice at most.
+        for at in (11, 12, 39):
+            self.assertEqual(self.refresh_tick(at), [])
+        self.assertEqual(len(self.refresh_tick(40)), 2)
+        self.assertEqual(self.refresh_tick(41), [])
+        self.assertEqual(len(self.refresh_tick(70)), 2)
+        for at in (71, 100, 200):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_a_command_the_lamp_already_shows_leaves_no_flag_for_a_later_app_scene(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.assertEqual(self.refresh_tick(2, colormode="rgb", rgb=[0, 200, 0]), [])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+        self.status_left = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200},
+                            "colorTemInKelvin": 0}
+        for at in (3, 10, 40, 100):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_a_cached_match_older_than_the_command_does_not_clear_the_retake(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 65, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.now = 9.8
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **green}, 9.8)})
+        # The owner picks a scene; green is requested before the next poll.
+        self.now = 10.0
+        self.controller.submit(command(sequence=20000, transitiontime=0, state={
+            "on": True, "bri": 254, "colormode": "rgb", "rgb": [0, 200, 0]}))
+        self.now = 10.1
+        before = len(self.sent)
+        self.controller.render()
+        self.assertEqual(self.sent[before:], [])
+        self.assertIn("govee-left", self.controller.new_commands)
+        # The fresh poll shows the scene: now the command re-takes the lamp.
+        self.now = 10.5
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **scene}, 10.5)})
+        self.controller.render()
+        self.assertEqual([name for _, name, _ in self.sent[before:]], ["colorwc"])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+
+    def test_a_partly_failed_changed_target_is_retried_only_by_the_bounded_refresh(self):
+        self.status_left = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        failing = {"brightness": 1}
+
+        def flaky(device, name, data):
+            self.sent.append((device["device"], name, copy.deepcopy(data)))
+            if name == "brightness" and failing["brightness"]:
+                failing["brightness"] -= 1
+                return False
+            return True
+
+        self.controller.sender = flaky
+        sent = self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0], bri=100)
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+        for at in (1, 2, 29):
+            self.assertEqual(self.refresh_tick(at), [])
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.assertEqual(self.refresh_tick(31), [])
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        for at in (61, 90, 200):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_a_new_command_before_its_poll_sends_every_field(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        scene = {"brightness": 30, "color": {"r": 9, "g": 9, "b": 200}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.refresh_tick(1)
+        self.now = 9.8
+        self.controller.update_statuses({LEFT: ({"onOff": 1, **scene}, 9.8)})
+        # Blue at the same brightness as the last send; the poll predates the command.
+        self.now = 10.0
+        self.controller.submit(command(sequence=20000, transitiontime=0, state={
+            "on": True, "bri": 254, "colormode": "rgb", "rgb": [0, 0, 200]}))
+        self.now = 10.1
+        before = len(self.sent)
+        self.controller.render()
+        self.assertEqual([name for _, name, _ in self.sent[before:]],
+                         ["colorwc", "brightness"])
+        self.assertNotIn("govee-left", self.controller.new_commands)
+
+    def test_a_confirmed_plain_colour_is_not_sent_again(self):
+        self.status_left = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0},
+                            "colorTemInKelvin": 0}
+        sent = self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc", "brightness"])
+        for at in (0.5, 30, 60, 120, 600):
+            self.assertEqual(self.refresh_tick(at), [])
+
+    def test_an_unconfirmed_colour_is_refreshed_twice_and_then_left_alone(self):
+        self.status_left = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.assertEqual(len(self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])), 2)
+        self.assertEqual(self.refresh_tick(29), [])
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.assertEqual(self.refresh_tick(59), [])
+        self.assertEqual(len(self.refresh_tick(60)), 2)
+        for at in (90, 120, 600):
+            self.assertEqual(self.refresh_tick(at), [])
+        self.assertEqual(adapter.MAX_TARGET_REFRESHES, 2)
+        self.assertEqual(adapter.TARGET_REFRESH_SECONDS, 30)
+
+    def test_a_refresh_stops_when_the_lamp_reports_the_colour_in_between(self):
+        stale = {"brightness": 65, "color": {"r": 255, "g": 0, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = stale
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(len(self.refresh_tick(30)), 2)
+        self.status_left = {**stale, "color": {"r": 0, "g": 200, "b": 0}}
+        self.assertEqual(self.refresh_tick(31), [])
+        self.assertEqual(self.refresh_tick(61), [])
+
+    def test_a_new_target_after_confirmation_is_sent_at_once_and_refreshes_again(self):
+        green = {"brightness": 65, "color": {"r": 0, "g": 200, "b": 0}, "colorTemInKelvin": 0}
+        self.status_left = green
+        self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])
+        self.assertEqual(self.refresh_tick(100), [])
+        # Another writer changes the lamp: the confirmed target is not sent again.
+        self.status_left = {**green, "color": {"r": 9, "g": 9, "b": 200}}
+        self.assertEqual(self.refresh_tick(130), [])
+        # A new target is sent at once; the lamp ignores it, so it refreshes twice.
+        sent = self.refresh_tick(140, colormode="rgb", rgb=[200, 0, 0])
+        self.assertEqual([name for name, _ in sent], ["colorwc"])
+        self.assertEqual(len(self.refresh_tick(170)), 2)
+        self.assertEqual(len(self.refresh_tick(200)), 2)
+        self.assertEqual(self.refresh_tick(230), [])
+        self.assertEqual(self.refresh_tick(500), [])
+
+    def test_a_kelvin_target_is_confirmed_within_fifty_kelvin(self):
+        # ct 200 mirek is 5000 K; ct 500 mirek is 2000 K.
+        self.status_left = {"brightness": 65, "color": {"r": 1, "g": 2, "b": 3},
+                            "colorTemInKelvin": 5049}
+        self.assertEqual(len(self.refresh_tick(0, colormode="ct", ct=200)), 2)
+        self.assertEqual(self.refresh_tick(30), [])
+        self.assertEqual(self.refresh_tick(60), [])
+        self.status_left = {**self.status_left, "colorTemInKelvin": 2051}
+        self.assertEqual(len(self.refresh_tick(100, colormode="ct", ct=500)), 1)
+        self.assertEqual(len(self.refresh_tick(130)), 2)
+        self.status_left = {**self.status_left, "colorTemInKelvin": 2050}
+        self.assertEqual(self.refresh_tick(160), [])
+
+    def test_an_rgb_target_is_confirmed_within_two_per_channel_and_one_brightness(self):
+        near = {"brightness": 64, "color": {"r": 2, "g": 198, "b": 2}, "colorTemInKelvin": 0}
+        self.status_left = near
+        self.assertEqual(len(self.refresh_tick(0, colormode="rgb", rgb=[0, 200, 0])), 2)
+        self.assertEqual(self.refresh_tick(30), [])
+        # One channel three away is no match.
+        self.status_left = {**near, "color": {"r": 0, "g": 193, "b": 0}}
+        self.assertEqual(len(self.refresh_tick(100, colormode="rgb", rgb=[0, 190, 0])), 1)
+        self.assertEqual(len(self.refresh_tick(130)), 2)
+        self.assertEqual(len(self.refresh_tick(160)), 2)
+        self.assertEqual(self.refresh_tick(190), [])
+        # Brightness two away is no match either.
+        self.status_left = {"brightness": 63, "color": {"r": 0, "g": 180, "b": 0},
+                            "colorTemInKelvin": 0}
+        # A new command also sends the brightness the lamp does not show.
+        self.assertEqual(len(self.refresh_tick(300, colormode="rgb", rgb=[0, 180, 0])), 2)
+        self.assertEqual(len(self.refresh_tick(330)), 2)
+
+    def test_a_segment_target_uses_only_the_refresh_bound(self):
+        selected = targets()
+        selected[0].update(segment_count=7)
+        self.controller = adapter.GoveeController(
+            selected, sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0
+        )
+        self.status_left = {"brightness": 65, "color": {"r": 120, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        stops = {"colormode": "rgb", "segments": [[120, 0, 0]]}
+        self.assertTrue(self.refresh_tick(0, **stops))
+        self.assertTrue(self.refresh_tick(30))
+        self.assertTrue(self.refresh_tick(60))
+        self.assertEqual(self.refresh_tick(90), [])
+        self.assertEqual(self.refresh_tick(120), [])
+
+    def test_streaming_still_refreshes_every_thirty_seconds(self):
+        selected = targets()
+        selected[0].update(segment_count=7)
+        self.controller = adapter.GoveeController(
+            selected, sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0
+        )
+        self.controller.set_streaming(True)
+        self.status_left = {"brightness": 65, "color": {"r": 120, "g": 0, "b": 0},
+                            "colorTemInKelvin": 0}
+        self.refresh_tick(0, colormode="rgb", segments=[[120, 0, 0]])
+        counts = [len(self.refresh_tick(at)) for at in (10, 29.5, 30, 45, 59.5, 60, 200)]
+        self.assertEqual([bool(count) for count in counts],
+                         [False, False, True, False, False, True, True])
+
     def test_native_off_or_expired_status_blocks_every_command(self):
         self.controller.submit(command(xy=(0.15, 0.06)))
         self.controller.update_statuses({LEFT: ({"onOff": 0}, 0.0)})
