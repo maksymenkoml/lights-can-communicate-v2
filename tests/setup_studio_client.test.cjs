@@ -5109,7 +5109,7 @@ test('the setup window asks what the owner has and shows only the steps for that
  await setupAction(app,'back');
  await pick('govee');await pick('hue');await setupAction(app,'have');
  assert.deepEqual(state.saved.at(-1),{have:['hue']},'Apple Home goes with the Govee lamps');
- assert.match(card.textContent,/1 of 3Connect the Hue bridge/);
+ assert.match(card.textContent,/^Connect the Hue bridge1 of 3/);
  await setupAction(app,'skip');assert.doesNotMatch(card.textContent,/LAN Control/);
 });
 

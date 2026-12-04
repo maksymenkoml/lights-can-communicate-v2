@@ -614,9 +614,10 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 /* The first setup: one window over the room, the same size at every step. */
 .setup{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px;background:color-mix(in srgb,var(--canvas) 55%,transparent);color:var(--text);font-size:var(--fs-ui)}
 .setup[hidden],.setup:not([hidden])~.empty-room{display:none}
-.setup-window{display:flex;flex-direction:column;width:400px;min-height:420px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
-.setup header{display:flex;align-items:center;justify-content:space-between;min-height:28px;margin-left:-8px;color:var(--muted);font-size:var(--fs-small)}
-.setup h2{margin:6px 0 14px;font-size:var(--fs-title);font-weight:600;outline:none}
+.setup-window{display:flex;flex-direction:column;width:400px;min-height:392px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
+.setup header{display:flex;align-items:center;gap:4px;min-height:28px;margin-bottom:14px;color:var(--muted);font-size:var(--fs-small)}
+.setup header .icon-btn{margin-left:-8px}
+.setup h2{flex:1;margin:0;color:var(--text);font-size:var(--fs-title);font-weight:600;outline:none}
 .setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
 .setup-body>.note,.setup-body>.find-list,.setup-body>.find-address,.setup-body>.setup-lamps,.setup-list,.setup-pick{width:100%}
 .setup footer{display:flex;justify-content:flex-end;padding-top:16px}

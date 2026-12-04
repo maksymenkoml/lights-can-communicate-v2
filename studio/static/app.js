@@ -3915,22 +3915,22 @@ function patchQuestion(el,html){
  rows.forEach((row,i)=>{row.className=fresh[i].className;row.setAttribute('aria-checked',fresh[i].getAttribute('aria-checked'));row.firstElementChild.innerHTML=fresh[i].firstElementChild.innerHTML});
  return true;
 }
-const setupPage=(head,title,body,foot)=>'<header>'+head+'</header><h2 id="setup-title" tabindex="-1">'+title+'</h2><div class="setup-body">'+body+'</div><footer>'+foot+'</footer>';
+const setupPage=(back,title,count,body,foot)=>'<header>'+back+'<h2 id="setup-title" tabindex="-1">'+title+'</h2><span>'+count+'</span></header><div class="setup-body">'+body+'</div><footer>'+foot+'</footer>';
 const setupBack=()=>iconBtn(iconSvg('back'),'Back',{'data-setup':'back'});
 function setupQuestion(){
  const row=([id,name])=>{
   const on=setupHave.includes(id),away=id==='home'&&!setupHave.includes('govee');
   return '<button type="button" class="setup-pick'+(away?' away':'')+'" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i>'+name+'</button>';
  };
- return setupPage('','What do you have?',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
+ return setupPage('','What do you have?','',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
 }
 function setupStepHtml(now){
  const steps=setupSteps(),next=now.id==='lamps'&&setupLamps().some(l=>l.added);
- return setupPage(setupBack()+(steps.length>1?'<span>'+(steps.indexOf(now)+1)+' of '+steps.length+'</span>':''),now.title(),now.body(),btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
+ return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
 }
 function setupReady(){
  const rows=setupSteps().map(s=>{const ok=s.done()||s.id==='lamps'&&setupLamps().some(l=>l.added);return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok?s.said():'Skipped')+'</em></li>'}).join('');
- return setupPage(setupBack(),'Ready','<ul class="setup-list">'+rows+'</ul><p class="note">Drag each lamp to where it stands in your room. The connections stay in Objects and Bridge.</p>',btn('Done',{'data-setup':'close'},'primary'));
+ return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul><p class="note">'+(setupLamps().some(l=>l.added)?'Drag each lamp to where it stands in your room. ':'')+'The connections stay in Objects and Bridge.</p>',btn('Done',{'data-setup':'close'},'primary'));
 }
 $('#setup').addEventListener('click',e=>{
  e.stopPropagation();
