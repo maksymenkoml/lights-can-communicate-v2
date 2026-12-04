@@ -103,7 +103,7 @@ function createDom(clock){
  const selectorCache=new Map();
  function split(text,separator){const out=[];let depth=0,quote=null,start=0;for(let i=0;i<text.length;i++){const c=text[i];if(quote){if(c===quote)quote=null;continue}if(c==='"'||c==="'")quote=c;else if(c==='['||c==='(')depth++;else if(c===']'||c===')')depth--;else if(!depth&&separator(c,i)){out.push(text.slice(start,i));start=i+1}}out.push(text.slice(start));return out}
  function parseCompound(text){
-  const parts=[],re=/^(\*|[a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:([*^]?=)"([^"]*)")?\]|:not\(([^)]*\)?)\)|:(disabled|scope)/gy;let m;re.lastIndex=0;
+  const parts=[],re=/^(\*|[a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:([*^]?=)"([^"]*)")?\]|:not\(([^)]*\)?)\)|:(disabled|scope|focus-visible)/gy;let m;re.lastIndex=0;
   while(re.lastIndex<text.length&&(m=re.exec(text))){
    const g=m;
    if(g[1])parts.push(el=>g[1]==='*'||el.localName.toLowerCase()===g[1].toLowerCase());
@@ -112,6 +112,7 @@ function createDom(clock){
    else if(g[4])parts.push(el=>el.hasAttribute(g[4])&&(g[5]===undefined||(g[5]==='*='?el.getAttribute(g[4]).includes(g[6]):g[5]==='^='?el.getAttribute(g[4]).startsWith(g[6]):el.getAttribute(g[4])===g[6])));
    else if(g[7]!==undefined){const inner=parseCompound(g[7]);parts.push((el,scope)=>!inner(el,scope))}
    else if(g[8]==='disabled')parts.push(el=>el.disabled);
+   else if(g[8]==='focus-visible')parts.push(()=>false);
    else if(g[8]==='scope')parts.push((el,scope)=>el===scope);
   }
   if(re.lastIndex!==text.length&&text.length)throw new Error('Unsupported selector: '+text);
@@ -5084,6 +5085,8 @@ test('the setup window leads a fresh install through the steps and closes for go
  assert.equal(setupTitle(app),'Add your lamps');
  await setupAction(app,'skip');assert.equal(setupTitle(app),'Add this bridge to the Hue app');
  assert.match(card.textContent,/choose Bridge \(192\.168\.1\.40\)/);
+ assert.equal(app.document.activeElement.id,'setup-title','a new step does not keep the focus on Skip');
+ app.run('annotateTooltips()');assert.equal(card.querySelector('[data-tooltip]'),null,'the window says it all');
  await app.click(card.querySelector('[data-bridge="press"]'));
  assert.equal(app.requests.bridge.at(-1).url,'/api/bridge/pairing');
  state.card.app=true;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box');

@@ -3026,8 +3026,8 @@ function tooltipLabelText(node){
  const native=node.getAttribute('title');if(native){node.dataset.originalTitle=native;node.removeAttribute('title')}
  if(node.classList.contains('lp-row'))return '';
  if(node.id==='sync-status')return cornerStatus().detail;
- // Every control in the box card says what it does in its own words.
- if(node.closest('#box-card'))return '';
+ // Every control in the box card and in the first setup says what it does in its own words.
+ if(node.closest('#box-card,#setup'))return '';
  if(node.classList.contains('health-badge'))return node.dataset.tooltip;
  if(node.id==='undo')return node.disabled?'Nothing to undo':'Undo · ⌘Z';
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
@@ -3520,10 +3520,11 @@ const linkLabel=()=>bridgeLeft()?'Pressed · '+bridgeClock(bridgeLeft()):'Link b
 // Replaces the content and keeps the focus, with its caret, on the control the owner is on.
 function repaint(el,html){
  const active=el.contains(document.activeElement)?document.activeElement:null,caret=active?.selectionStart;
+ const focusVisible=!!active?.matches(':focus-visible');
  const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp'].find(a=>active.hasAttribute(a));
  const had=attr&&'['+attr+'="'+active.getAttribute(attr)+'"]';
  el.innerHTML=html;
- const next=had?el.querySelector(had):null;next?.focus({preventScroll:true});
+ const next=had?el.querySelector(had):null;next?.focus({preventScroll:true,focusVisible});
  if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret);
  return !active||!!next;
 }
@@ -3839,7 +3840,7 @@ const setupStep=()=>setupSteps().find(s=>!s.done()&&!setup.skipped.includes(s.id
 function setupLink(where){
  const left=setupPressed?bridgeLeft():0;
  return '<ol class="setup-do"><li>'+where+' and choose <b>'+esc(bridge?.name||'Hue bridge')+'</b>'+(bridge?.ip?' ('+esc(bridge.ip)+')':'')+'.</li><li>When it asks for the bridge button, press it here:</li></ol>'
-  +btn(left?linkLabel():'Press the bridge button',{'data-bridge':'press',disabled:bridgeBusy},left?'on':'primary')+badNote(bridgeError);
+  +btn(left?linkLabel():'Press the bridge button',{'data-bridge':'press'},left?'on':'primary')+badNote(bridgeError);
 }
 function setupBoxConnect(){
  if(boxConnected())return setupLink('In the app of the Sync Box, change the bridge');
@@ -3916,7 +3917,9 @@ function paintSetup(){
  if(html===setupHtml)return;
  if(setupHave&&patchQuestion(el,html)){setupHtml=html;return}
  const scroll=el.querySelector('.setup-lamps')?.scrollTop;setupHtml=html;
- if(!repaint(el,html))el.querySelector('#setup-title').focus({preventScroll:true});
+ // A new step starts at its title; within a step the focus stays where it is.
+ const page=setupHave?'have':now?.id??'ready',moved=el.dataset.page!==page;el.dataset.page=page;
+ if(!repaint(el,html)||moved)el.querySelector('#setup-title').focus({preventScroll:true});
  const list=el.querySelector('.setup-lamps');if(list&&scroll)list.scrollTop=scroll;
 }
 // The rows of the question stay in place and change, so Apple Home can fade in and out.
