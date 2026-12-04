@@ -610,3 +610,28 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .rc-card.confirm .confirm{background:none}
 .rc-hint{margin:8px 2px 0;font-size:var(--fs-small);color:var(--muted)}
 #object-menu .card-refusal{padding:2px 14px 10px}
+
+/* The setup steps of a fresh install: under the room button, out of the way of any open card. */
+.setup{position:absolute;top:92px;right:30px;z-index:5;width:300px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui)}
+.setup[hidden],.app.placing .setup,.app.room-pending .setup,.app:has(#object-menu:not([hidden])) .setup,.setup:not([hidden])~.empty-room{display:none}
+.setup header{display:flex;align-items:baseline;gap:8px;padding:13px 14px 9px}
+.setup h2{flex:1;margin:0;font-size:var(--fs-title);font-weight:600}
+.setup header span,.setup em{color:var(--muted);font-size:var(--fs-small);font-style:normal}
+.setup ol{list-style:none;margin:0;padding:0 6px 8px}
+.setup-row{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;width:100%;min-height:38px;padding:4px 8px;border-radius:var(--r-ctl);text-align:left;font-size:var(--fs-ui)}
+button.setup-row:hover{background:var(--soft)}
+.setup i{display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:50%;color:var(--muted);font-size:var(--fs-small);font-style:normal;font-weight:600}
+.setup i svg{width:13px;height:13px}
+.setup b{font-weight:500}
+.setup .todo b{color:var(--muted)}
+.setup .now b{font-weight:600}
+.setup .now i{border-color:var(--accent);background:var(--accent);color:#fff}
+.setup .done i{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface));color:var(--ok)}
+.setup-more{display:grid;gap:10px;padding:0 8px 10px 40px}
+.setup header+.setup-more{padding:0 14px 14px}
+.setup-more p{margin:0;color:var(--muted);font-size:var(--fs-small);line-height:1.4}
+.setup-more div{display:flex;gap:4px}
+@media(max-width:720px){
+ .setup{top:100px;right:12px;left:12px;width:auto}
+ .setup li:not(.now),.app:has(#lamp-panel:not([hidden]),#bridge-card:not([hidden]),#sync-box.open) .setup{display:none}
+}

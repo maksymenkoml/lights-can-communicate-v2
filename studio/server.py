@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import homekit_bridge  # noqa: E402
 from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
+from first_run import FirstRun  # noqa: E402
 from homebridge_pairing import HomebridgePairing, PairingRefused, external_active, external_paired  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
     BridgeError,
@@ -570,6 +571,37 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             return None
         return [item["id"] for item in items if provider in (None, item["provider"])]
 
+    def fresh_install():
+        # Without any layout file the Sync Box is in no room. An unreadable registry is
+        # not a fresh install.
+        return (not rooms.materialized() and rooms.sync_room() is None
+                and registry_lights() == [])
+
+    try:
+        first_run = FirstRun(state_dir / "setup.json", fresh_install)
+    except OSError as error:
+        first_run = None
+        print(f"First-run setup is off: {error}", file=sys.stderr)
+
+    def first_run_status():
+        """The setup card's state, with whether a Hue app and a Sync Box are paired with
+        the virtual bridge. The clients' names name the owner's devices and stay here."""
+        is_open, skipped = first_run.read() if first_run is not None else (False, [])
+        if not is_open:
+            return {"open": False}
+        try:
+            data = _read_local_json(bridge_url + "/probe/status", 1)
+        except Exception as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            data = None
+        clients = data.get("clients") if isinstance(data, dict) else None
+        names = [name for name in clients if isinstance(name, str)] \
+            if isinstance(clients, list) else []
+        return {"open": True, "skipped": skipped,
+                "app": any(name.startswith("Hue#") for name in names),
+                "box": any(name.startswith("HueSyncBox#") for name in names)}
+
     def rooms_payload():
         index = rooms.index()
         names, placed = {}, {}
@@ -577,6 +609,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             store = rooms.store(room)
             data = store.snapshot() if store is not None else None
             names[room] = data.get("room") if isinstance(data, dict) else None
+            if data is None and store is not None and not store.path.exists():
+                # A fresh install: the page saves this room's first layout.
+                names[room] = "Office"
             # Where each light's row is, so Found lists only lights that no room shows.
             for row in data.get("devices", ()) if isinstance(data, dict) else ():
                 if isinstance(row, dict) and _light_id(row.get("id")):
@@ -1031,6 +1066,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, bridge.status())
             if path == "/api/bridge":
                 return self.respond(*bridge_status())
+            if path == "/api/setup":
+                return self.respond(200, first_run_status())
             if path == "/api/homekit" and homekit is not None:
                 return self.respond(200, apple_home())
             if path == "/api/homebridge" and pairing is not None:
@@ -1041,7 +1078,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         def do_POST(self):
             path = urlsplit(self.path).path
             if path not in ("/api/layout", "/api/identify", "/api/power", "/api/names",
-                            *CALIBRATION_ROUTES,
+                            "/api/setup", *CALIBRATION_ROUTES,
                             *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *BRIDGE_ROUTES,
                             *LIGHT_ROUTES, *ROOM_ROUTES, *HOMEBRIDGE_ROUTES,
                             *APPLE_HOME_ROUTES):
@@ -1058,6 +1095,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.power()
             if path == "/api/names":
                 return self.rename()
+            if path == "/api/setup":
+                return self.first_run()
             if path in CALIBRATION_ROUTES:
                 return self.calibrate(CALIBRATION_ROUTES[path])
             if path in SYNC_BOX_ROUTES:
@@ -1143,6 +1182,20 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(503, {"error": "names unavailable"})
             except OSError:
                 return self.respond(503, {"error": "room storage unavailable"})
+
+        def first_run(self):
+            if first_run is None:
+                return self.respond(503, {"error": "setup storage unavailable"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 256:
+                    return self.respond(413, {"error": "setup payload too large"})
+                first_run.change(json.loads(self.rfile.read(size)))
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid setup request"})
+            except OSError:
+                return self.respond(503, {"error": "setup storage unavailable"})
+            return self.respond(200, first_run_status())
 
         def identify(self):
             try:

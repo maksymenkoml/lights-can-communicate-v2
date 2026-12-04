@@ -81,14 +81,18 @@ class RoomsTests(unittest.TestCase):
         # Nothing is written by reading.
         self.assertFalse((self.state / "rooms.json").exists())
 
-    def test_without_any_layout_the_defaults_are_unchanged(self):
+    def test_a_fresh_install_has_the_sync_box_in_no_room(self):
         rooms = Rooms(self.state)
-        self.assertTrue(rooms.enabled("govee-left"))
+        self.assertIsNone(rooms.sync_room())
+        self.assertFalse(rooms.enabled("govee-left"))
         self.assertTrue(rooms.present("govee-left"))
         self.assertEqual(rooms.scale("govee-left", 0.7), 0.7)
         self.assertIsNone(rooms.sync_profile())
         self.assertIsNone(rooms.scene_fade())
         self.assertIsNone(rooms.layout_for("govee-left"))
+        # Connecting a lamp first records its room, and the box stays in none.
+        rooms.place("govee-left", FIRST_ROOM)
+        self.assertIsNone(Rooms(self.state).sync_room())
 
     def test_the_first_write_creates_the_room_files_and_removes_the_single_layout(self):
         (self.state / "desk-layout.json").write_text(json.dumps(current()))

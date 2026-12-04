@@ -2556,6 +2556,7 @@ async function placeBoxHere(){
  const ok=await roomChange('sync-box',{room:currentRoom});
  boxRoomBusy=false;boxRoomAsk=false;
  if(!ok){paintPanel();return}
+ render();
  if(box.state==='none'||box.state==='unauthorized'){closePanel();openBoxCard('connect');return}
  paintPanel();tell(moved?'Sync Box moved here':'Sync Box added here');
 }
@@ -2887,7 +2888,7 @@ async function connectLayout(retried=false){
   if(saved.layout){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
-  }
+  }else render();// the room list says now whether the Sync Box is in this room
   serverReady=true;offlineNotice=false;keepView();refreshNames();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
@@ -3766,6 +3767,68 @@ async function moveLamp(l,target){
  connectLayout();
 }
 
+// ------------------------------------------------------------- first setup --
+// A fresh install shows a card with the setup steps until the owner closes it. Each step
+// opens the panel that does the job and marks itself finished from the real state. The
+// server keeps the skipped steps; style.css hides the card while something else is open.
+const SETUP_POLL_MS=3000;
+let setup=null,setupPicked=null,setupTimer=null,setupHtml='',setupChange=0;
+const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
+const SETUP_STEPS=[
+ {id:'hue',name:'Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',act:()=>'Connect',text:()=>'Only needed for Hue lamps.',
+  async go(){openPanel('list');if(hueBridge.state!=='pairing')await findHueBridges();const p=$('#lamp-panel');p.scrollTop=p.scrollHeight}},
+ {id:'lamps',name:'Lamps',done:()=>enrolled.size>0,said:()=>enrolled.size+' connected',act:()=>'Add lamps',text:()=>'Choose a lamp, then click where it stands in the room.',go:openAdd},
+ {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go:openBridgeCard},
+ {id:'app',name:'Hue app',done:()=>setup.app,said:()=>'Linked',act:()=>'Link',text:()=>'Add a bridge in the Hue app, then press Link button here.',go:openBridgeCard},
+ {id:'box',name:'Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',act:()=>boxConnected()?'Link':'Connect',
+  text:()=>boxConnected()?'Choose this bridge in the app of the Sync Box, then press Link button here.':'Lamps follow the picture on your screen.',
+  go:()=>boxConnected()?openBridgeCard():setupBox()}];
+// Without HomeKit power there is nothing to add to Apple Home.
+const setupSteps=()=>SETUP_STEPS.filter(s=>s.id!=='home'||appleHome&&appleHome.state!=='off');
+function setupStep(){const left=setupSteps().filter(s=>!s.done());return left.find(s=>s.id===setupPicked)||left.find(s=>!setup.skipped.includes(s.id))}
+async function setupBox(){
+ if(roomsInfo?.sync){await switchRoom(roomsInfo.sync);openBoxCard('connect');return}
+ // The Sync Box samples a display, so the saved room needs one before the box joins it.
+ if(!environment.display)addFurniture('monitor');
+ await settleSave();await placeBoxHere();
+}
+async function refreshSetup(){
+ clearTimeout(setupTimer);const change=setupChange,r=await hueCall('/api/setup');
+ if(r.status===200&&change===setupChange)setup=r.body.open===true?r.body:null;
+ if(setup){await Promise.all([refreshHueBridge(),refreshAppleHome()]);if(!document.hidden)setupTimer=setTimeout(refreshSetup,SETUP_POLL_MS)}
+ paintSetup();
+}
+async function saveSetup(body){
+ const change=++setupChange,r=await hueCall('/api/setup',body);
+ if(r.status===200&&change===setupChange)setup=r.body.open===true?r.body:null;
+ else if(r.status!==200)tell('Light Studio server is unavailable');
+ paintSetup();
+}
+function paintSetup(){
+ const el=$('#setup');el.hidden=!setup;if(!setup){el.innerHTML=setupHtml='';return}
+ const steps=setupSteps(),now=setupStep(),count=steps.filter(s=>s.done()).length+' of '+steps.length;
+ const row=(s,i)=>{
+  const done=s.done(),state=done?'done':s===now?'now':'todo',inner='<i>'+(done?boxSvg('check'):i+1)+'</i><b>'+s.name+'</b><em>'+(done?s.said():s!==now&&setup.skipped.includes(s.id)?'Skipped':'')+'</em>';
+  return '<li class="'+state+'">'+(state==='todo'?'<button type="button" class="setup-row" data-setup="'+s.id+'">'+inner+'</button>':'<div class="setup-row"'+(s===now?' aria-current="step"':'')+'>'+inner+'</div>')
+   +(s===now?'<div class="setup-more"><p>'+s.text()+'</p><div>'+btn(s.act(),{'data-setup':'go'},'primary sm')+btn('Skip',{'data-setup':'skip'},'sm quiet')+'</div></div>':'')+'</li>';
+ };
+ const html=now?'<header><h2>Get started</h2><span>'+count+'</span></header><ol>'+steps.map(row).join('')+'</ol>'
+  :'<header><h2>Ready</h2><span>'+count+' connected</span></header><div class="setup-more"><p>Everything here stays in Objects and Bridge.</p><div>'+btn('Done',{'data-setup':'close'},'primary sm')+'</div></div>';
+ if(html===setupHtml)return;
+ const focused=el.contains(document.activeElement);setupHtml=html;el.innerHTML=html;
+ if(focused)el.querySelector('.primary')?.focus({preventScroll:true});
+}
+$('#setup').addEventListener('click',e=>{
+ const b=e.target.closest('[data-setup]');if(!b)return;e.stopPropagation();
+ const id=b.dataset.setup,now=setupStep();
+ if(id==='close'){saveSetup({closed:true});return}
+ if(id==='go'){now.go();return}
+ const skipped=setup.skipped.filter(s=>s!==(id==='skip'?now.id:id));
+ if(id==='skip')skipped.push(now.id);
+ setupPicked=id==='skip'?null:id;setup.skipped=skipped;paintSetup();saveSetup({skipped});
+});
+document.addEventListener('visibilitychange',()=>{if(setup&&!document.hidden)refreshSetup()});
+
 // ----------------------------------------------------------------- start --
 $('#room-switch').addEventListener('click',e=>{e.stopPropagation();roomsOpen?closeRooms():openRooms()});
 store.remove('light-studio-view-v1');store.remove('light-studio-dark-scene-v1');
@@ -3773,4 +3836,5 @@ applyMode(mode);render();annotateTooltips();
 connectLayout();layoutTimer=setTimeout(followLayout,LAYOUT_POLL_MS);
 // The Disconnect warning names Apple Home when the lamps are there.
 refreshAppleHome();
+refreshSetup();
 if(!document.hidden){watchLive();refreshLive();refreshBox();}

@@ -43,6 +43,19 @@ files and credentials are never served. The page makes no external requests.
   return through "Found".
 - The view is not stored: neither in the layout nor in the browser.
 
+## First setup
+
+A fresh install (no saved layout and no connected lamp) shows the **Get started** card
+under the room button: Hue bridge, Lamps, Apple Home, Hue app, Sync Box. Each step opens
+the panel that does the job and marks itself finished from the real state; **Skip** leaves
+it. Apple Home is not a step without HomeKit power. `setup.json` in the state folder keeps
+the skipped steps and whether the owner closed the card (`bridge/first_run.py`).
+
+- `GET /api/setup`: `{"open": false}`, or `open`, `skipped` (`hue`, `lamps`, `home`, `app`,
+  `box`) and whether a Hue app (`app`) and a Sync Box (`box`) are paired with the virtual
+  bridge. The client names stay on the server.
+- `POST /api/setup`: `{"skipped": [...]}` or `{"closed": true}`.
+
 ## Depth
 
 - The room is a 3D view from the front: the monitor wall faces you, the floor

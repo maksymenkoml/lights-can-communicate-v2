@@ -6,7 +6,8 @@ the version seven shape of ``desk_layout``; its ``room`` field is the room's nam
 
 Before the first write the index does not exist: the single desk layout
 (``desk-layout.json``) is read as the first room, which holds every light and the
-Sync Box. The first write creates the room files and removes the old layout.
+Sync Box. The first write creates the room files and removes the old layout. A fresh
+install has no layout either: its Sync Box is in no room until the owner puts it in one.
 
 ``Rooms`` answers the per-light questions of ``LayoutStore`` across rooms: a light's
 corrections, names, calibration and scene fade come from its room; Sync membership
@@ -41,6 +42,8 @@ MAX_ROOMS = 10
 # Before the first write: the single layout is the first room, with Sync.
 SINGLE = {"version": ROOMS_VERSION, "rooms": [FIRST_ROOM], "lights": {}, "sync": FIRST_ROOM,
           "default": FIRST_ROOM}
+# Nothing is saved yet.
+FRESH = {**SINGLE, "sync": None}
 # A corrupt index without a good one: no permission to drive Sync.
 UNREADABLE = {"version": ROOMS_VERSION, "rooms": [FIRST_ROOM], "lights": {}, "sync": None,
               "default": FIRST_ROOM}
@@ -198,7 +201,8 @@ class Rooms:
     def _index(self):
         """The room index, shared and read-only.
 
-        Before the first write, the single layout is the first room.
+        Before the first write, the single layout is the first room; a fresh install
+        has an empty first room and the Sync Box in none.
 
         An unreadable index keeps the last good one. Without one, a corrupt index
         is no permission to drive Sync: it lists the first room without the Sync Box.
@@ -208,7 +212,7 @@ class Rooms:
                 stat = self.index_path.stat()
             except FileNotFoundError:
                 self.signature, self.data = None, None
-                return SINGLE
+                return SINGLE if (self.state_dir / LEGACY_LAYOUT).exists() else FRESH
             except OSError:
                 stat = None
             if stat is not None:
@@ -412,7 +416,7 @@ class Rooms:
         if legacy is not None:
             self._save(FIRST_ROOM, legacy)
         else:
-            self.write_index(SINGLE)
+            self.write_index(FRESH)
 
     def _layout_store(self, room):
         return LayoutStore(self.state_dir / LAYOUTS_DIR / (room + ".json"),

@@ -199,7 +199,7 @@ const json=(app,source)=>JSON.parse(app.run('JSON.stringify('+source+')'));
 const response=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>structuredClone(body)});
 async function settle(){for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));}
 
-async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,names={},namePost=null,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,bridge=null,appleHome=null,hidden=false,reducedMotion=false}={}){
+async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,names={},namePost=null,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,bridge=null,appleHome=null,setup=null,hidden=false,reducedMotion=false}={}){
  let now=0,timerId=0;const timers=new Map();
  const clock={setTimeout:(fn,delay=0)=>{timers.set(++timerId,{fn,at:now+Math.max(0,delay),delay});return timerId},clearTimeout:id=>timers.delete(id)};
  const {document}=createDom(clock);document.hidden=hidden;
@@ -228,6 +228,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/bridge')){const body=options.body?JSON.parse(options.body):null;requests.bridge.push({url,body,at:now});if(!bridge)return response(404,{});const result=await bridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/hue-bridge')){const body=options.body?JSON.parse(options.body):null;requests.hue.push({url,body,at:now});if(!hueBridge)return response(404,{});const result=await hueBridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/homekit')){const type=options.headers?.['Content-Type'];const body=options.body===undefined?null:type==='application/json'?JSON.parse(options.body):options.body;requests.homekit.push({url,body,type,at:now});if(!appleHome)return response(404,{});const result=await appleHome(url,body,type);return result&&'status' in result?response(result.status,result.body):response(200,result)}
+   if(url==='/api/setup'){if(!setup)return response(404,{});return response(200,await setup(options.body?JSON.parse(options.body):null))}
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/names'){
     const post=options.method==='POST',{client,seq,...sent}=post?JSON.parse(options.body):{},body=post?sent:null;requests.names.push({method:post?'POST':'GET',body,at:now});if(post)requests.renameOrder.push({client,seq});
@@ -2612,7 +2613,7 @@ test('a click outside the Sync Box connect card keeps it open; Cancel closes it'
 test('every text button, icon button, confirmation and field comes from the shared controls',()=>{
  // Rows, segments, switches and cards are their own components; any other button goes
  // through btn() or iconBtn(), so a new Cancel cannot get a style of its own again.
- const own=new Set(['btn','icon-btn','card-row','lp-row','lp-tile','card-switch','box-action','rc-pick','rc-card']);
+ const own=new Set(['btn','icon-btn','card-row','lp-row','lp-tile','card-switch','box-action','rc-pick','rc-card','setup-row']);
  const raw=[...code.matchAll(/<button[^>]*/g)].map(m=>m[0]).filter(b=>!/data-menu="'\+prefix/.test(b)&&!b.startsWith("<button ','"));
  for(const b of raw)assert.ok(own.has((/class="([a-z-]+)/.exec(b)||[])[1]),'a button outside the shared controls: '+b.slice(0,80));
  assert.deepEqual([...code.matchAll(/<input(?![^>]*type="(?:range|file)")[^>]*/g)].map(m=>m[0]).filter(i=>!/class="field/.test(i)&&!/class="card-name"/.test(i)&&!/class="dim-input"/.test(i)),[],'text fields use field()');
@@ -5047,4 +5048,60 @@ test('the Bridge button has a tooltip that adds to its label; inside the card on
  await app.click(bridgeToggle(app));app.run('annotateTooltips()');
  assert.equal(bridgeToggle(app).dataset.tooltip,undefined);
  assert.deepEqual(app.$('#bridge-card').querySelectorAll('[data-tooltip]').map(n=>n.dataset.bridge),['press'],'the Link button says what it is for');
+});
+
+// A fresh install: the server keeps the skipped steps, the page reads what is connected.
+function freshInstall(options={}){
+ const state={card:{open:true,skipped:[],app:false,box:false},hue:{state:'none'},home:{state:'not-added',setupCode:'000-00-000',qr:[]},box:{state:'none'},saved:[]};
+ const first='room-00000001';
+ return {state,start:()=>harness({layout:null,rooms:{rooms:[{id:first,name:'Office'}],sync:null,lights:{},assigned:{},placed:{}},
+  hueBridge:url=>url.endsWith('/find')?{bridges:[]}:state.hue,appleHome:()=>state.home,syncBox:url=>url.endsWith('/find')?{boxes:[]}:state.box,
+  bridge:()=>({name:'Bridge',ip:'192.168.1.40',now:1000,pairing_until:null}),
+  setup:body=>{if(body){state.saved.push(body);if(body.closed)state.card={open:false};else state.card.skipped=body.skipped}return state.card},...options})};
+}
+const setupNow=app=>app.$('#setup .now b')?.textContent;
+
+test('the setup card leads a fresh install through the steps and closes for good',async()=>{
+ const {state,start}=freshInstall(),app=await start(),card=app.$('#setup');
+ assert.equal(card.hidden,false);assert.match(card.textContent,/Get started0 of 5/);assert.equal(setupNow(app),'Hue bridge');
+ await app.click(card.querySelector('[data-setup="go"]'));
+ assert.equal(app.$('#lamp-panel').hidden,false);assert.match(app.$('#lamp-panel').textContent,/None found\. Enter its IP address:/);
+ await app.click(card.querySelector('[data-setup="skip"]'));
+ assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupNow(app),'Lamps');
+ // A step that is done elsewhere marks itself; a skipped or later one can be chosen.
+ state.home={state:'added'};await app.advance(3000);
+ assert.match(card.textContent,/Apple HomeAdded/);
+ await app.click(card.querySelector('[data-setup="hue"]'));
+ assert.equal(setupNow(app),'Hue bridge');assert.deepEqual(state.saved.at(-1),{skipped:[]});
+ state.hue={state:'paired',name:'Hue',ip:'192.168.1.20'};state.card.app=true;await app.advance(3000);
+ assert.match(card.textContent,/3 of 5/);assert.equal(setupNow(app),'Lamps');
+ await app.click(card.querySelector('[data-setup="skip"]'));assert.equal(setupNow(app),'Sync Box');
+ await app.click(card.querySelector('[data-setup="skip"]'));
+ assert.match(card.textContent,/Ready3 of 5 connected/);
+ await app.click(card.querySelector('[data-setup="close"]'));
+ assert.deepEqual(state.saved.at(-1),{closed:true});assert.equal(card.hidden,true);
+ await app.advance(10000);assert.equal(card.hidden,true);
+});
+
+test('the Sync Box step adds a display, saves it and puts the box in the room first',async()=>{
+ const order=[],{state,start}=freshInstall({roomPost:(action,body,server)=>{order.push(action,!!server.layout?.screen);server.index.sync=body.room}});
+ state.card.skipped=['hue','lamps','home','app'];const app=await start(),card=app.$('#setup');
+ assert.equal(setupNow(app),'Sync Box');
+ await app.click(card.querySelector('[data-setup="go"]'));
+ assert.deepEqual(order,['sync-box',true]);
+ assert.ok(app.stage.querySelector('[data-select="box"]'),'the box is drawn in the room');
+ assert.match(app.$('#box-card').textContent,/Choose your Sync Box/);
+ // Connected to Light Studio, the box still has to pair with our bridge.
+ state.box={state:'ready',name:'Sync Box',ip:'192.168.1.30',syncing:false};await app.advance(6000);
+ assert.equal(card.querySelector('[data-setup="go"]').textContent,'Link');
+ await app.click(card.querySelector('[data-setup="go"]'));assert.equal(app.$('#bridge-card').hidden,false);
+ state.card.box=true;await app.advance(3000);assert.match(card.textContent,/Ready/);
+});
+
+test('the setup card leaves Apple Home out without HomeKit power, and stays away when closed',async()=>{
+ const off=freshInstall();off.state.home={state:'off'};
+ assert.match((await off.start()).$('#setup').textContent,/0 of 4/);
+ const closed=freshInstall();closed.state.card={open:false};
+ assert.equal((await closed.start()).$('#setup').hidden,true);
+ assert.equal((await harness()).$('#setup').hidden,true);
 });

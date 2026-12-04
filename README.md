@@ -56,8 +56,8 @@ outside the router's DHCP range, and the address of your router.
 4. Select **Next** and **Done**. Container Manager downloads the image and starts
    the core.
 5. Open Light Studio at `http://<NAS address>:19881`.
-6. In Light Studio, open **Objects**. Under **Apple Home**, scan the code with the
-   Home app on the iPhone (**+**, **Add Accessory**).
+6. Follow **Get started** in Light Studio: the Hue bridge, the lamps, Apple Home,
+   the Hue app and the Sync Box. Skip what you do not have.
 
 The first start creates the configuration, the internal credentials and the
 identities of the virtual Hue bridge and the HomeKit bridge in the `data` folder
@@ -69,7 +69,9 @@ the project runs). In **YAML Configurations**, change the version at the end of
 the `image:` line, select **Save**, then **Build and start the project**. Before it
 starts a different version, the core copies its configuration and state to
 `data/backups/`.
-**Roll back:** set the previous version the same way.
+**Roll back:** set the previous version the same way. A version before 1.4.0 cannot
+read newer layouts: while the project is stopped, also copy `rooms.json` and the
+`rooms` folder to `data/state` from the backup made before the update.
 
 **Moving from the Homebridge plugin:** an install that put the Govee lamps in
 Apple Home through the Homebridge plugin keeps them, with their rooms, scenes and

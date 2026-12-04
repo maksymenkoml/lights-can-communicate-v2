@@ -75,7 +75,8 @@ Sync Box, so behavior is unchanged. The first write from Light Studio creates
 `rooms.json` and the room file and removes `desk-layout.json`. An unreadable
 index keeps the last good one; without one no light takes part in Sync. The
 state schema `rooms` is 1, so a rollback restores the state snapshot taken
-before the upgrade.
+before the upgrade. A fresh install has neither file: its first room is empty and the
+Sync Box is in no room.
 
 Light Studio manages the rooms through the room cards of its page (see
 `studio/README.md`) and its API:
