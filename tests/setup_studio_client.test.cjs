@@ -607,7 +607,7 @@ test('the Bridge card pairs the Hue bridge after its button is pressed, without 
  await app.click(panel.querySelector('[data-hue-ip="192.168.10.5"]'));
  assert.match(panel.textContent,/press its round button\. You have one minute/);assert.ok(!app.requests.hue.some(r=>r.url.endsWith('/pair')),'the time starts after the owner confirms');
  await app.click(panel.querySelector('[data-hue="go"]'));
- assert.match(panel.textContent,/30Press the round button on the Hue bridge/);
+ assert.match(panel.textContent,/30Waiting for the button…/);
  await app.advance(1000);await app.advance(1000);
  assert.match(panel.textContent,/Hue bridgeConnectedChange/);
  await app.click(panel.querySelector('[data-hue="find"]'));
@@ -5152,7 +5152,7 @@ test('the Sync Box step adds a display, saves it and puts the box in the room fi
  await app.click(card.querySelector('[data-box="go"]'));
  assert.deepEqual(order,['sync-box',true]);
  assert.ok(app.stage.querySelector('[data-select="box"]'),'the box is drawn in the room');
- assert.match(card.textContent,/Hold the button on the Sync Box/);assert.equal(app.$('#box-card').hidden,true);
+ assert.match(card.textContent,/Waiting for the button…/);assert.equal(app.$('#box-card').hidden,true);
  // Connected to Light Studio, the box still has to pair with our bridge.
  state.box={state:'ready',name:'Sync Box',ip:'192.168.1.30',syncing:false};await app.advance(6000);
  assert.equal(setupTitle(app),'Link the Sync Box');assert.ok(card.querySelector('[data-bridge="press"]'));

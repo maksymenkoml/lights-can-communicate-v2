@@ -2426,11 +2426,11 @@ function finderHtml(kind,icon,found,typed,input){
   +(typed?field:btn('Another address',{['data-'+kind]:'type'},'sm quiet'));
 }
 const badNote=text=>text?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(text)+'</span></p>':'';
-const pressHtml=(left,text,cancel)=>'<div class="find-press">'+boxRing(Math.max(0,Math.min(BOX_PAIR_S,left|0)))+'<p>'+text+'</p>'+btn('Cancel',cancel,'sm')+'</div>';
+const pressHtml=(left,cancel)=>'<div class="find-press">'+boxRing(Math.max(0,Math.min(BOX_PAIR_S,left|0)))+'<p>Waiting for the button…</p>'+btn('Cancel',cancel,'sm')+'</div>';
 const askHtml=(text,go)=>'<p class="find-ask">'+text+' You have one minute.</p>'+btn('I’m on my way',go,'primary');
 // Connecting the physical Hue bridge, in the Bridge card and in the first setup.
 function hueConnect(){
- if(hueBridge.state==='pairing')return pressHtml(hueBridge.left,'Press the round button on the Hue bridge.',{'data-hue':'cancel'});
+ if(hueBridge.state==='pairing')return pressHtml(hueBridge.left,{'data-hue':'cancel'});
  if(hueAsk)return askHtml('Next, go to the Hue bridge and press its round button.',{'data-hue':'go'})+badNote(hueError);
  return finderHtml('hue',hueGlyph,hueFound,hueTyped,{'data-hue-input':true,'aria-label':'Hue bridge IP address',value:hueAddress})+badNote(hueError);
 }
@@ -3843,10 +3843,11 @@ function setupLink(where){
   +btn(left?linkLabel():'Press the bridge button',{'data-bridge':'press'},left?'on':'primary')+badNote(bridgeError);
 }
 function setupBoxConnect(){
+ const ask=go=>askHtml('Next, go to the Sync Box and hold its button for about 3 seconds, until its light blinks green.',{'data-box':go});
  if(boxConnected())return setupLink('In the app of the Sync Box, change the bridge');
- if(box.state==='connecting')return pressHtml(box.remaining??BOX_PAIR_S,'Hold the button on the Sync Box for about 3 seconds, until its light blinks green.',{'data-box':'cancel'});
- if(boxPairing())return badNote(box.state==='failed'?'Light Studio could not save the connection.':'The button was not held in time.')+btn('Try again',{'data-box':'retry'});
- if(boxAsk)return askHtml('Next, go to the Sync Box and hold its button for about 3 seconds, until its light blinks green.',{'data-box':'go'});
+ if(box.state==='connecting')return pressHtml(box.remaining??BOX_PAIR_S,{'data-box':'cancel'});
+ if(boxPairing())return badNote(box.state==='failed'?'Light Studio could not save the connection.':'The button was not held in time.')+ask('retry');
+ if(boxAsk)return ask('go');
  return finderHtml('box',boxSvg('box'),boxFound,boxTyped,{id:'box-ip','aria-label':'Sync Box IP address',value:boxAddress})+badNote(boxError);
 }
 // The Sync Box samples a display, so the saved room needs one before the box joins it.
