@@ -5086,6 +5086,7 @@ test('the setup window leads a fresh install through the steps and closes for go
  assert.equal(app.requests.bridge.at(-1).url,'/api/bridge/pairing');
  state.card.app=true;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box');
  await setupAction(app,'skip');assert.match(card.querySelector('.ah-code').textContent,/000-00-000/);
+ assert.match(card.querySelector('footer').textContent,/^Continues by itself once connectedSkip$/);
  state.home={state:'added'};await app.advance(3000);
  assert.equal(setupTitle(app),'Ready');assert.match(card.textContent,/Hue bridgeConnectedLampsSkippedHue appLinkedSync BoxSkippedApple HomeAdded/);
  await setupAction(app,'close');
@@ -5130,7 +5131,10 @@ test('the setup window places the chosen lamps and connects them one after anoth
  busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('b'),id('b')]);
  on.push(id('b'));await app.advance(500);
  assert.equal(card.querySelectorAll('.lp-status.ok').length,2);
- await setupAction(app,'skip');assert.match(card.textContent,/Ready.*Lamps2 added/);
+ await setupAction(app,'skip');assert.match(card.textContent,/Ready.*Lamps2 added/);assert.doesNotMatch(card.textContent,/Drag/);
+ const hint=app.$('#placement-hint');assert.equal(hint.hidden,true);
+ await setupAction(app,'close');assert.match(hint.textContent,/^Drag each lamp/);assert.equal(hint.hidden,false);
+ app.dispatch(app.stage,'pointerdown',{clientX:20,clientY:20});assert.equal(hint.hidden,true);
 });
 
 test('the Sync Box step adds a display, saves it and puts the box in the room first',async()=>{

@@ -3813,11 +3813,11 @@ const SETUP_POLL_MS=3000;
 let setupHave=null,setupTimer=null,setupHtml='',setupChange=0;
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
- {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueError=''}},
+ {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',waits:()=>hueBridge.state==='pairing',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueError=''}},
  {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,said:()=>setupLamps().filter(l=>l.added).length+' added',body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
- {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
- {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;findBoxes()}},
- {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
+ {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',waits:()=>true,body:()=>setupLink('In the Hue app, add a bridge')},
+ {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',waits:()=>boxConnected()||box.state==='connecting',body:setupBoxConnect,enter(){boxFound=null;findBoxes()}},
+ {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:()=>true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
 // Our HomeKit bridge has the Govee lamps only, so Apple Home is asked about after them.
 const SETUP_DEVICES=[['hue','Philips Hue lamps'],['box','Hue Sync Box'],['govee','Govee lamps'],['home','Apple Home']];
 // Without HomeKit power there is nothing to add to Apple Home.
@@ -3926,11 +3926,18 @@ function setupQuestion(){
 }
 function setupStepHtml(now){
  const steps=setupSteps(),next=now.id==='lamps'&&setupLamps().some(l=>l.added);
- return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
+ return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),(now.waits?.()?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
 }
 function setupReady(){
  const rows=setupSteps().map(s=>{const ok=s.done()||s.id==='lamps'&&setupLamps().some(l=>l.added);return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok?s.said():'Skipped')+'</em></li>'}).join('');
- return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul><p class="note">'+(setupLamps().some(l=>l.added)?'Drag each lamp to where it stands in your room. ':'')+'The connections stay in Objects and Bridge.</p>',btn('Done',{'data-setup':'close'},'primary'));
+ return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(rows.includes('Skipped')?'<p class="note">You can connect the rest later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
+}
+// Once the window is gone, the room says what to do with the new lamps, until the next press.
+function setupArrange(){
+ if(setup||!activeLamps().length)return;
+ const hint=$('#placement-hint');hint.textContent='Drag each lamp to where it stands in your room';hint.hidden=false;
+ const hide=()=>{hint.hidden=true;document.removeEventListener('pointerdown',hide,true)};
+ document.addEventListener('pointerdown',hide,true);
 }
 $('#setup').addEventListener('click',e=>{
  e.stopPropagation();
@@ -3941,7 +3948,7 @@ $('#setup').addEventListener('click',e=>{
  const pick=e.target.closest('[data-setup-have]')?.dataset.setupHave;
  if(pick){setupHave=setupHave.includes(pick)?setupHave.filter(d=>d!==pick&&(pick!=='govee'||d!=='home')):[...setupHave,pick];paintSetup();return}
  const id=e.target.closest('[data-setup]')?.dataset.setup,now=id&&!setupHave?setupStep():null;
- if(id==='close')saveSetup({closed:true});
+ if(id==='close')saveSetup({closed:true}).then(setupArrange);
  else if(id==='have'){const have=setupHave;setupHave=null;saveSetup({have})}
  else if(id==='hue')saveSetup({skipped:setup.skipped.filter(s=>s!=='hue')});
  else if(id==='skip')saveSetup({skipped:[...setup.skipped,now.id]});

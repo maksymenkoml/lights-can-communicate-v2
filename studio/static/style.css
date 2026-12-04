@@ -620,7 +620,11 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup h2{flex:1;margin:0;color:var(--text);font-size:var(--fs-title);font-weight:600;outline:none}
 .setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
 .setup-body>.note,.setup-body>.find-list,.setup-body>.find-address,.setup-body>.setup-lamps,.setup-list,.setup-pick{width:100%}
-.setup footer{display:flex;justify-content:flex-end;padding-top:16px}
+.setup footer{display:flex;align-items:center;justify-content:flex-end;padding-top:16px}
+.setup-wait{display:flex;align-items:center;gap:8px;margin:0 auto 0 0;color:var(--muted)}
+.setup .setup-wait i{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:setup-wait 1s linear infinite}
+@keyframes setup-wait{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.setup .setup-wait i{animation:none}}
 .setup .note{font-size:var(--fs-ui)}
 .setup i{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid var(--line);border-radius:5px;font-style:normal}
 .setup i svg{width:13px;height:13px}
