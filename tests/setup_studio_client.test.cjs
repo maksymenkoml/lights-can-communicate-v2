@@ -588,36 +588,34 @@ test('discovery is polled every 3 s only while the Lamps panel is open',async()=
  await app.advance(1000);assert.equal(app.posts.length,0);
 });
 
-test('the Lamps panel pairs the Hue bridge after its button is pressed, without keys in the page',async()=>{
+test('the Bridge card pairs the Hue bridge after its button is pressed, without keys in the page',async()=>{
  let state={state:'none'},polls=0;
  const app=await harness({hueBridge:(url,body)=>{
   if(url==='/api/hue-bridge/find')return {bridges:[{ip:'192.168.10.5',name:'Hue <Bridge>'}]};
   if(url==='/api/hue-bridge/pair'){assert.deepEqual(body,{ip:'192.168.10.5'});state={state:'pairing',name:'Hue <Bridge>',ip:'192.168.10.5',left:30};return state}
   if(url==='/api/hue-bridge'&&state.state==='pairing'&&++polls===2)state={state:'paired',name:'Hue <Bridge>',ip:'192.168.10.5',result:'paired'};
   return state}});
- await app.click(app.$('#list-toggle'));
- const panel=app.$('#lamp-panel');
- assert.match(panel.textContent,/Hue bridgeNot connected/);
+ await app.click(app.$('#bridge-toggle'));
+ const panel=app.$('#bridge-card');
+ assert.match(panel.textContent,/Hue bridgeConnect/);
  await app.click(panel.querySelector('[data-hue="find"]'));
  assert.match(panel.textContent,/Found on this network:/);
  await app.click(panel.querySelector('[data-hue-ip="192.168.10.5"]'));
- assert.match(panel.textContent,/Press the button on the bridge/);assert.match(panel.textContent,/Hue <Bridge> · 192\.168\.10\.5/);
- const looked=app.requests.discovery.length;
+ assert.match(panel.textContent,/30Press the button on the bridge/);
  await app.advance(1000);await app.advance(1000);
- // A connected bridge needs nothing from the owner: one quiet line keeps Change.
- assert.equal(panel.querySelector('.lp-section')?.textContent.includes('Hue bridge'),false);
- assert.match(panel.querySelector('.lp-foot').textContent,/Hue bridge connectedChange/);
- await app.click(panel.querySelector('.lp-foot [data-hue="find"]'));
+ assert.match(panel.textContent,/Hue bridgeConnectedChange/);
+ await app.click(panel.querySelector('[data-hue="find"]'));
  assert.match(panel.textContent,/Found on this network:/,'a paired bridge can be paired again');
- // The core restarts with the new bridge: discovery looks for its lamps again.
- assert.ok(app.requests.discovery.length>looked);
+ // Closing the card ends the search.
+ await app.press(app.document.body,'Escape');await app.click(app.$('#bridge-toggle'));
+ assert.match(panel.textContent,/Hue bridgeConnectedChange/);
 });
 
-test('a Hue bridge from the service configuration is left out of the Lamps panel',async()=>{
+test('a Hue bridge from the service configuration cannot be changed here',async()=>{
  const app=await harness({hueBridge:()=>({state:'configured'})});
- await app.click(app.$('#list-toggle'));
- const panel=app.$('#lamp-panel');
- assert.doesNotMatch(panel.textContent,/Hue bridge/i);
+ await app.click(app.$('#bridge-toggle'));
+ const panel=app.$('#bridge-card');
+ assert.match(panel.textContent,/Hue bridgeConnected/);
  assert.ok(!panel.querySelector('[data-hue]'));
 });
 
@@ -626,8 +624,8 @@ test('a Hue bridge address is typed when none is found, and errors stay readable
   if(url==='/api/hue-bridge/find')return {bridges:[]};
   if(url==='/api/hue-bridge/pair')return body.ip==='192.168.10.9'?{status:409,body:{reason:'other_bridge'}}:{status:503,body:{}};
   return {state:'none',...(url==='/api/hue-bridge'?{}:{})}}});
- await app.click(app.$('#list-toggle'));
- const panel=app.$('#lamp-panel');
+ await app.click(app.$('#bridge-toggle'));
+ const panel=app.$('#bridge-card');
  await app.click(panel.querySelector('[data-hue="find"]'));
  assert.match(panel.textContent,/None found\. Enter its IP address:/);
  const input=panel.querySelector('[data-hue-input]');
@@ -5065,7 +5063,7 @@ test('the setup card leads a fresh install through the steps and closes for good
  const {state,start}=freshInstall(),app=await start(),card=app.$('#setup');
  assert.equal(card.hidden,false);assert.match(card.textContent,/Get started0 of 5/);assert.equal(setupNow(app),'Hue bridge');
  await app.click(card.querySelector('[data-setup="go"]'));
- assert.equal(app.$('#lamp-panel').hidden,false);assert.match(app.$('#lamp-panel').textContent,/None found\. Enter its IP address:/);
+ assert.match(app.$('#bridge-card').textContent,/None found\. Enter its IP address:/);
  await app.click(card.querySelector('[data-setup="skip"]'));
  assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupNow(app),'Lamps');
  // A step that is done elsewhere marks itself; a skipped or later one can be chosen.

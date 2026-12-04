@@ -41,7 +41,7 @@ layout does not change.
 
 | Step | Action | Finished when |
 | --- | --- | --- |
-| Hue bridge | Objects, search for the bridge | the bridge is paired or configured |
+| Hue bridge | Bridge card, search for the bridge | the bridge is paired or configured |
 | Lamps | Objects, found lamps | a lamp is connected |
 | Apple Home | Bridge card with the code | Apple Home has the lamps |
 | Hue app | Bridge card, Link button | a Hue app is paired with our bridge |
@@ -52,6 +52,9 @@ Apple Home is not a step when HomeKit power is off.
 The Sync Box step has two parts under one step. **Connect** adds a display when the room
 has none, puts the Sync Box in this room and opens the existing connect card. Then
 **Link** opens the Bridge card for the moment when the Hue app asks for the bridge button.
+
+The physical Hue bridge moved from Objects to the Bridge card (owner, 2026-12-04): that
+is where one looks for it.
 
 ## State
 

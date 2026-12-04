@@ -294,8 +294,8 @@ is not reachable. Removing a row from the layout does not disconnect its light.
 ## Objects panel
 
 The Objects button opens one panel for everything in the room: Lamps, Furniture,
-Found lamps, the Sync Box and the Hue bridge. Apple Home is not here: it is a
-connection of our bridge and lives in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
+Found lamps and the Sync Box. Apple Home and the physical Hue bridge are not here: they
+are connections of our bridge and live in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
 the room (a lamp's outline; a frame round the desk, a nightstand, the display or
 the Sync Box), and clicking the row selects it. Furniture lists the desk, the
 nightstands (cabinets) and the display with their sizes. The trash on a row, or
@@ -473,7 +473,12 @@ server only, never returned or logged. Routes (local origin only):
 | `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable", "ip", "pairing_until", "now"}` when the gateway does not answer: the window Light Studio opened still counts down |
 | `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
-The second row is **Apple Home**, with its state on the right (Added, Not added,
+The second row is **Hue bridge**, the owner's physical bridge, which Light Studio pairs
+with to control the Hue lamps: **Connect** lists the bridges on the network or takes an IP
+address, then the owner presses the button on the bridge within 30 s. **Change** pairs
+another bridge or a new address. One from the service configuration is only shown.
+
+The last row is **Apple Home**, with its state on the right (Added, Not added,
 Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
 states what the owner needs shows under the row: the setup code (QR and digits), the
 move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home

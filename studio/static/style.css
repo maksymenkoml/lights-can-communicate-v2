@@ -329,13 +329,9 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-tile:disabled{opacity:.4;cursor:default}
 .lp-row>span:nth-child(2){min-width:0}
 .lp-row .lp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lp-hue-address{display:flex;gap:6px;padding:4px 10px 8px}
-.lp-hue-error{padding:0 10px 8px}
 /* The Apple Home setup code: a QR code on white (scanners need the contrast) and its digits. */
 .ah-qr{width:112px;height:112px;flex:none;border-radius:4px}
-.ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.08em}
-.lp-row.hue-pairing{grid-template-columns:44px 1fr auto}
-.lp-row.hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
+.ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.02em;white-space:nowrap}
 .lp-flash{animation:lp-flash 1.2s ease}
 @keyframes lp-flash{0%,40%{background:var(--soft)}}
 #stage .lamp.list-hover .outline{opacity:1!important;stroke:var(--accent)}
@@ -395,10 +391,10 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 #object-menu .card-switch:disabled{opacity:.6;cursor:default}
 #object-menu .card-list,#box-card .card-list{display:grid;padding:4px 6px;border-top:1px solid var(--line)}
 #object-menu .card-list.card-end,#box-card .card-list.card-end{padding-bottom:6px}
-#object-menu .card-row,#box-card .card-row{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
+#object-menu .card-row,#box-card .card-row,#bridge-card .card-row{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
 #object-menu .card-row svg,#box-card .card-row svg{width:15px;height:15px;flex:none;color:var(--muted)}
-#object-menu .card-row span,#box-card .card-row span{flex:1}
-#object-menu .card-row em,#box-card .card-row em{font-style:normal;font-size:var(--fs-ui);color:var(--muted);font-variant-numeric:tabular-nums}
+#object-menu .card-row span,#box-card .card-row span,#bridge-card .card-row span{flex:1}
+#object-menu .card-row em,#box-card .card-row em,#bridge-card .card-row em{font-style:normal;font-size:var(--fs-ui);color:var(--muted);font-variant-numeric:tabular-nums}
 #object-menu .card-row:hover:not(:disabled),#box-card .card-row:hover{background:var(--soft)}
 #object-menu .card-row:hover:not(:disabled) svg:first-child,#box-card .card-row:hover svg:first-child{color:var(--accent)}
 #object-menu .card-row:disabled{opacity:.45;cursor:default}
@@ -555,6 +551,12 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .bridge-row .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent);font-variant-numeric:tabular-nums}
 .bridge-hint{display:block;margin:0;padding:0 14px 6px 40px;color:var(--muted);font-size:var(--fs-small);line-height:1.35}
 .bridge-card .note{padding:2px 14px 6px 40px}
+.bridge-end{display:flex;align-items:center;gap:4px}
+.bridge-end .quiet{margin-right:-10px}
+.bridge-card .card-list{padding:0 6px 2px 30px}
+.bridge-card .hue-address{display:flex;align-items:center;gap:6px;padding:2px 14px 8px 40px}
+.bridge-row.hue-pairing{grid-template-columns:44px 1fr auto;padding-block:8px}
+.bridge-card .hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
 .bridge-card .ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 14px 8px 40px}
 .bridge-card .ah-setup{display:flex;align-items:center;gap:12px;padding:2px 14px 10px 40px}
 .bridge-card .ah-setup>div{display:grid;gap:2px;padding:0}
@@ -578,7 +580,6 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .room-chevron{width:14px;height:14px;color:var(--muted);transition:transform .2s}
 .room-switch[aria-expanded=true] .room-chevron{transform:rotate(180deg)}
 .app.no-sync #sync-box,.app.room-pending #sync-box{display:none}
-.lp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:6px 0 0;border-top:1px solid var(--line);font-size:var(--fs-small);color:var(--muted)}
 .room-cards{position:absolute;z-index:9;width:max-content;max-width:calc(100% - 24px);padding:12px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui)}
 .rc-grid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,150px));grid-auto-rows:1fr;gap:10px}
 .rc-grid>*{min-width:0}
