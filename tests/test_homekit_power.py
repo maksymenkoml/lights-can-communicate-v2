@@ -19,6 +19,7 @@ from homekit_power import (  # noqa: E402
     response_signature,
     signature,
 )
+from lamp_names import GOVEE_LIMIT, LampNames  # noqa: E402
 from live_adapter import GoveeController, by_destination, handler_for, loopback_server  # noqa: E402
 from power_requests import PowerRequestUnavailable  # noqa: E402
 from test_live_adapter import LEFT, RIGHT, targets  # noqa: E402
@@ -371,7 +372,7 @@ class HomeKitWireTests(unittest.TestCase):
             return power.wire_state()
 
         body = wire({"govee-right": "Desk R"})
-        self.assertEqual((body["version"], body["core"]), (3, "1.2.3"))
+        self.assertEqual((body["version"], body["core"]), (4, "1.2.3"))
         # Without an owner name, the label is the discovery naming: model and the last
         # four digits; name stays absent so the plugin renames nothing.
         left, right = body["lights"][LEFT], body["lights"][RIGHT]
@@ -380,6 +381,43 @@ class HomeKitWireTests(unittest.TestCase):
         self.assertEqual((right["label"], right["name"], right["model"]),
                          ("Desk R", "Desk R", None))
         self.assertEqual(wire({})["lights"][RIGHT]["label"], "Govee BBBB")
+
+    def wire_power(self, names):
+        temp = TemporaryDirectory(prefix="tmp_homekit_wire_")
+        self.addCleanup(temp.cleanup)
+        lamps = FakeLamps()
+        items = targets()
+        items[0]["model"] = "H6076"
+        return HomeKitPower(items, Path(temp.name) / "intent.json", lamps.send, lamps.observe,
+                            clock=lamps.clock, sleep=lamps.sleep, names=lambda: names)
+
+    def test_every_govee_lamp_with_a_store_name_reports_it(self):
+        # A lamp that is no role lamp (a plain device ID) is named by the store too.
+        body = self.wire_power({"govee-left": "Table Lamp"}).wire_state()
+        lamp = body["lights"][LEFT]
+        self.assertEqual((lamp["name"], lamp["label"]), ("Table Lamp", "Table Lamp"))
+
+    def test_a_lamp_without_a_store_name_sends_no_name(self):
+        lamp = self.wire_power({}).wire_state()["lights"][LEFT]
+        self.assertNotIn("name", lamp)
+        self.assertEqual(lamp["label"], "H6076 AAAA")
+
+    def test_wire_name_maps_the_device_and_checks_the_name(self):
+        power = self.wire_power({})
+        self.assertEqual(power.wire_name({"device": LEFT, "name": " Table Lamp Test "}),
+                         ("govee-left", "Table Lamp Test"))
+        for payload in ({"device": LEFT, "name": "x" * (GOVEE_LIMIT + 1)},
+                        {"device": LEFT, "name": ""},
+                        {"device": LEFT, "name": 5},
+                        {"device": LEFT, "name": "Lamp", "on": True},
+                        {"device": LEFT},
+                        {"device": "00:00:00:00:00:00:00:00", "name": "Lamp"},
+                        {"light": "govee-left", "name": "Lamp"},
+                        {"device": 5, "name": "Lamp"}, []):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                power.wire_name(payload)
+        self.assertEqual(power.wire_name({"device": RIGHT, "name": "x" * GOVEE_LIMIT})[0],
+                         "govee-right")
 
 
 class PowerKeyTests(unittest.TestCase):
@@ -418,6 +456,9 @@ class HomeKitRouteTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.lamps = FakeLamps()
         self.owner_names = {}
+        self.clock = [1000.0]
+        self.store = LampNames(Path(temp.name) / "lamp-names.json",
+                               clock=lambda: self.clock[0])
         self.power = HomeKitPower(targets(), Path(temp.name) / "intent.json", self.lamps.send,
                                   self.lamps.observe, clock=self.lamps.clock,
                                   sleep=self.lamps.sleep, names=lambda: dict(self.owner_names))
@@ -428,7 +469,8 @@ class HomeKitRouteTests(unittest.TestCase):
         self.key_file.write_text(OWNER + "\n")
         handler = handler_for(controller, TOKEN, power_owner=self.power,
                               power_token=PowerKey(self.key_file, forbidden=TOKEN),
-                              power_requests=HomeKitRequests(self.power), homekit=self.power)
+                              power_requests=HomeKitRequests(self.power), homekit=self.power,
+                              lamp_names=self.store)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -540,7 +582,7 @@ class HomeKitRouteTests(unittest.TestCase):
         self.assertEqual(self.call("/homekit", token=TOKEN, header="X-Adapter-Token")[0], 403)
         status, body = self.call("/homekit")
         self.assertEqual(status, 200)
-        self.assertEqual(body["version"], 3)
+        self.assertEqual(body["version"], 4)
         self.assertEqual(body["lights"][LEFT]["on"], True)
         self.assertEqual(self.call("/power-owner", {"session": "x"})[0], 404)
         status, body = self.call("/homekit", {"device": RIGHT, "on": False})
@@ -609,6 +651,41 @@ class HomeKitRouteTests(unittest.TestCase):
         self.assertEqual(set(lights), {LEFT, RIGHT})
         status, body = self.call("/homekit", {"device": RIGHT, "on": False})
         self.assertEqual(body["lights"][LEFT]["name"], "Desk left")
+
+    def test_a_signed_name_intent_renames_the_lamp_in_the_store(self):
+        self.store.set("govee-left", "Old", "studio", GOVEE_LIMIT)
+        self.clock[0] = 2000.0
+        status, body = self.call("/homekit", {"device": LEFT, "name": "Table Lamp"})
+        self.assertEqual((status, body["accepted"], body["version"]), (200, True, 4))
+        entry = self.store.entry("govee-left")
+        self.assertEqual((entry["name"], entry["source"], entry["changed"]),
+                         ("Table Lamp", "homekit", 2000.0))
+
+    def test_an_echoed_name_is_no_change(self):
+        self.assertEqual(self.call("/homekit", {"device": LEFT, "name": "Table Lamp"})[0], 200)
+        changed = self.store.entry("govee-left")["changed"]
+        self.clock[0] += 50
+        status, body = self.call("/homekit", {"device": LEFT, "name": "Table Lamp"})
+        self.assertEqual((status, body["accepted"]), (200, True))
+        self.assertEqual(self.store.entry("govee-left")["changed"], changed)
+
+    def test_a_name_mixed_with_light_fields_is_refused(self):
+        for payload in ({"device": LEFT, "name": "Lamp", "on": False},
+                        {"device": LEFT, "name": ""},
+                        {"device": LEFT, "name": "x" * (GOVEE_LIMIT + 1)},
+                        {"device": "00:00:00:00:00:00:00:00", "name": "Lamp"}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.call("/homekit", payload)[0], 400)
+        self.assertIsNone(self.store.entry("govee-left"))
+
+    def test_an_unwritable_store_refuses_the_rename_and_keeps_reading(self):
+        def refuse(*args):
+            raise OSError("read-only")
+
+        self.store.set = refuse
+        status, body = self.call("/homekit", {"device": LEFT, "name": "Lamp"})
+        self.assertEqual((status, body), (503, {"accepted": False}))
+        self.assertEqual(self.call("/homekit")[0], 200)
 
     def test_signature_matches_the_plugin_vector(self):
         # Same vector as tests/homebridge_plugin.test.mjs.

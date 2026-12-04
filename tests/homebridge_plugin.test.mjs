@@ -127,6 +127,10 @@ function identifiers(accessory) {
   return result;
 }
 
+function lightbulbConfiguredName(accessory) {
+  return `${accessory.UUID}|${hap.Service.Lightbulb.UUID}|${hap.Characteristic.ConfiguredName.UUID}`;
+}
+
 test('the plugin reuses the AIDs and IIDs that the Govee accessories had on the bridge', async () => {
   const before = new hap.Bridge('Govee', hap.uuid.generate('govee-child-bridge'));
   const goveeLeft = goveeAccessory('Mykola office L', LEFT);
@@ -155,10 +159,10 @@ test('the plugin reuses the AIDs and IIDs that the Govee accessories had on the 
     for (const [key, iid] of Object.entries(expected)) {
       assert.equal(actual[key], iid, `IID changed for ${key}`);
     }
-    // No identifier was created for these lamps beyond the cached ones.
+    // The one identifier created beyond the cached ones is the Lightbulb ConfiguredName.
     const added = Object.keys(reloaded._cache).filter(key => key.startsWith(ours.UUID)
       && !(key in saved));
-    assert.deepEqual(added, []);
+    assert.deepEqual(added, [lightbulbConfiguredName(ours)]);
   }
 });
 
@@ -339,7 +343,7 @@ test('a core with the side-keyed HomeKit API 1 is refused', async () => {
       'X-LCC-Response': signResponse(token, init.headers['X-LCC-Nonce'], 200, body) } });
   };
   const client = new CoreClient({ endpoint: 'http://192.168.99.10:19880', token }, { fetch });
-  await assert.rejects(client.state(), /HomeKit API 1 is not supported \(plugin expects 3\)/);
+  await assert.rejects(client.state(), /HomeKit API 1 is not supported \(plugin expects 4\)/);
 });
 
 test('HomeKit writes become core intents; hue and saturation are sent as one color', async () => {
@@ -418,24 +422,138 @@ test('an owner name from the core renames the accessory without changing identif
   assert.equal(lamp.accessory.displayName, 'Left floor');
 });
 
-test('the Lightbulb Name and ConfiguredName follow only where the accessory has them', async () => {
+test('the Lightbulb ConfiguredName always exists; Name follows only where the accessory has it', async () => {
   const { platform, client } = harness();
   await platform.start();
   const lamp = platform.lamps.get(LEFT);
   const { Characteristic } = hap;
   assert.equal(lamp.service.testCharacteristic(Characteristic.Name), false);
+  assert.equal(lamp.service.getCharacteristic(Characteristic.ConfiguredName).value, 'Mykola office L');
   client.lights[LEFT] = { on: true, name: 'Desk left' };
   await platform.poll();
-  // The renaming added no characteristic that would need a new IID.
+  // The renaming added no Name characteristic that would need a new IID.
   assert.equal(lamp.service.testCharacteristic(Characteristic.Name), false);
-  assert.equal(lamp.service.testCharacteristic(Characteristic.ConfiguredName), false);
+  assert.equal(lamp.service.getCharacteristic(Characteristic.ConfiguredName).value, 'Desk left');
 
   lamp.service.getCharacteristic(Characteristic.Name);
-  lamp.service.getCharacteristic(Characteristic.ConfiguredName);
   client.lights[LEFT] = { on: true, name: 'Left floor' };
   await platform.poll();
   assert.equal(lamp.service.getCharacteristic(Characteristic.Name).value, 'Left floor');
   assert.equal(lamp.service.getCharacteristic(Characteristic.ConfiguredName).value, 'Left floor');
+});
+
+test('a new Lightbulb ConfiguredName takes the AccessoryInformation name Home already shows', async () => {
+  const cached = new PlatformAccessory('Govee name', hap.uuid.generate(LEFT));
+  cached.getService(hap.Service.AccessoryInformation)
+    .setCharacteristic(hap.Characteristic.ConfiguredName, 'Desk left');
+  cached.addService(hap.Service.Lightbulb);
+  const { platform } = harness({ cached: [cached] });
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  assert.equal(lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Desk left');
+  assert.equal(lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Desk left');
+});
+
+test('a Home rename of the Lightbulb ConfiguredName is sent to the core', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(RIGHT);
+  const accessory = lamp.accessory._associatedHAPAccessory;
+  await lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName)
+    .handleSetRequest('  Table Lamp Test ');
+  assert.deepEqual(client.sent, [{ device: RIGHT, name: 'Table Lamp Test' }]);
+  assert.equal(lamp.accessory.displayName, 'Table Lamp Test');
+  assert.equal(accessory.displayName, 'Table Lamp Test');
+  const info = accessory.getService(hap.Service.AccessoryInformation);
+  assert.equal(info.getCharacteristic(hap.Characteristic.Name).value, 'Table Lamp Test');
+  assert.equal(info.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Table Lamp Test');
+  // The next poll that carries the stored name changes nothing and sends nothing.
+  client.lights[RIGHT] = { on: false, name: 'Table Lamp Test' };
+  await platform.poll();
+  assert.equal(client.sent.length, 1);
+});
+
+test('a Home rename of the AccessoryInformation ConfiguredName is sent to the core', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  const info = lamp.accessory._associatedHAPAccessory
+    .getService(hap.Service.AccessoryInformation);
+  await info.getCharacteristic(hap.Characteristic.ConfiguredName).handleSetRequest('Desk left');
+  assert.deepEqual(client.sent, [{ device: LEFT, name: 'Desk left' }]);
+  assert.equal(lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).value, 'Desk left');
+});
+
+test('a Home rename the core refuses fails the HomeKit write', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  client.fail = true;
+  await assert.rejects(
+    lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).handleSetRequest('Desk left'),
+    error => error === hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  // The refused name is not shown, so a later write of it is sent again.
+  assert.equal(lamp.accessory.displayName, 'Mykola office L');
+  client.fail = false;
+  await lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName).handleSetRequest('Desk left');
+  assert.deepEqual(client.sent.map(intent => intent.name), ['Desk left', 'Desk left']);
+});
+
+test('an unusable name written in Home is refused without a request', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  const configured = lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName);
+  for (const name of ['', '   ', 'x'.repeat(65)]) {
+    await assert.rejects(configured.handleSetRequest(name),
+      error => error === hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
+  }
+  assert.deepEqual(client.sent, []);
+  assert.equal(lamp.accessory.displayName, 'Mykola office L');
+});
+
+test('a padded name written in Home is stored trimmed on the written characteristic', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  const configured = lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await configured.handleSetRequest('  X ');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(client.sent, [{ device: LEFT, name: 'X' }]);
+  assert.equal(configured.value, 'X');
+  const infoConfigured = lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await infoConfigured.handleSetRequest(' Y');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(infoConfigured.value, 'Y');
+  assert.equal(configured.value, 'Y');
+});
+
+test('a name the core pushed is not sent back', async () => {
+  const { platform, client } = harness();
+  await platform.start();
+  const lamp = platform.lamps.get(LEFT);
+  client.lights[LEFT] = { on: true, name: 'Desk' };
+  await platform.poll();
+  const configured = lamp.service.getCharacteristic(hap.Characteristic.ConfiguredName);
+  const infoConfigured = lamp.info.getCharacteristic(hap.Characteristic.ConfiguredName);
+  await configured.handleSetRequest('Desk');
+  await infoConfigured.handleSetRequest(' Desk ');
+  assert.deepEqual(client.sent, []);
+  // The padded echo is not sent, but both ConfiguredNames still show the trimmed name.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(infoConfigured.value, 'Desk');
+  assert.equal(configured.value, 'Desk');
+  await configured.handleSetRequest('Desk  ');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(client.sent, []);
+  assert.equal(configured.value, 'Desk');
+  assert.equal(infoConfigured.value, 'Desk');
+  // A newer core name that arrives before the deferred trim stays.
+  await configured.handleSetRequest(' Desk');
+  lamp.rename('Shelf');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(configured.value, 'Shelf');
+  assert.equal(infoConfigured.value, 'Shelf');
 });
 
 test('an unusable core name is ignored; Homebridge updateDisplayName is preferred', async () => {
@@ -499,14 +617,14 @@ test('unsigned, altered or replayed core responses are not trusted', async () =>
 
 test('a core with another HomeKit API version is refused before any write', async () => {
   const token = 'b'.repeat(64);
-  let version = CORE_API + 1;
+  let version = 3;
   const fetch = async (url, init) => {
     const body = JSON.stringify({ version, lights: { [RIGHT]: { on: true } } });
     return new Response(body, { headers: {
       'X-LCC-Response': signResponse(token, init.headers['X-LCC-Nonce'], 200, body) } });
   };
   const client = new CoreClient({ endpoint: 'http://192.168.99.10:19880', token }, { fetch });
-  await assert.rejects(client.state(), /HomeKit API 4 is not supported \(plugin expects 3\)/);
+  await assert.rejects(client.state(), /HomeKit API 3 is not supported \(plugin expects 4\)/);
   version = CORE_API;
   assert.deepEqual(await client.state(), { lights: { [RIGHT]: { on: true } }, core: null });
 });
@@ -546,8 +664,9 @@ test('the rehearsal reports exact reuse and flags missing or new identifiers', a
   const cache = new IdentifierCache('0E:00:00:00:00:02');
   bridge._assignIDs(cache);
   const report = rehearse(cache._cache, LAMPS);
+  // Exactly one new identifier per lamp: the Lightbulb ConfiguredName.
   assert.deepEqual(report.map(item => [item.known, item.added, item.unused]),
-    [[true, [], []], [true, [], []]]);
+    LAMPS.map(lamp => [true, [lightbulbConfiguredName({ UUID: hap.uuid.generate(lamp.deviceId) })], []]));
   // A cached characteristic the plugin does not publish would lose its IID.
   const extra = `${hap.uuid.generate(LEFT)}|${hap.Service.Lightbulb.UUID}|0000FFFF-0000-1000-8000-0026BB765291`;
   const changed = rehearse({ ...cache._cache, [extra]: 99 }, LAMPS);

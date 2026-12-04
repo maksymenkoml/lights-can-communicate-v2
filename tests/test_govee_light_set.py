@@ -353,7 +353,6 @@ class LayoutKeyTests(unittest.TestCase):
             self.assertEqual(store.scale("left", 1), 1)
             self.assertEqual(store.scale("hue_center", 1), 1)
             self.assertEqual(store.calibration("left"), {"warmth": 0, "tint": 0, "lowLight": 0})
-            self.assertEqual(store.names(), {})
             self.assertEqual(store.scene_fade()["govee-left"], [1] * 7)
             self.assertNotIn("left", store.scene_fade())
 

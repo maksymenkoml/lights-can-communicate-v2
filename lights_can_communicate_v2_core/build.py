@@ -30,6 +30,7 @@ RUNTIME_MODULES = (
     "hue_strip_proxy",
     "govee_transport",
     "homekit_power",
+    "lamp_names",
     "power_history",
     "power_owner",
     "power_requests",

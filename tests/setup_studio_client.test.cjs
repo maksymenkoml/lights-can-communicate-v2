@@ -165,8 +165,9 @@ function migratedDepth(row,furniture,screen){
  }
  return 30;
 }
+const ROLE_ROWS=['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'];
 function canonical(layout){
- // What the server answers: version 9. An older layout gets the desk as a piece, the monitor
+ // What the server answers: version 10, whose role rows carry no name. An older layout gets the desk as a piece, the monitor
  // on it, the depths of the server's migration, and the default seat; both configurations'
  // zones and fade switches are always present.
  const result=structuredClone(layout);
@@ -186,9 +187,9 @@ function canonical(layout){
   }
   for(const row of result.devices)row.positionCm.depth=migratedDepth(row,result.furniture,result.screen);
  }else if(result.screen&&!result.seat)result.seat={x:result.screen.positionCm.x,depth:130,height:115};
- result.version=9;
+ result.version=10;
  result.syncZone??=null;result.sceneZone??=null;result.syncFalloff??=true;result.sceneFalloff??=false;
- for(const row of result.devices){if(row.enabled!==false)delete row.enabled;if(row.syncRole!=='own')delete row.syncRole;row.orientation??='horizontal';row.sceneScale??=row.scale;}
+ for(const row of result.devices){if(ROLE_ROWS.includes(row.id))delete row.name;if(row.enabled!==false)delete row.enabled;if(row.syncRole!=='own')delete row.syncRole;row.orientation??='horizontal';row.sceneScale??=row.scale;}
  return result;
 }
 const discovered=(overrides={})=>({id:'device-'+'a'.repeat(32),provider:'govee',name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,supported:true,online:true,selectable:true,ambiguous:false,layout_id:null,height_cm:136,width_cm:null,...overrides});
@@ -198,16 +199,16 @@ const json=(app,source)=>JSON.parse(app.run('JSON.stringify('+source+')'));
 const response=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>structuredClone(body)});
 async function settle(){for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));}
 
-async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,bridge=null,appleHome=null,hidden=false,reducedMotion=false}={}){
+async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=saved(),revision='r1',storage=new Map(),live=liveOk(),discovery={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}},onPost,layoutGet,identify,calibrate,lights,power,names={},namePost=null,syncBox=()=>({state:'none'}),roomsGate=null,hueBridge=null,bridge=null,appleHome=null,hidden=false,reducedMotion=false}={}){
  let now=0,timerId=0;const timers=new Map();
  const clock={setTimeout:(fn,delay=0)=>{timers.set(++timerId,{fn,at:now+Math.max(0,delay),delay});return timerId},clearTimeout:id=>timers.delete(id)};
  const {document}=createDom(clock);document.hidden=hidden;
  const FIRST='room-00000001';
- const server={layout:layout&&canonical(layout),revision,rooms:{},index:rooms||{rooms:[{id:FIRST,name:'Office'}],sync:FIRST,lights:{},assigned:{},placed:{}}};
+ const server={layout:layout&&canonical(layout),revision,names:structuredClone(names),rooms:{},index:rooms||{rooms:[{id:FIRST,name:'Office'}],sync:FIRST,lights:{},assigned:{},placed:{}}};
  for(const r of server.index.rooms)if(r.id!==FIRST)server.rooms[r.id]={layout:r.layout?canonical(r.layout):null,revision:'q1'};
  server.index={...server.index,rooms:server.index.rooms.map(({id,name})=>({id,name}))};
  const roomsAnswer=()=>structuredClone(server.index);
- const posts=[],requests={layout:0,discovery:[],live:[],box:[],hue:[],bridge:[],homekit:[],rooms:[],roomPosts:[],otherLayouts:[]};
+ const posts=[],requests={renameOrder:[],names:[],layout:0,discovery:[],live:[],box:[],hue:[],bridge:[],homekit:[],rooms:[],roomPosts:[],otherLayouts:[]};
  const context={structuredClone,AbortController,console,
   // Enough of CSS.escape for the plain ids the page builds selectors from.
   CSS:{escape:value=>String(value).replace(/[^\w-]/g,c=>'\\'+c)},
@@ -228,6 +229,11 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/hue-bridge')){const body=options.body?JSON.parse(options.body):null;requests.hue.push({url,body,at:now});if(!hueBridge)return response(404,{});const result=await hueBridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/homekit')){const type=options.headers?.['Content-Type'];const body=options.body===undefined?null:type==='application/json'?JSON.parse(options.body):options.body;requests.homekit.push({url,body,type,at:now});if(!appleHome)return response(404,{});const result=await appleHome(url,body,type);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
+   if(url==='/api/names'){
+    const post=options.method==='POST',{client,seq,...sent}=post?JSON.parse(options.body):{},body=post?sent:null;requests.names.push({method:post?'POST':'GET',body,at:now});if(post)requests.renameOrder.push({client,seq});
+    if(post){const result=namePost?await namePost(body,server,options):null;if(result)return response(result.status,result.body);server.names[body.light]=body.name}
+    return response(200,{names:structuredClone(server.names)});
+   }
    if(url==='/api/power'){assert.ok(power,'unexpected power change');const result=await power(JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/identify'){assert.ok(identify,'unexpected Blink');const result=await identify(JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/rooms'){requests.rooms.push(now);const gate=roomsGate&&roomsGate(requests.rooms.length);if(gate)await gate;if(roomsDown(requests.rooms.length))return response(503,{});return response(200,roomsAnswer())}
@@ -346,13 +352,13 @@ test('a chosen monitor dims its strip like any lamp; a chosen strip keeps the mo
  assert.deepEqual({...opacity()},{monitor:1,strip:1,play:0.22});
 });
 
-test('edits autosave once after 300 ms with If-Match and version 9, undo saves too',async()=>{
+test('edits autosave once after 300 ms with If-Match and version 10, undo saves too',async()=>{
  const app=await harness();
  app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'ArrowRight');
  assert.equal(app.$('#draft-status').dataset.state,'pending');
  await app.advance(299);assert.equal(app.posts.length,0);
  await app.advance(1);assert.equal(app.posts.length,1);
- assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,9);
+ assert.equal(app.posts[0].ifMatch,'"r1"');assert.equal(app.posts[0].body.version,10);
  assert.equal(app.posts[0].body.monitorInches,undefined);
  assert.deepEqual(app.posts[0].body.screen,{positionCm:{x:100,height:110,depth:15},inches:32,on:'piece-00000001'});
  assert.deepEqual(app.posts[0].body.devices[3].positionCm,{x:75,height:40,depth:20});
@@ -410,12 +416,12 @@ function depthRoom(){
  return layout;
 }
 
-test('version 9 keeps depth through a round trip',async()=>{
+test('the current version keeps depth through a round trip',async()=>{
  const layout=depthRoom();
  const app=await harness({layout});await app.advance(1000);
  assert.equal(app.posts.length,0,'loading saves nothing');
  const packed=json(app,'pack()');
- assert.equal(packed.version,9);
+ assert.equal(packed.version,10);
  assert.equal(packed.devices.find(r=>r.id==='play-left').positionCm.depth,25);
  assert.deepEqual(packed.seat,{x:130,depth:150,height:120});
  assert.deepEqual(packed,layout);
@@ -1367,22 +1373,288 @@ test('Blink asks the server once and explains a refusal; Off is saved for role l
  assert.equal(json(app,'syncProjection(lamps.find(l=>l.id==="play-left"))').length,0,'an Off lamp takes no screen colour');
 });
 
-test('a desk lamp name is saved only once the owner renames it, and survives a reload',async()=>{
+test('a layout is saved as version 10 and role rows carry no name',async()=>{
  const app=await harness();
  await app.advance(300);
- assert.equal(app.run('pack().devices.find(r=>r.id==="govee-left").name'),undefined,'built-in names are not stored');
- app.run('renameLamp("govee-left","  Left tower ")');await app.advance(300);
- assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='govee-left').name,'Left tower');
- app.run('renameLamp("'+discovered().id+'","x")');
- const reloaded=await harness({layout:app.posts.at(-1).body});
- assert.equal(reloaded.run('lamps.find(l=>l.id==="govee-left").name'),'Left tower');
- assert.equal(reloaded.run('pack().devices.find(r=>r.id==="govee-left").name'),'Left tower');
- // Govee names keep up to 35 characters; Hue names stop at the bridge's 32.
- const long=saved();long.devices[0].name='G'.repeat(35);long.devices[3].name='H'.repeat(32);
- const limits=await harness({layout:long});
- assert.equal(limits.run('pack().devices.find(r=>r.id==="govee-left").name'),'G'.repeat(35));
- limits.run('renameLamp("play-left","'+'P'.repeat(40)+'")');
- assert.equal(limits.run('lamps.find(l=>l.id==="play-left").name'),'P'.repeat(32));
+ assert.equal(app.run('pack().version'),10);
+ assert.equal(app.run('pack().devices.some(r=>"name" in r&&["govee-left","govee-right","hue-monitor","play-left","play-center","play-right"].includes(r.id))'),false,'built-in names are not stored');
+ // Renaming a role lamp goes to the name store, not the layout.
+ await app.run('renameLamp("govee-left","  Left tower ")');await app.advance(300);
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").name'),'Left tower');
+ assert.deepEqual(app.server.names,{'govee-left':'Left tower'});
+ for(const post of app.posts)assert.equal(post.body.devices.some(r=>['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'].includes(r.id)&&'name' in r),false,'no saved role row has a name');
+ // Other rows keep their names in the layout.
+ const remote=saved();remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
+ const kept=await harness({layout:remote});
+ assert.equal(kept.run('pack().devices.find(r=>r.id==="'+discovered().id+'").name'),'Third <lamp>');
+});
+
+test('a version 9 layout with role names still opens, and its role names are not read',async()=>{
+ const layout=canonical(saved());
+ layout.version=9;
+ layout.devices.find(r=>r.id==='govee-left').name='Left tower';
+ layout.devices.find(r=>r.id==='play-left').name='P'.repeat(32);
+ const app=await harness({layout});await app.advance(1000);
+ assert.equal(app.posts.length,0,'loading saves nothing');
+ assert.equal(app.run('lamps.filter(l=>["govee-left","play-left"].includes(l.id)).length'),2,'the role lamps open');
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").name'),'Govee Left','a role name of an older file is not read');
+ assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'Hue Play Left');
+ const packed=json(app,'pack()');
+ assert.equal(packed.version,10);
+ assert.equal(packed.devices.some(r=>'name' in r&&['govee-left','play-left'].includes(r.id)),false);
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").d'),layout.devices.find(r=>r.id==='govee-left').positionCm.depth,'depth survives');
+});
+
+// The lamps the core drives: the six migrated ones and one enrolled Govee lamp.
+const coreLights=()=>[
+ ...['govee-left','govee-right'].map(id=>enrolledRow(id,{migrated:true})),
+ ...['hue-monitor','play-left','play-center','play-right'].map(id=>enrolledRow(id,{provider:'hue',model:'Hue',zones:1,migrated:true})),
+ enrolledRow(discovered().id)];
+function namedRoom(extra={}){
+ const remote=saved();
+ remote.devices.push({id:discovered().id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});
+ remote.devices.push({id:'virtual-lamp1',name:'Shelf',shape:'bar',scale:80,positionCm:{x:200,height:90}});
+ return harness({layout:remote,live:()=>liveOk({lights:coreLights()}),...extra});
+}
+async function openLampCard(app,id){
+ app.run('select("'+id+'")');await app.settle();
+ app.dispatch(app.stage.querySelector('[data-chip-action="more"]'),'pointerdown');await app.settle();
+ return app.$('#object-menu');
+}
+async function typeLampName(app,value){
+ const input=app.$('#object-menu').querySelector('.card-name');
+ input.value=value;app.dispatch(input,'change');await app.settle();
+ return input;
+}
+// A paste into the field as a browser does it: a maxlength attribute cuts the text to that
+// many UTF-16 code units before any script sees it.
+async function pasteLampName(app,value){
+ const input=app.$('#object-menu').querySelector('.card-name'),max=input.getAttribute('maxlength');
+ return typeLampName(app,max===null?value:value.slice(0,+max));
+}
+
+test('every enrolled lamp can be renamed and the rename is not in undo',async()=>{
+ const app=await namedRoom();await app.advance(1000);
+ const third=discovered().id,limits={};
+ for(const id of ['play-left','govee-left',third]){
+  const menu=await openLampCard(app,id),input=menu.querySelector('.card-name');
+  assert.equal(input.readOnly,false,id+' can be renamed');limits[id]=input.getAttribute('maxlength');
+  app.run('closeObjectMenu()');
+ }
+ // The limit is checked when the name is sent, not cut by the field.
+ assert.deepEqual(limits,{'play-left':null,'govee-left':null,[third]:null},'no maxlength');
+ const undoDepth=app.run('past.length');
+ await openLampCard(app,'play-left');
+ const input=await typeLampName(app,'  Reading <lamp>  ');
+ assert.deepEqual(app.requests.names.filter(r=>r.method==='POST').map(r=>r.body),[{light:'play-left',name:'Reading <lamp>'}]);
+ assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'Reading <lamp>');
+ assert.equal(app.lamp('play-left').getAttribute('aria-label'),'Reading <lamp>','the stage shows it');
+ assert.equal(input.value,'Reading <lamp>');
+ assert.equal(app.run('past.length'),undoDepth,'a rename is not an undo step');
+ app.run('closeObjectMenu()');
+ await openLampCard(app,third);await typeLampName(app,'Kitchen');
+ assert.deepEqual(app.server.names,{'play-left':'Reading <lamp>',[third]:'Kitchen'});
+ // The name store keeps the name; the layout row keeps the lamp's own name.
+ await app.advance(500);
+ assert.equal(app.posts.length,0,'no layout save');
+ assert.equal(app.run('pack().devices.find(r=>r.id==="'+third+'").name'),'Third <lamp>');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+third+'").name'),'Kitchen');
+ await app.click(app.$('#undo'));
+ assert.equal(app.run('lamps.find(l=>l.id==="'+third+'").name'),'Kitchen','undo leaves the name');
+});
+
+test('a rename made in Apple Home appears while Studio is open',async()=>{
+ const app=await namedRoom({names:{'play-right':'Sofa'}});await app.advance(100);
+ assert.equal(app.run('lamps.find(l=>l.id==="play-right").name'),'Sofa','the names are read on load');
+ assert.equal(app.lamp('play-right').getAttribute('aria-label'),'Sofa');
+ app.server.names['play-left']='Window';app.server.names['govee-left']='Floor';
+ app.run('select("play-left")');await app.settle();
+ await app.advance(3000);
+ assert.equal(app.lamp('play-left').getAttribute('aria-label'),'Window','the lamp on the stage');
+ assert.match(app.stage.querySelector('.obj-chip').textContent,/Window/,'the chip of the chosen lamp');
+ assert.equal(app.run('lamps.find(l=>l.id==="govee-left").name'),'Floor');
+ // The card, once it opens, shows the name.
+ const menu=await openLampCard(app,'play-left');
+ assert.equal(menu.querySelector('.card-name').value,'Window');
+ // A name changed while the card is open waits until the card closes.
+ app.server.names['play-left']='Door';await app.advance(3000);
+ assert.equal(menu.querySelector('.card-name').value,'Window');
+ app.run('closeObjectMenu()');await app.advance(3000);
+ assert.equal(app.lamp('play-left').getAttribute('aria-label'),'Door');
+ assert.equal(app.posts.length,0,'a followed name saves nothing');
+ assert.equal(app.run('pack().devices.some(r=>r.id==="play-left"&&"name" in r)'),false);
+});
+
+test('a refused rename restores the field and says why',async()=>{
+ let answer={status:400,body:{error:'invalid lamp name'}};
+ const app=await namedRoom({namePost:()=>{if(answer instanceof Error)throw answer;return answer}});await app.advance(100);
+ const menu=await openLampCard(app,'play-left');
+ let input=await typeLampName(app,'New name');
+ assert.equal(input.value,'Hue Play Left','the field is restored');
+ assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'Hue Play Left');
+ assert.equal(app.$('#toast').textContent,'Name not accepted');
+ answer={status:503,body:{error:'names unavailable'}};
+ input=await typeLampName(app,'Other name');
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.$('#toast').textContent,'Name not saved');
+ answer=new Error('offline');
+ input=await typeLampName(app,'Third name');
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.$('#toast').textContent,'Name not saved');
+ // A name past the lamp's limit is not sent.
+ const before=app.requests.names.filter(r=>r.method==='POST').length;
+ input=await typeLampName(app,'x'.repeat(33));
+ assert.equal(app.requests.names.filter(r=>r.method==='POST').length,before);
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.$('#toast').textContent,'Name is too long');
+ // An empty name only restores the field.
+ input=await typeLampName(app,'   ');
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.requests.names.filter(r=>r.method==='POST').length,before);
+ assert.equal(menu.hidden,false,'the card stays open');
+ assert.deepEqual(app.server.names,{});
+});
+
+test('a pasted name past the limit is refused, never saved cut',async()=>{
+ const app=await namedRoom();await app.advance(100);
+ const posts=()=>app.requests.names.filter(r=>r.method==='POST').map(r=>r.body);
+ await openLampCard(app,'play-left');
+ let input=await pasteLampName(app,'H'.repeat(33));
+ assert.deepEqual(posts(),[],'nothing is sent');
+ assert.equal(input.value,'Hue Play Left');assert.equal(app.$('#toast').textContent,'Name is too long');
+ // The limit counts characters (code points), not UTF-16 units: 32 emoji fit a Hue lamp.
+ input=await pasteLampName(app,'\u{1F4A1}'.repeat(32));
+ assert.deepEqual(posts(),[{light:'play-left',name:'\u{1F4A1}'.repeat(32)}]);
+ app.run('closeObjectMenu()');
+ await openLampCard(app,'govee-left');
+ input=await pasteLampName(app,'G'.repeat(65));
+ assert.equal(posts().length,1,'a 65-character Govee name is not sent');
+ assert.equal(input.value,'Govee Left');assert.equal(app.$('#toast').textContent,'Name is too long');
+ await pasteLampName(app,'G'.repeat(64));
+ assert.deepEqual(posts()[1],{light:'govee-left',name:'G'.repeat(64)});
+ assert.deepEqual(app.server.names,{'play-left':'\u{1F4A1}'.repeat(32),'govee-left':'G'.repeat(64)});
+});
+
+test('a rename answer keeps a name typed while it was pending',async()=>{
+ let release;
+ const app=await namedRoom({namePost:()=>new Promise(resolve=>{release=resolve})});await app.advance(100);
+ const menu=await openLampCard(app,'play-left');
+ const input=await typeLampName(app,'First');
+ // The owner types again before the answer comes.
+ input.value='Second draft';
+ release({status:200,body:{names:{'play-left':'First'}}});await app.settle();
+ assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'First');
+ assert.equal(menu.querySelector('.card-name'),input);
+ assert.equal(input.value,'Second draft','the draft stays');
+ // A refusal says why and keeps the draft as well.
+ await typeLampName(app,'Third');
+ input.value='Fourth draft';
+ release({status:503,body:{error:'names unavailable'}});await app.settle();
+ assert.equal(input.value,'Fourth draft');assert.equal(app.$('#toast').textContent,'Name not saved');
+ // A field that still holds the sent name is set to the stored one.
+ await typeLampName(app,'  Fifth  ');
+ release({status:200,body:{names:{'play-left':'Fifth'}}});await app.settle();
+ assert.equal(input.value,'Fifth');
+});
+
+// A name server that answers when the test says so, in order.
+async function pendingNames(){
+ const waiting=[];
+ const app=await namedRoom({names:{'play-left':'Desk'},namePost:()=>new Promise(resolve=>waiting.push(resolve))});await app.advance(100);
+ const sent=()=>app.requests.names.filter(r=>r.method==='POST').map(r=>r.body.name);
+ const answer=async name=>{app.server.names['play-left']=name;waiting.shift()({status:200,body:{names:{'play-left':name}}});await app.settle()};
+ const refuse=async()=>{waiting.shift()({status:503,body:{error:'names unavailable'}});await app.settle()};
+ const field=()=>app.$('#object-menu').querySelector('.card-name');
+ return {app,sent,answer,refuse,field};
+}
+
+test('a card opened again while a rename is pending ends with the new name',async()=>{
+ for(const how of ['reopened','refreshed']){
+  const {app,sent,answer,refuse,field}=await pendingNames();
+  const again=async()=>{
+   if(how==='reopened'){app.run('closeObjectMenu()');await openLampCard(app,'play-left')}
+   else{app.run('refreshCard()');await app.advance(100)}
+  };
+  await openLampCard(app,'play-left');const first=await typeLampName(app,'Lamp');
+  await again();
+  assert.notEqual(field(),first,how);
+  // Enter in the untouched field is no new choice.
+  app.dispatch(field(),'keydown',{key:'Enter'});await app.settle();
+  await answer('Lamp');
+  assert.equal(field().value,'Lamp',how);assert.deepEqual(sent(),['Lamp'],how);
+  // A refused name leaves the stored one in the new field.
+  await typeLampName(app,'Shelf');await again();await refuse();
+  assert.equal(field().value,'Lamp',how);
+  // A draft in the new field stays.
+  await typeLampName(app,'Window');await again();field().value='My draft';await answer('Window');
+  assert.equal(field().value,'My draft',how);
+ }
+});
+
+test('the last name chosen while a rename is pending wins, the old name too',async()=>{
+ const {app,sent,answer,field}=await pendingNames();
+ await openLampCard(app,'play-left');
+ await typeLampName(app,'Lamp');
+ await typeLampName(app,'Desk');
+ assert.deepEqual(sent(),['Lamp'],'one request at a time');
+ await answer('Lamp');
+ assert.deepEqual(sent(),['Lamp','Desk']);assert.equal(field().value,'Desk','the choice stays in the field');
+ await answer('Desk');
+ assert.equal(field().value,'Desk');assert.equal(app.run('lamps.find(l=>l.id==="play-left").name'),'Desk');
+ // Only the last of several choices follows.
+ await typeLampName(app,'One');await typeLampName(app,'Two');await typeLampName(app,'Three');
+ await answer('One');await answer('Three');
+ assert.deepEqual(sent().slice(2),['One','Three']);assert.equal(field().value,'Three');
+});
+
+test('a rename that gets no answer ends and the name chosen meanwhile is sent',async()=>{
+ const sent=[];
+ const app=await namedRoom({names:{'play-left':'Desk'},namePost:(body,server,options)=>{
+  sent.push(body.name);
+  if(body.name!=='Lamp')return null;
+  return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
+ }});await app.advance(100);
+ await openLampCard(app,'play-left');const input=await typeLampName(app,'Lamp');
+ await typeLampName(app,'Shelf');assert.deepEqual(sent,['Lamp']);
+ await app.advance(10000);
+ assert.deepEqual(sent,['Lamp','Shelf']);assert.equal(input.value,'Shelf');
+ // The server can tell that the held-up request is the older one.
+ const [first,second]=app.requests.renameOrder;
+ assert.match(first.client,/^[0-9a-f]+$/);assert.equal(second.client,first.client);assert.ok(second.seq>first.seq);
+ // Without a newer choice the stored name comes back with a reason.
+ await typeLampName(app,'Lamp');await app.advance(10000);
+ assert.equal(input.value,'Shelf');assert.equal(app.$('#toast').textContent,'Name not saved');
+});
+
+test('an unusable name typed while a rename is pending gives way to the answer',async()=>{
+ for(const bad of ['   ','x'.repeat(33)]){
+  const {app,sent,answer,refuse,field}=await pendingNames();
+  await openLampCard(app,'play-left');
+  await typeLampName(app,'Lamp');await typeLampName(app,bad);
+  await answer('Lamp');
+  assert.equal(field().value,'Lamp');
+  await typeLampName(app,'Shelf');await typeLampName(app,bad);
+  await refuse();
+  assert.equal(field().value,'Lamp','the stored name after a refusal');
+  assert.deepEqual(sent(),['Lamp','Shelf']);
+ }
+});
+
+test('a lamp the core does not drive cannot be renamed',async()=>{
+ const app=await namedRoom({live:()=>liveOk({lights:coreLights().filter(l=>l.id!==discovered().id)})});await app.advance(1000);
+ await openLampCard(app,discovered().id);
+ assert.equal(app.$('#object-menu').querySelector('.card-name').readOnly,true);
+});
+
+test('a drawn lamp rename stays a layout edit with undo',async()=>{
+ const app=await namedRoom();await app.advance(1000);
+ const menu=await openLampCard(app,'virtual-lamp1');
+ assert.equal(menu.querySelector('.card-name').getAttribute('maxlength'),'35');
+ await typeLampName(app,'  Bookshelf  ');
+ assert.equal(app.requests.names.filter(r=>r.method==='POST').length,0,'no name store request');
+ assert.equal(app.run('lamps.find(l=>l.id==="virtual-lamp1").name'),'Bookshelf');
+ await app.advance(300);
+ assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='virtual-lamp1').name,'Bookshelf','the layout row keeps it');
+ app.run('closeObjectMenu()');
+ await app.click(app.$('#undo'));await app.advance(300);
+ assert.equal(app.run('lamps.find(l=>l.id==="virtual-lamp1").name'),'Shelf','undo brings the old name back');
+ assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='virtual-lamp1').name,'Shelf');
 });
 
 test('a stale save merges the second configuration field by field',async()=>{
@@ -1421,7 +1693,7 @@ test('version 8 keeps the desk id and place; a room with only lamps or a hanging
  app.run('applyModel(fromLayout('+JSON.stringify(layout)+'));environment.width=150');
  const packed=json(app,'pack()');
  assert.deepEqual(packed.furniture,[{id:'piece-12345678',kind:'desk',x:100,width:150,height:75,depth:0,deep:70}]);
- assert.deepEqual([packed.version,packed.screen.on],[9,'piece-12345678']);
+ assert.deepEqual([packed.version,packed.screen.on],[10,'piece-12345678']);
  // Lamps only: no desk, no display.
  const bare={...structuredClone(layout),furniture:[]};delete bare.screen;
  const empty=json(app,'fromLayout('+JSON.stringify(bare)+').environment');

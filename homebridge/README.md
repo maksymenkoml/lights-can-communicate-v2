@@ -80,15 +80,31 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
 
 ## Lamp names
 
-When Light Studio gives a lamp a name, `GET /homekit` reports it as `name` in
-that lamp's entry (absent without an owner name). When it differs from the
-accessory's current one, the plugin sets the accessory display name and the
-`Name` of AccessoryInformation, and updates the Lightbulb `Name` and
-`ConfiguredName` only if the accessory already has those characteristics, so
-no characteristic and no IID is added. UUID and AID never change, so rooms,
-scenes and automations survive. Without a core name the accessory keeps its
-name. Apple Home may keep a name the owner set in the Home app (it stores
-its own name per accessory); in that case rename the accessory in Home too.
+Names flow both ways through the core (HomeKit API 4).
+
+- Core to Home: when Light Studio or another bridge gives a lamp a name,
+  `GET /homekit` reports it as `name` in that lamp's entry (absent without a
+  stored name). When it differs from the accessory's current one, the plugin
+  sets the accessory display name, the `Name` of AccessoryInformation and the
+  `ConfiguredName` of both AccessoryInformation and the Lightbulb. The
+  Lightbulb `Name` follows only if the accessory already has it.
+- Home to core: the Lightbulb carries a writable `ConfiguredName`, the
+  characteristic Apple Home writes when the owner renames the lamp (the same
+  one in AccessoryInformation is handled too). The plugin trims the value
+  (1 to 64 characters; anything else fails the write as an invalid value) and
+  sends `POST /homekit` with `{"device": <Govee device ID>, "name": <name>}`,
+  signed like every other intent. The core stores the name for Light Studio
+  and the other bridges. If the core does not confirm it, the write fails in
+  Home as a communication failure and the old name stays. A name that the
+  core itself pushed is never sent back.
+
+The Lightbulb `ConfiguredName` is the one identifier this plugin adds beyond
+the Govee plugin's accessory; every existing AID and IID is reused, and the
+rehearsal tool (`tools/rehearse-identity.mjs`) expects exactly this one new
+identifier per lamp. UUID and AID never change, so rooms, scenes and
+automations survive. Apple Home may keep a name the owner set earlier in the
+Home app (it stores its own name per accessory); rename the accessory in Home
+once to bring both in line.
 
 ## Configuration
 
@@ -98,7 +114,7 @@ its own name per accessory); in that case rename the accessory in Home too.
 {"platform": "LightsCanCommunicateV2", "name": "Lights Can Communicate v2"}
 ```
 
-The plugin speaks `/homekit` API version 3 and refuses a core with another
+The plugin speaks `/homekit` API version 4 and refuses a core with another
 version (and the reverse), so update the plugin together with the core. The
 core runs with `adapter.power_authority: "homekit"`, the default of a new
 container install; in that mode the legacy `/power-owner` route is closed.
@@ -107,7 +123,8 @@ container install; in that mode the legacy `/power-owner` route is closed.
 
 1. Rehearse on copies, read-only:
    `node homebridge/tools/rehearse-identity.mjs <IdentifierCache copy> <lamps.json>`
-   must report `known: true` and empty `added`/`unused` for both lamps.
+   must report `known: true` and an empty `unused` for both lamps; `added`
+   must be empty or hold only the Lightbulb `ConfiguredName`.
 2. Back up `config.json`, `accessories/` and `persist/`.
 3. Stop Homebridge. In `config.json`, give the Govee platform a new
    `_bridge` username and port and add both lamps to `lightDevices` with

@@ -54,8 +54,11 @@ PREVIEW_FIELDS = {
 # (lights and screen), ``depth`` (the back edge) and ``deep`` (front-to-back size) on
 # every piece, and the top-level ``seat`` (the owner's eye), present only with a
 # screen. Older files load with realistic defaults (see ``default_depth``).
-LAYOUT_VERSION = 9
-LAYOUT_VERSIONS = (3, 4, 5, 6, 7, 8, LAYOUT_VERSION)
+# Version 10 leaves the owner names of the role lamps to the name store
+# (lamp_names.py): a role row carries no ``name``. An older file's role names are
+# ignored when it is read; ``legacy_role_names`` still reads them from the file once.
+LAYOUT_VERSION = 10
+LAYOUT_VERSIONS = (3, 4, 5, 6, 7, 8, 9, LAYOUT_VERSION)
 # Calibration controls of a Govee row: name -> (lowest, highest). Zero is neutral;
 # an all-zero calibration is not stored. The migrated Govee rows and every enrolled
 # device row take one; the layout does not know a device's provider, and the
@@ -89,8 +92,9 @@ FALLOFF_DEFAULTS = {"syncFalloff": True, "sceneFalloff": False}
 # "off" switches a role lamp off for each Sync session (see sync_off.py); only the
 # six role rows accept it. Discovered and unbound rows keep "sync" or "own".
 SYNC_ROLES = ("sync", "own", "off")
-# Owner name of a role lamp ("name" on the six role rows). The Hue roles are
-# also written to the physical Hue light, whose name holds 32 characters.
+# Owner name of a role lamp as an older file stored it ("name" on the six role rows,
+# before version 10). The Hue roles are also written to the physical Hue light, whose
+# name holds 32 characters.
 NAME_LIMIT = 35
 HUE_NAME_LIMIT = 32
 HUE_LAYOUT_ROLES = ("hue-monitor", "play-left", "play-center", "play-right")
@@ -284,10 +288,11 @@ def validate_layout(value):
     version = value.get("version") if isinstance(value, dict) else None
     if (not isinstance(value, dict) or set(value) - allowed or type(version) is not int
             or version not in LAYOUT_VERSIONS):
-        raise ValueError("Expected a desk layout of version three to nine")
-    current = version == LAYOUT_VERSION
+        raise ValueError("Expected a desk layout of version three to ten")
+    # Version 9 added depth and the seat; version 10 only left the role names out.
+    current = version >= 9
     if "seat" in value and not current:
-        raise ValueError("Only version nine carries a seat")
+        raise ValueError("Only version nine and later carry a seat")
     if version >= 8:
         if "desk" in value or "monitorInches" in value or "furniture" not in value:
             raise ValueError("Version eight carries furniture, not a desk")
@@ -380,9 +385,9 @@ def validate_layout(value):
         # what scenes used before; it then changes independently.
         device["sceneScale"] = (number(row["sceneScale"], 0, 100)
                                 if row.get("sceneScale") is not None else device["scale"])
-        if key in ROLES and row.get("name") is not None:
-            # Missing means "no owner name": nothing is renamed anywhere.
-            device["name"] = owner_name(row["name"], key)
+        if key in ROLES and version == LAYOUT_VERSION and "name" in row:
+            # Owner names live in the name store; an older file's name is dropped here.
+            raise ValueError("A role row carries no name")
         if key.startswith("virtual-"):
             shape, name = row.get("shape"), row.get("name", "Нова лампа")
             if (
@@ -572,13 +577,29 @@ class LayoutStore:
                     return device["scale"] / 100
         return fallback
 
-    def names(self):
-        """Return ``{light id: name}`` for the role lamps that have an owner name."""
-        data = self.snapshot()
-        if not data:
+    def legacy_role_names(self):
+        """Return ``{light id: name}`` of the role names a file from before version 10
+        stores, read from the file itself (the layout in use no longer carries them), or
+        ``{}``. A name that the old rules refused is skipped. The name store takes them
+        once as its seed. A read error raises ``OSError``: it is not a file without names."""
+        try:
+            raw = json.loads(self.path.read_text())
+        except (FileNotFoundError, ValueError):
             return {}
-        return {device["id"]: device["name"]
-                for device in data["devices"] if device["id"] in ROLES and "name" in device}
+        version = raw.get("version") if isinstance(raw, dict) else None
+        rows = raw.get("devices") if isinstance(raw, dict) else None
+        if type(version) is not int or version >= LAYOUT_VERSION or not isinstance(rows, list):
+            return {}
+        result = {}
+        for row in rows:
+            key = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(key, str) or key not in ROLES or row.get("name") is None:
+                continue
+            try:
+                result[key] = owner_name(row["name"], key)
+            except ValueError:
+                continue
+        return result
 
     def scene_scale(self, key, fallback):
         """Return the without-Sync correction (row ``sceneScale``)."""

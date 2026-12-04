@@ -61,8 +61,35 @@ const isRole=id=>Object.hasOwn(ROLES,id);
 let enrolled=new Map();
 const connected=l=>isRole(l.id)||enrolled.has(l.id);
 const goveeLight=id=>/^govee-/.test(id)||enrolled.get(id)?.provider==='govee';
-// Hue lights take names of up to 32 characters; Govee and layout-only names up to 35.
-const nameLimit=id=>isRole(id)&&!id.startsWith('govee-')?32:35;
+// The core name store keeps one name per enrolled lamp (Hue up to 32 characters, Govee up
+// to 64); a drawn lamp's name belongs to the layout (up to 35).
+const nameLimit=id=>virtualDevice(id)?35:goveeLight(id)?64:32;
+// A lamp's name can be changed while the core drives it, and a drawn lamp's always.
+const nameEditable=l=>virtualDevice(l.id)||linkable(l.id)&&!l.unbound;
+let storeNames={};
+// A lamp shows its name from the store when it has one, else its own: the six lamps'
+// built-in names and a discovered lamp's name from its row. The row's own name stays
+// what the layout saves (rowName), so a followed or typed name never changes a layout.
+function showNames(){
+ let changed=false;
+ for(const l of lamps){
+  const name=virtualDevice(l.id)?undefined:storeNames[l.id];
+  if(name!==undefined&&name!==l.name){l.rowName??=l.name;l.name=name;changed=true}
+ }
+ return changed;
+}
+function takeNames(names){
+ const next={};
+ for(const [id,name] of Object.entries(names??{}))if((isRole(id)||realDevice(id))&&typeof name==='string'&&name)next[id]=name;
+ storeNames=next;
+ if(showNames()&&!drag){render();paintPanel()}
+}
+async function refreshNames(){
+ try{
+  const r=await fetch('/api/names',{cache:'no-store'});if(!r.ok)return;
+  const b=await r.json();if(b&&typeof b.names==='object'&&b.names&&!Array.isArray(b.names))takeNames(b.names);
+ }catch{}
+}
 // The drawing form: the monitor strip wraps the monitor; other strips draw as bars.
 const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:'bar';
 // The lamp that wraps the monitor: the Monitor Strip, or in a room without it the first
@@ -125,8 +152,10 @@ const calibrated=c=>!!c&&Object.keys(CALIBRATION).some(k=>c[k]);
 // edge) and a size front to back (deep), and a room with a screen has the seat, the
 // owner's eye (not drawn: it follows the screen). Version 8 lists the room's furniture and the screen stands on one piece.
 // Older files had one desk at the room axis and a monitor on it; all of them read as
-// version 9, with the depths the server gives them (bridge/desk_layout.py).
-const LAYOUT_VERSION=9,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
+// the current version, with the depths the server gives them (bridge/desk_layout.py).
+// Version 10 leaves the owner names of the role lamps to the name store: role rows carry
+// no name, and the name of an older file's role row is not read.
+const LAYOUT_VERSION=10,MIGRATED_DESK='piece-00000001',DISPLAY_INCHES=[19,100];
 const ROOM_DEPTH=300,SEAT_HEIGHT=[80,200],SEAT_DEFAULT={depth:130,height:115};
 const DEPTH_DEFAULTS={onPiece:20,free:30,screenOnPiece:15};
 // The front-to-back size of a piece: its range, and the size of a piece from before version 9.
@@ -151,11 +180,14 @@ function defaultRowDepth(row,furniture,screenDepth){
  if(row.id===MONITOR&&screenDepth!==undefined)return screenDepth;
  return placedDepth(rowShape(row),{x:row.positionCm.x,h:row.positionCm.height},furniture);
 }
-// A layout of any version as version 9. An older one gets the depths the server would give it.
+// A layout of any version as the current one. An older one gets the depths the server would
+// give it, and its role rows lose their names.
 function currentLayout(data){
- if(!data||typeof data!=='object'||![3,4,5,6,7,8,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
+ if(!data||typeof data!=='object'||![3,4,5,6,7,8,9,LAYOUT_VERSION].includes(data.version)||!Array.isArray(data.devices))return null;
  const result=clone(data);
  if(data.version===LAYOUT_VERSION)return Array.isArray(data.furniture)?result:null;
+ for(const row of result.devices)if(row&&typeof row==='object'&&isRole(row.id))delete row.name;
+ if(data.version===9){result.version=LAYOUT_VERSION;return Array.isArray(data.furniture)?result:null}
  if(data.version<8){
   if(!data.desk||typeof data.desk!=='object')return null;
   // Before version 7 the screen was monitorInches and the monitor row's position.
@@ -212,7 +244,6 @@ function fromLayout(source){
   lamp.h=lamp.form==='floor'?height-FLOOR_ANCHOR:height;
   lamp.d=finite(row.positionCm.depth,0,ROOM_DEPTH,DEPTH_DEFAULTS.free);
   lamp.scale=Math.round(finite(row.scale,0,100,lamp.scale));
-  if(isRole(row.id)&&typeof row.name==='string'&&row.name.trim()){lamp.name=row.name.trim().slice(0,nameLimit(row.id));lamp.named=true}
   // The correction without Sync is the lamp's own value; a row without it starts from the Sync one.
   lamp.sceneScale=Math.round(finite(row.sceneScale,0,100,lamp.scale));
   lamp.calibration=calibrationOf(row.calibration);
@@ -248,8 +279,8 @@ function pack(m={room,environment,lamps}){
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
   devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
-   ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),...(isRole(l.id)&&l.named?{name:l.name}:{}),
-   ...(realDevice(l.id)?{shape:l.shape,name:l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
+   ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
+   ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
 
 let room,environment,lamps;
@@ -1515,7 +1546,7 @@ function syncScreen(){
  }
  if(w)environment.screen={x:w.x,h:w.h,d:w.d};
 }
-function render(){syncScreen();renderScene();renderInspector();renderList();renderHistory()}
+function render(){showNames();syncScreen();renderScene();renderInspector();renderList();renderHistory()}
 function renderInspector(){if(menuOpen&&!lamps.some(l=>l.id===selected)&&!(furnitureId(selected)&&present(selected)))closeObjectMenu()}
 function paintTitle(){
  const node=$('#room-name');if(node&&node.textContent!==room)node.textContent=room;
@@ -1834,9 +1865,9 @@ function paintPower(){
 }
 function cardMenu(l){
  if(connectPrompt===l.id)return connectPromptHtml(l);
- const b=lampBlocker(l),editable=virtualDevice(l.id)||isRole(l.id);
+ const b=lampBlocker(l),editable=nameEditable(l);
  // The card closes from its corner as well as from the lamp's chip.
- return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(l.name)+'" aria-label="Lamp name" maxlength="'+nameLimit(l.id)+'"'+(editable?'':' readonly')+'>'
+ return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(chosenName(l))+'" aria-label="Lamp name"'+(virtualDevice(l.id)?' maxlength="'+nameLimit(l.id)+'"':'')+(editable?'':' readonly')+'>'
   +'<div class="card-sub">'+esc(lampInfo(l))+'</div>'
   +(b&&!isOff(b)?'<div class="card-alert" style="--h-color:'+levelColor[blockerLevel(b)]+'"><i></i><div><b>'+esc(capital(blockerText(b)))+'</b><span>'+esc(blockerHint(b))+'</span></div></div>':'')+'</div>'
   +powerField(l)+connectedField(l)
@@ -1891,15 +1922,60 @@ function openObjectMenu(anchor){
  menu.innerHTML='<div class="card-pages"><div class="card-page">'+(l?cardMenu(l):furnitureCard(selected))+'</div><div class="card-page"></div></div>';menu.hidden=false;menu.style.height='';
  menu.style.transition='none';placeMenu(menu,anchor.closest('.obj-chip').getBoundingClientRect());void menu.offsetWidth;menu.style.transition='';
  const name=menu.querySelector('.card-name');
- if(l&&name&&!name.readOnly){name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();renameLamp(l.id,name.value);name.blur()}else if(e.key==='Escape'){name.value=l.name;closeObjectMenu()}});name.addEventListener('change',()=>renameLamp(l.id,name.value))}
+ if(l&&name&&!name.readOnly){name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();renameLamp(l.id,name.value);name.blur()}else if(e.key==='Escape'){restoreName(l);closeObjectMenu()}});name.addEventListener('change',()=>renameLamp(l.id,name.value))}
 }
 function refreshCard(){requestAnimationFrame(()=>{closeObjectMenu();const b=$('#stage').querySelector('[data-chip-action="more"]');if(b)openObjectMenu(b)})}
-// Layout-only drawings and the six desk lamps carry a stored name (a desk lamp's name also
-// renames it in the Hue app and HomeKit); discovered lamps keep their canonical name.
+// A drawn lamp's name is a layout edit with undo. An enrolled lamp's name goes to the core
+// name store, which Apple Home, the Hue apps and this page share; it is not an undo step.
+// Its field has no maxlength, which would cut a pasted name: a name past the limit (in
+// characters, as the core counts) is refused. A refusal puts the previous name back in
+// the field and says why.
 function renameLamp(id,value){
- const l=lamps.find(l=>l.id===id),v=String(value).trim().slice(0,l?nameLimit(l.id):0);if(!l||!(virtualDevice(l.id)||isRole(l.id))||!v||v===l.name)return;
- const before=snapshot();l.name=v;if(isRole(l.id))l.named=true;recordChange(before);renderScene();renderList();renderHistory();
- placeOpenMenu();
+ const l=lamps.find(l=>l.id===id);if(!l||!nameEditable(l))return;
+ const v=String(value).trim();
+ if(virtualDevice(id)){
+  const name=v.slice(0,nameLimit(id));if(!name||name===l.name)return;
+  const before=snapshot();l.name=name;recordChange(before);renderScene();renderList();renderHistory();
+  placeOpenMenu();return;
+ }
+ return renameEnrolled(l,v);
+}
+// The last name chosen for a lamp whose rename has no answer yet; its field shows it.
+const namesSending=new Map();
+const chosenName=l=>namesSending.get(l.id)??l.name;
+const nameField=l=>menuOpen&&selected===l.id?$('#object-menu')?.querySelector('.card-name'):null;
+// The field's value attribute is the text that the card or a commit put there. After an
+// answer, a field that holds something else has a newer draft and keeps it.
+function restoreName(l,why,answered){
+ const field=nameField(l);
+ if(field&&(!answered||field.value===field.getAttribute('value'))){const name=chosenName(l);field.setAttribute('value',name);field.value=name}
+ if(why)tell(why);
+}
+// One request at a time per lamp: a name chosen meanwhile is sent after the answer, so the
+// last choice wins. Enter and the field's change event both ask: the same name is sent once.
+// A request without an answer ends after a while, so it does not hold back the next name.
+// The server may still be working on it, so the requests are numbered: an older one never
+// replaces the name of a newer one.
+const RENAME_TIMEOUT_MS=10000,renameClient=Math.floor(Math.random()*2**32).toString(16);
+let renameSeq=0;
+async function renameEnrolled(l,v){
+ const long=[...v].length>nameLimit(l.id);
+ if(!v||long||v===chosenName(l)){restoreName(l,long?'Name is too long':'');return}
+ const sending=namesSending.has(l.id),field=nameField(l);
+ namesSending.set(l.id,v);field?.setAttribute('value',field.value);
+ if(sending)return;
+ let status,body,name;
+ do{
+  name=namesSending.get(l.id);status=0;body={};
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),RENAME_TIMEOUT_MS);
+  try{const r=await fetch('/api/names',{signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({light:l.id,name,client:renameClient,seq:++renameSeq})});status=r.status;body=await r.json()}catch{}finally{clearTimeout(timer)}
+  if(status===200&&!(body&&typeof body.names==='object'&&body.names&&!Array.isArray(body.names)))status=0;
+  if(status===200)takeNames(body.names);
+ }while(namesSending.get(l.id)!==name);
+ namesSending.delete(l.id);
+ // An undo or another room may have replaced the lamp meanwhile.
+ restoreName(lamps.find(x=>x.id===l.id)??l,status===200?'':status===400?'Name not accepted':'Name not saved',true);
+ if(status===200)placeOpenMenu();
 }
 // Blink asks the adapter to flash the real lamp once; the drawing blinks too, so the owner sees which lamp was asked.
 const BLINK_REFUSED={'lamp off':'The lamp is off','writer closed':'The lamp is still turning on','sync active':'The lamp is syncing','busy':'The lamp is already blinking','paused':'Light output is paused','brightness unknown':'The lamp has not reported its brightness yet'};
@@ -2812,7 +2888,7 @@ async function connectLayout(retried=false){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
   }
-  serverReady=true;offlineNotice=false;keepView();
+  serverReady=true;offlineNotice=false;keepView();refreshNames();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
  }catch{
@@ -2840,6 +2916,8 @@ async function followLayout(){
    const response=await fetch(layoutUrl(),{cache:'no-store'});
    const fresh=response.ok?await response.json():null;
    if(fresh?.layout&&fresh.revision!==revision&&asked===revision&&generation===roomGeneration&&layoutIdle()&&fromLayout(fresh.layout))reconcile(fresh);
+   // A name changed in Apple Home or the Hue app shows with the layout.
+   if(generation===roomGeneration&&layoutIdle())await refreshNames();
   }catch{}finally{layoutAsking=false}
  }
  clearTimeout(layoutTimer);

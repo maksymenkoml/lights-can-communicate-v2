@@ -63,9 +63,10 @@ rooms in order, the room of each connected light and the room of the Sync Box
 seven layout shape; its `room` field is the room's name. A connected light that
 the index does not list is in the first room.
 
-A light's corrections, name, calibration and scene fade come from its row in its
-own room. Sync uses the Sync Box's room only: its layout gives the Sync profile,
-and only its lights take part in Sync. Without a Sync room no light takes part.
+A light's corrections, calibration and scene fade come from its row in its own
+room; its name comes from the core name store (see "Lamp names"). Sync uses the
+Sync Box's room only: its layout gives the Sync profile, and only its lights take
+part in Sync. Without a Sync room no light takes part.
 A room refuses a row of a light that the index puts in another room.
 
 Before the first layout write there is no index: the single `desk-layout.json`
@@ -160,7 +161,8 @@ Data folder:
 
 ```
 core.json                  configuration, version 2
-state/                     durable state: bridge config, registry, layouts, ...
+state/                     durable state: bridge config, registry, layouts,
+                           lamp-names.json (the name store), ...
 state/adapter-token        internal tokens, mode 0600 (the gateway reads the
 state/power-owner-token    adapter token from the state it serves)
 backups/<stamp>-<from>-<to>/   snapshot before a version change (newest 5)
@@ -503,8 +505,8 @@ detection. The migrated lamps behave as before.
 `/power-owner` (the obsolete Homebridge overlay) keeps its side names: it names
 the two migrated lamps `left` and `right`, and the adapter translates at that
 HTTP boundary (`bridge/legacy_wire.py`) and shows no other light there.
-`GET`/`POST /homekit` (the Homebridge plugin, API version 3) names every Govee
-lamp by its Govee device ID: `GET` answers `{"version": 3, "core": "<core
+`GET`/`POST /homekit` (the Homebridge plugin, API version 4) names every Govee
+lamp by its Govee device ID: `GET` answers `{"version": 4, "core": "<core
 version>", "lights": {deviceId: {...}}}` and `POST` takes `{"device": deviceId,
 ...}`. Each lamp carries `model` (or null) and `label`, the name for a new
 accessory: the owner name, else the model and the last four digits of the
@@ -943,35 +945,104 @@ Setup Studio forwards `POST /api/identify {"lamp"}` here.
 
 ## Lamp names
 
-A role row of the layout may carry `name` (see `studio/README.md`;
-1-35 characters, 1-32 for `hue-monitor` and `play-*`, stripped, no control
-characters). `LayoutStore.names()` returns `{key: name}` for the rows that have
-one; the key is the Govee light ID or the role of a Hue lamp. A missing name means "no owner name": nothing is renamed anywhere, and
-removing a name later does not undo earlier renames. A name is applied where
-the layout name changes, and once at start:
+Every enrolled lamp has one name, kept in the core name store
+`state/lamp-names.json` (`bridge/lamp_names.py`): `{"version": 1, "lights":
+{<light id>: {"name", "changed", "source"}}}`. `changed` is the core's clock and
+`source` is `studio`, `homekit`, `hue` (the physical Hue bridge) or `virtual`
+(the virtual Hue bridge). The file is written atomically under a file lock, so
+Light Studio, the gateway and the adapter can all send changes. A Hue lamp's
+entry also keeps `bridge`, the last name seen on or written to the physical
+bridge, and while a write to the physical bridge is under way `pending`, the
+name being written (recorded before the write, removed when `bridge` records
+it). A name is stripped, has no Unicode category C characters (control, format,
+unassigned) and is at most 32 characters for a Hue lamp and 64 for a Govee
+lamp; a longer name is refused, never cut. The one exception is the display of
+a longer Govee name on the virtual Hue bridge (below), which is never stored.
+The last change to arrive wins; a
+change with the stored name changes nothing, and the source that sent a change
+does not get it back. A seeded name (see the virtual Hue bridge below) carries
+`"seeded": true` until it changes. A lamp that leaves the registry loses its
+entry. Light Studio's `POST /api/names`, the signed `POST /homekit` name intent, a
+rename in the Hue app on the physical bridge and a rename on the virtual bridge
+are the four sources. The layout has
+no names for enrolled lamps (layout version 10; drawn lamps keep theirs in the
+layout). A lamp without a name is not renamed anywhere. Starting the core never
+changes the Apple Home name of a Govee lamp that has no store entry. A Hue lamp
+whose name came from an older Light Studio layout gets that name on its physical
+bridge once, as before this change; a Hue lamp without a name takes the name its
+physical bridge shows.
 
-- Virtual Hue bridge (`bootstrap.py`, `hue_names.OwnerNames`): the virtual light
-  of the role (slots 1-6, `hue_names.SLOT_ROLES`: `govee-left`, `govee-right`, then the Hue
-  roles) takes the name, which diyHue
-  serves as both v1 `name` and v2 `metadata.name`; the bridge configuration is
-  saved and an `update` event with the light's `id`, `id_v1`, `type` and
-  `metadata` goes to the Hue app through the normal diyHue event queue (and the
-  event journal). Resource IDs never change. The layout is checked every
-  half second. A name that the owner later sets in the Hue app stays until the
-  Light Studio name changes. The Hue app may show its cached name until it
-  refreshes; the Sync box reads the name when it next lists the lights.
+On the first start without `lamp-names.json`, the role names of an older layout
+(version 9 or earlier) are copied into the store once as `studio` names; without
+any, an empty store is written, so the file says that this is done. Until then it is
+retried: every change of the rooms (Light Studio's layout and room routes, an
+enrollment into a room, the gateway's Hue placement) first calls
+`LampNames.ensure_seeded()` through `Rooms.ensure_names()`, before it touches
+`rooms.json` or a layout. An error refuses the change (Light Studio: 503
+`{"error": "names unavailable"}`) and leaves every file as it is. A layout that
+cannot be read is such an error, and so is a `rooms.json` that cannot be read or is
+corrupt: the names of some rooms only are never stored. A corrupt `rooms.json`
+without a name store therefore blocks room changes and renames until it is repaired
+or restored from a backup. Reads keep working.
+Version 10 layouts do not load in an older image, so a rollback needs the
+layouts restored by hand (the backup taken at that upgrade, in `backups/`, holds
+them). A name is applied where it changes, and once at start:
+
+- Virtual Hue bridge (`bootstrap.py`, `hue_names.OwnerNames`): every virtual
+  light the core drives takes the store name, which diyHue serves as both v1
+  `name` and v2 `metadata.name`. The Hue app takes at most 32 characters, so a
+  longer Govee name shows cut to its first 32: the one exception to "refused,
+  never cut", decided by the designer. The cut is display only and is never
+  stored or sent back to the store. The bridge configuration is saved and an `update`
+  event with the light's `id`, `id_v1`, `type` and `metadata` goes to the Hue
+  app through the normal diyHue event queue (and the event journal). Resource
+  IDs never change. The store is checked every half second. A rename of a
+  virtual light in the Hue app (or on the Sync box) is a `virtual` change to the
+  store for that lamp and reaches the other places; a name the bridge itself
+  applied is not a change. At the first check, a Hue light whose name is not one of
+  the project's default and legacy names gives that name to the store when the
+  store has no name for it or only a seeded one (a name the physical bridge took
+  because the lamp had none; the entry carries `"seeded": true` until its name
+  changes), so a name chosen on the virtual bridge is kept. The store decides that
+  under its file lock (`LampNames.adopt`), so a name stored after the check read the
+  entry (Light Studio, Apple Home) is kept and renames the light. A Govee light never
+  does: its virtual name is only recorded, so it cannot overwrite an Apple Home
+  name. A later rename on the virtual bridge is a change for every light. The Hue app may
+  show its cached name until it refreshes; the Sync box reads the name when it
+  next lists the lights.
 - HomeKit: `GET /homekit` adds `name` to each lamp (keyed by Govee device ID)
-  that has an owner name, and omits it otherwise. The signed body and
-  `X-LCC-Response` are computed as before; the field is optional. The
-  Homebridge plugin renames the accessory display name, the AccessoryInformation
-  `Name` and, only where present, the Lightbulb `Name` and `ConfiguredName`.
-  UUID, AID and IID never change. See `homebridge/README.md`.
-- Physical Hue lights (`hue_strip_proxy.py`): `PinnedHueClient.rename(name)`
-  sends only `{"metadata": {"name": name}}` to the pinned light; the color
-  `write()` allowlist is unchanged. `HueStripProxy.sync_owner_name()` runs in the
-  proxy loop. It reads the light and writes only when the owner name differs
-  from the light's name and from the name the proxy last applied or read, so it
-  does not write on every loop, without an owner name, or at start when the
-  light already has the name. A failed write is retried every 30 seconds. A
-  name longer than 32 characters is refused by the client (the layout already
-  refuses it for Hue lamps), never cut.
+  that has a store name, and omits it otherwise, so Apple Home keeps its own
+  name for a lamp that was never renamed. The signed body and `X-LCC-Response`
+  are computed as before; the field is optional. A signed `POST /homekit` with
+  exactly `{"device", "name"}` is a `homekit` rename (64 characters at most):
+  200 `{"accepted": true, ...}`, 400 for an invalid name or device, 503 when the
+  store cannot be written. The Homebridge plugin renames the accessory display
+  name, the AccessoryInformation `Name` and `ConfiguredName`, the Lightbulb
+  `ConfiguredName` and, only where present, the Lightbulb `Name`, and sends a
+  rename made in Apple Home to the core. UUID, AID and IID of existing
+  identifiers never change. See `homebridge/README.md`.
+- Physical Hue lights (`hue_strip_proxy.py`): the Hue app shows the name of the
+  light's owner device, not the light resource's own name, so the core reads and
+  writes the device when the device has only that light; otherwise the light's own name
+  (a multi-light fixture keeps one name per light). `PinnedHueClient.read_owner_name()`
+  reads the light, takes its `owner` (`rtype` must be `device`; otherwise the pass fails
+  and backs off) and reads the device; with exactly one `light` service, this light, it
+  returns the device's `metadata.name`, otherwise the light's own. `PinnedHueClient.rename(name)`
+  follows the last read and sends only `{"metadata": {"name": name}}` to that device
+  (`PUT /clip/v2/resource/device/<id>`; the light's own name stays as it was)
+  or to the pinned light, and refuses before any read. Besides the pinned light path, the
+  client allows exactly that owner device path, learned from a read of the light, for
+  a `GET` and for a `PUT` of exactly that body; the color `write()` allowlist is
+  unchanged. `HueStripProxy.sync_owner_name()` runs in the
+  proxy loop and reads the device at most every 10 seconds (sooner when the
+  store name changed). A bridge name that differs from the last name the store
+  saw or wrote for the lamp (`bridge`), also when the Hue app renamed it while
+  the core was stopped, becomes a `hue` change to the store, unless it is the
+  entry's `pending` name: the proxy's own write whose record was cut short (a
+  restart or a store error after the write), which is only recorded as `bridge`.
+  Otherwise a store name that differs from the bridge name is written to the bridge. A Hue lamp
+  without a store name takes its bridge name with no write and marks it
+  `"seeded": true`; the store makes that decision under its file lock, so a name
+  stored while the bridge was read (an owner's name from the virtual bridge) is
+  kept and the proxy then writes it to the physical bridge. A failed pass is
+  retried after 30 seconds. A name longer than 32 characters is refused, never cut.

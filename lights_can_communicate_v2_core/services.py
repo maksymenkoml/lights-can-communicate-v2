@@ -17,6 +17,7 @@ GATEWAY_MODULES = (
     "gradient_profile",
     "hue_resource_compat",
     "hue_names",
+    "lamp_names",
     "desk_layout",
     "rooms",
     "room_groups",

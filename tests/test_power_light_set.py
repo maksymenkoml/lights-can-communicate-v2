@@ -211,7 +211,7 @@ class HomeKitWireTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(set(body), {"version", "core", "lights"})
         self.assertEqual(set(body["lights"]), {LEFT, RIGHT, THIRD})
-        self.assertEqual(body["version"], 3)
+        self.assertEqual(body["version"], 4)
 
     def test_post_names_the_device_and_reaches_a_third_lamp(self):
         status, body = self.call("/homekit", {"device": THIRD, "on": False})

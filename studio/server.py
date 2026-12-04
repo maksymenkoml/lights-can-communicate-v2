@@ -30,7 +30,8 @@ from hue_bridge_pairing import (  # noqa: E402
     OtherBridge,
 )
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
-from rooms import RoomRefused, Rooms  # noqa: E402
+from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
+from rooms import NamesUnavailable, RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
 from sync_guard import SyncGuard, stream_state_of  # noqa: E402
@@ -45,6 +46,8 @@ ASSETS = {
     "/fonts/commissioner-latin.woff2": ("fonts/commissioner-latin.woff2", "font/woff2"),
 }
 DEVICE_ID = re.compile(r"device-[a-f0-9]{32}\Z")
+# How many (lamp, open page) pairs keep the number of their newest rename.
+RENAME_ORDER_MAX = 256
 # Adapter refusal reasons passed through to the UI; anything else is "refused".
 # Owner enrollment of a discovered light (adapter /lights/enroll and /lights/remove).
 # Room management (#78): each route names an action of ``Rooms``.
@@ -539,6 +542,16 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         seen = owner.get("last_seen")
         return authority, seen if _number(seen, 0, math.inf) else None
     rooms = Rooms(state_dir)
+    # The core name store takes the names an older layout holds before anything saves a
+    # layout: a save rewrites it without them. A seed that fails at start is retried, and
+    # every room change is refused until it is stored.
+    lamp_names = LampNames(state_dir / "lamp-names.json", seed=rooms.legacy_role_names)
+    rooms.before_write = lamp_names.ensure_seeded
+    rename_order = {}  # {(light, page): number of its newest rename}
+    try:
+        lamp_names.ensure_seeded()
+    except OSError as error:
+        print(f"Lamp names: older names not stored at start: {error}", file=sys.stderr)
 
     def registry_lights(provider=None):
         """The ids of the connected lights (the light registry), of ``provider`` only
@@ -1003,6 +1016,11 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(200, store.response())
             if path == "/api/rooms":
                 return self.respond(200, rooms_payload())
+            if path == "/api/names":
+                try:
+                    return self.respond(200, {"names": lamp_names.names()})
+                except OSError:
+                    return self.respond(503, {"error": "names unavailable"})
             if path == "/api/discovery":
                 return self.respond(200, discovery())
             if path == "/api/live":
@@ -1022,7 +1040,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path not in ("/api/layout", "/api/identify", "/api/power", *CALIBRATION_ROUTES,
+            if path not in ("/api/layout", "/api/identify", "/api/power", "/api/names",
+                            *CALIBRATION_ROUTES,
                             *SYNC_BOX_ROUTES, *HUE_BRIDGE_ROUTES, *BRIDGE_ROUTES,
                             *LIGHT_ROUTES, *ROOM_ROUTES, *HOMEBRIDGE_ROUTES,
                             *APPLE_HOME_ROUTES):
@@ -1037,6 +1056,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.identify()
             if path == "/api/power":
                 return self.power()
+            if path == "/api/names":
+                return self.rename()
             if path in CALIBRATION_ROUTES:
                 return self.calibrate(CALIBRATION_ROUTES[path])
             if path in SYNC_BOX_ROUTES:
@@ -1087,6 +1108,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(409, {"accepted": False, "reason": refused.reason})
             except (ValueError, TypeError, KeyError):
                 return self.respond(400, {"error": "invalid desk layout"})
+            except NamesUnavailable:
+                return self.respond(503, {"error": "names unavailable"})
             except OSError:
                 return self.respond(503, {"error": "layout storage unavailable"})
 
@@ -1116,6 +1139,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except (ValueError, TypeError):
                 # A rooms layout that a room's rows no longer fit.
                 return self.respond(400, {"error": "invalid room request"})
+            except NamesUnavailable:
+                return self.respond(503, {"error": "names unavailable"})
             except OSError:
                 return self.respond(503, {"error": "room storage unavailable"})
 
@@ -1149,6 +1174,51 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(400, {"error": "invalid power request"})
             return self.respond(*switch(data["lamp"], data["on"]))
 
+        def rename(self):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 1024:
+                    return self.respond(413, {"error": "name payload too large"})
+                data = json.loads(self.rfile.read(size))
+                if (not isinstance(data, dict)
+                        or set(data) not in ({"light", "name"}, {"light", "name", "client", "seq"})
+                        or not isinstance(data["light"], str)
+                        or not isinstance(data["name"], str)
+                        or not isinstance(data.get("client", ""), str)
+                        or type(data.get("seq", 0)) is not int):
+                    raise ValueError("Expected a light and a name")
+            except (ValueError, TypeError):
+                return self.respond(400, {"error": "invalid name request"})
+            light = data["light"]
+            # Only an enrolled light has a name here; a drawn lamp's name is a layout edit.
+            hue, govee = registry_lights("hue"), registry_lights("govee")
+            if hue is None or govee is None:
+                return self.respond(503, {"error": "names unavailable"})
+            if light not in hue and light not in govee:
+                return self.respond(404, {"error": "unknown light"})
+            def current():
+                # Asked under the store's lock: a page's older request that was held up
+                # does not replace the name of its newer one.
+                if "seq" not in data:
+                    return True
+                key = (light, data["client"])
+                if data["seq"] < rename_order.get(key, data["seq"]):
+                    return False
+                rename_order.pop(key, None)
+                rename_order[key] = data["seq"]
+                if len(rename_order) > RENAME_ORDER_MAX:
+                    del rename_order[next(iter(rename_order))]
+                return True
+
+            try:
+                lamp_names.set(light, data["name"], "studio",
+                               HUE_LIMIT if light in hue else GOVEE_LIMIT, current)
+                return self.respond(200, {"names": lamp_names.names()})
+            except ValueError:
+                return self.respond(400, {"error": "invalid lamp name"})
+            except OSError:
+                return self.respond(503, {"error": "names unavailable"})
+
         def lights(self, route):
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -1175,6 +1245,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     rooms.place(data["id"], data["room"])
                 except RoomRefused as refused:
                     return self.respond(409, {"accepted": False, "reason": refused.reason})
+                except NamesUnavailable:
+                    return self.respond(503, {"error": "names unavailable"})
                 status, answer = change_lights(route, data["id"])
                 if status != 200:
                     rooms.restore(before)

@@ -287,7 +287,7 @@ class StudioTests(unittest.TestCase):
             path.write_text(json.dumps(older))
             old_revision = LayoutStore.digest(older)
             store = LayoutStore(path)
-            self.assertEqual(store.snapshot()["version"], 9)
+            self.assertEqual(store.snapshot()["version"], 10)
             self.assertNotEqual(store.revision(), old_revision)
 
     def test_status_projection_excludes_keys_unselected_devices_and_raw_commands(self):

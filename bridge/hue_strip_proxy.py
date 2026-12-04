@@ -4,11 +4,13 @@ import copy
 import http.client
 import json
 import math
+import re
 import threading
 import time
 
 from bridge_output import strip_changes
 from entertainment_stream import default_scale
+from lamp_names import HUE_LIMIT, clean_name
 
 import lights_can_communicate_v2 as lan
 from lights_can_communicate_v2_core.native_profile import HueLightSet, NativeHueProfile
@@ -16,10 +18,11 @@ from lights_can_communicate_v2_core.native_profile import HueLightSet, NativeHue
 # The area's profile, or every Hue light the core drives (scenes-only ones too, #78).
 _LIGHT_SETS = (NativeHueProfile, HueLightSet)
 
-# Hue bridges accept at most 32 characters in a light's name. The layout limits
-# the Hue lamp names to the same length, so a longer name is refused, not cut.
-HUE_NAME_MAX = 32
 NAME_RETRY_SECONDS = 30
+# The physical bridge's light name is read at most this often.
+NAME_POLL_SECONDS = 10
+# A Hue resource id as it appears in a CLIP v2 path; nothing else is learned as one.
+_RESOURCE_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 
 
 
@@ -92,6 +95,23 @@ STALE_CONNECTION = (
 )
 
 
+class NotApplied(Exception):
+    """A Hue request that certainly changed nothing (never sent, or refused)."""
+
+
+class RefusedStatus(NotApplied, OSError):
+    pass
+
+
+class RefusedCommand(NotApplied, ValueError):
+    pass
+
+
+def _errors(result, message):
+    """The exception for an answer with errors; one that names no resource is a refusal."""
+    return (ValueError if result.get("data") else RefusedCommand)(message)
+
+
 class PinnedHueClient:
     def __init__(self, config, requester=None, resource_id=None, profile=None,
                  connection_factory=None, link=None):
@@ -105,6 +125,12 @@ class PinnedHueClient:
         self.bridge = lan.local_ip(config["bridge"])
         self.key = config["hue_key"]
         self.path = "/clip/v2/resource/light/" + self.resource_id
+        # The owner device of the pinned light, learned from a read of the light. Its
+        # name is the one the Hue app shows, so it is the only other thing reachable.
+        self.owner_id = None
+        # Where the name lives, decided by the last read_owner_name(): "device" when the
+        # owner device has only this light, "light" otherwise (None before any read).
+        self.name_target = None
         self.requester = requester or self.request
         # The verified connection to the pinned bridge (HueBridgeLink).
         self.link = link
@@ -130,12 +156,14 @@ class PinnedHueClient:
         A new TLS handshake costs far more than the request itself, so the
         connection is reused. A reused connection that the bridge already
         closed fails before any response; only then is the request sent once
-        more on a new connection. Every Hue request here is idempotent.
+        more on a new connection. Every Hue request here is idempotent. The bridge may
+        have taken the first one, so a refusal of the second is not ``NotApplied``.
         """
-        if path != self.path:
+        if path != self.path and not self._owner_request(method, path, body):
             raise ValueError("Unexpected Hue resource")
         data = None if body is None else json.dumps(body).encode()
         headers = {"Content-Type": "application/json", "hue-application-key": self.key}
+        resent = False
         with self.connection_lock:
             while True:
                 reused = self.connection is not None
@@ -152,22 +180,70 @@ class PinnedHueClient:
                     self._drop()
                     if not reused:
                         raise
+                    resent = True
                 except BaseException:
                     self._drop()
                     raise
         if not 200 <= status < 300:
-            raise OSError(f"Native Hue answered HTTP {status}")
+            refused = 400 <= status < 500 and not resent
+            raise (RefusedStatus if refused else OSError)(f"Native Hue answered HTTP {status}")
         result = json.loads(raw)
         if result.get("errors"):
-            raise ValueError("Native Hue rejected the selected strip command")
+            message = "Native Hue rejected the selected strip command"
+            raise ValueError(message) if resent else _errors(result, message)
         return result
+
+    def _owner_request(self, method, path, body):
+        """Whether this is a read or a name write of the pinned light's owner device."""
+        if self.owner_id is None or path != "/clip/v2/resource/device/" + self.owner_id:
+            return False
+        if method == "GET":
+            return body is None
+        if method != "PUT" or not isinstance(body, dict) or set(body) != {"metadata"}:
+            return False
+        metadata = body["metadata"]
+        return (isinstance(metadata, dict) and set(metadata) == {"name"}
+                and isinstance(metadata["name"], str))
 
     def read(self):
         result = self.requester("GET", self.path, None)
         light = result["data"][0]
         if light.get("id") != self.resource_id:
             raise ValueError("Wrong native Hue resource")
+        owner = light.get("owner")
+        rid = owner.get("rid") if isinstance(owner, dict) else None
+        self.owner_id = rid if (
+            isinstance(owner, dict) and owner.get("rtype") == "device"
+            and isinstance(rid, str) and _RESOURCE_ID.fullmatch(rid)) else None
         return light
+
+    def read_owner_name(self):
+        """The light's name on the bridge.
+
+        The Hue app shows the name of the owner device (an API rename of the device
+        does not change the light's own name), so when the device has exactly one
+        light service and it is this light, the device name is the one to compare
+        and write. A device with more than one light (a multi-light fixture) is
+        shared, so each light keeps its own name: then this light's own
+        ``metadata.name`` is read and written. Decided per read.
+        """
+        self.name_target = None
+        light = self.read()
+        if self.owner_id is None:
+            raise ValueError("The Hue light has no owner device")
+        owner = self.owner_id
+        result = self.requester("GET", "/clip/v2/resource/device/" + owner, None)
+        device = result["data"][0]
+        if device.get("id") != owner:
+            raise ValueError("Wrong native Hue device")
+        services = device.get("services")
+        lights = [item for item in services if isinstance(item, dict)
+                  and item.get("rtype") == "light"] if isinstance(services, list) else []
+        if len(lights) == 1 and lights[0].get("rid") == self.resource_id:
+            self.name_target = "device"
+            return (device.get("metadata") or {}).get("name")
+        self.name_target = "light"
+        return (light.get("metadata") or {}).get("name")
 
     def write(self, body):
         if (
@@ -194,12 +270,28 @@ class PinnedHueClient:
             raise ValueError("Native power write not confirmed")
 
     def rename(self, name):
-        """Set only this pinned light's name; never color, power or any other field."""
-        if not isinstance(name, str) or not 1 <= len(name) <= HUE_NAME_MAX:
-            raise ValueError("Invalid native Hue light name")
-        result = self.requester("PUT", self.path, {"metadata": {"name": name}})
-        if result.get("errors") or not any(
-            item.get("rid") == self.resource_id for item in result.get("data", [])
+        """Set the name of this pinned light, where the last read_owner_name() found it.
+
+        When the owner device has only this light, the device name is written (the
+        light's own name stays as it was); otherwise the light's own name. Only the name
+        is written, never color, power or any other field.
+        """
+        # Hue bridges take at most HUE_LIMIT characters; a longer name is refused, not cut.
+        if not isinstance(name, str) or not 1 <= len(name) <= HUE_LIMIT:
+            raise RefusedCommand("Invalid native Hue light name")
+        if self.name_target == "device" and self.owner_id is not None:
+            path = "/clip/v2/resource/device/" + self.owner_id
+            expected = self.owner_id
+        elif self.name_target == "light":
+            path = self.path
+            expected = self.resource_id
+        else:
+            raise RefusedCommand("The Hue light name was not read yet")
+        result = self.requester("PUT", path, {"metadata": {"name": name}})
+        if result.get("errors"):
+            raise _errors(result, "Native Hue rejected the name")
+        if not any(
+            item.get("rid") == expected for item in result.get("data", [])
         ):
             raise ValueError("Native rename not confirmed")
 
@@ -245,7 +337,7 @@ def merge_hue_body(previous, update):
 class HueStripProxy:
     def __init__(
         self, client, light, clock=time.monotonic, wall_clock=time.time, layout_store=None,
-        preview=None, profile=None,
+        preview=None, profile=None, names_store=None,
     ):
         client_profile = getattr(client, "profile", None)
         if any(value is not None and not isinstance(value, _LIGHT_SETS)
@@ -257,6 +349,7 @@ class HueStripProxy:
         if not isinstance(self.profile, _LIGHT_SETS):
             raise ValueError("An explicit native Hue profile is required")
         self.layout_store = layout_store
+        self.names_store = names_store
         self.preview = preview
         # The registry id of the native light; commands and layout rows use it.
         self.light = light
@@ -286,8 +379,10 @@ class HueStripProxy:
         self.writes = 0
         self.last_result = "waiting"
         self.last_payload = None
-        # The name this proxy last wrote to, or read from, the physical light.
-        self.named = None
+        # When the physical light's name was last read, the store name this proxy last
+        # acted on (a sentinel until the first pass) and when the last pass failed.
+        self.name_polled = float("-inf")
+        self.name_acted = object()
         self.name_failed = float("-inf")
 
     def layout_factor(self):
@@ -520,30 +615,75 @@ class HueStripProxy:
             return False
 
     def sync_owner_name(self):
-        """Give the physical light the owner's name when Light Studio changed it.
+        """Keep the physical light's name and the core name store in step, both ways.
 
-        Nothing is written without an owner name, when the light already has the
-        name, or while the name equals the one this proxy last applied or read.
-        A name the owner later sets in the Hue app stays until the owner changes
-        the name in Light Studio. A failed write is retried every
-        NAME_RETRY_SECONDS. Returns True after a write.
+        C is the name on the bridge: the owner device's name, which the Hue app shows,
+        when the device has only this light, else the light's own name; a rename is
+        written to the same resource. S is the store name and L the last bridge name
+        the store saw. A name on the bridge that is not L (renamed in the Hue app, also
+        while the core was stopped) becomes the store name, unless it is the store's
+        ``pending`` name: this proxy's own write whose record was cut short, which is
+        only recorded as L. Otherwise a store name that is not C is written to the
+        bridge, recorded as ``pending`` before the write and as L after it; a refused
+        write is forgotten. A light without a store name takes C. An invalid C changes
+        nothing. The bridge is read at most every
+        NAME_POLL_SECONDS, sooner when the store name changed. A failed pass is
+        retried after NAME_RETRY_SECONDS. Returns True after a write to the bridge.
         """
-        names = getattr(self.layout_store, "names", None)
-        name = names().get(self.light) if names is not None else None
-        if (name is None or name == self.named
-                or self.clock() - self.name_failed < NAME_RETRY_SECONDS):
+        store = self.names_store
+        if store is None:
+            return False
+        now = self.clock()
+        if now - self.name_failed < NAME_RETRY_SECONDS:
             return False
         try:
+            entry = store.entry(self.light) or {}
+            stored = entry.get("name")
+            if (stored == self.name_acted
+                    and now - self.name_polled < NAME_POLL_SECONDS):
+                return False
             with self.command_lock:
-                current = self.client.read().get("metadata", {}).get("name")
-                if current == name:
-                    self.named = name
+                current = self.client.read_owner_name()
+                self.name_polled = now
+                bridge = clean_name(current, HUE_LIMIT)
+                if bridge is None:
+                    self.name_acted = stored
                     return False
-                self.client.rename(name)
-                self.named = name
+                last = entry.get("bridge")
+                if stored == bridge:
+                    if last != bridge or "pending" in entry:
+                        store.set_bridge(self.light, bridge)
+                    self.name_acted = stored
+                    return False
+                if bridge != last and bridge == entry.get("pending"):
+                    # The bridge shows this proxy's own write, not a Hue app rename.
+                    store.set_bridge(self.light, bridge)
+                    last = bridge
+                if stored is None or (last is not None and bridge != last):
+                    if stored is None:
+                        # The store decides under its lock whether the lamp still has no
+                        # name; a name stored while the bridge was read (the owner's name
+                        # on the virtual bridge) is kept, and the next pass writes it to
+                        # the bridge because the record below shows the bridge name.
+                        # A seeded name is marked, so the virtual bridge may replace it.
+                        store.seed(self.light, bridge, "hue", HUE_LIMIT)
+                    else:
+                        store.set(self.light, bridge, "hue", HUE_LIMIT)
+                    store.set_bridge(self.light, bridge)
+                    self.name_acted = bridge
+                    return False
+                store.set_pending(self.light, stored)
+                try:
+                    self.client.rename(stored)
+                except NotApplied:
+                    # The bridge never had this name, so a later one like it is the owner's.
+                    store.clear_pending(self.light, stored)
+                    raise
+                self.name_acted = stored
+                store.set_bridge(self.light, stored)
                 return True
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            self.name_failed = self.clock()
+            self.name_failed = now
             return False
 
     def run(self, stop):

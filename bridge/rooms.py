@@ -49,6 +49,11 @@ DEVICE_ID = re.compile(r"device-[a-f0-9]{32}")
 MAX_ROWS = 12
 
 
+class NamesUnavailable(OSError):
+    """A change of the rooms was refused before it touched a file: the name store could
+    not take the older role names first (see ``Rooms.ensure_names``)."""
+
+
 class RoomRefused(ValueError):
     """A change of the rooms that is not allowed now; ``reason`` names why."""
 
@@ -182,6 +187,8 @@ class Rooms:
         self.data = None
         self.stores = {}
         self.fade_cache = {}
+        # The name store's ``ensure_seeded`` in a process that changes the rooms.
+        self.before_write = None
 
     # -- index ----------------------------------------------------------------
     def index(self):
@@ -244,28 +251,47 @@ class Rooms:
                 store = self.stores[path] = LayoutStore(path, self.native, self.migrated)
             return store
 
+    def ensure_names(self):
+        """Let the name store take the role names of older layouts, or raise
+        ``NamesUnavailable``.
+
+        Every change of the rooms starts with this, once, before it touches the index or
+        a layout: a layout is written without those names, and a room change would move
+        a light away from the room that names it. ``restore`` does not call it, so it
+        can always undo; a caller that can restore starts with a change or with this.
+        """
+        if self.before_write is not None:
+            try:
+                self.before_write()
+            except OSError as error:
+                raise NamesUnavailable(str(error)) from error
+
     def save(self, room, value):
         """Save ``room``'s layout; the first write creates the room files."""
         with self.lock:
-            index = self._index()
-            if room not in index["rooms"]:
-                raise ValueError("Unknown room")
-            # A light's row belongs to the light's room only.
-            rows = value.get("devices") if isinstance(value, dict) else None
-            if any(isinstance(row, dict) and _light(row.get("id"))
-                   and self.room_of(row["id"], index) != room
-                   for row in (rows if isinstance(rows, list) else ())):
-                raise ValueError("A light's row belongs to its own room")
-            # The Sync Box's room keeps a screen: Sync samples the picture on it.
-            if room == index["sync"] and "screen" not in validate_layout(value):
-                raise RoomRefused("no_screen")
-            if self.materialized():
-                return self.store(room).save(value)
-            result = LayoutStore(self.state_dir / LAYOUTS_DIR / (room + ".json"),
-                                 self.native, self.migrated).save(value)
-            self.write_index(index)
-            (self.state_dir / LEGACY_LAYOUT).unlink(missing_ok=True)
-            return result
+            self.ensure_names()
+            return self._save(room, value)
+
+    def _save(self, room, value):
+        """``save`` without the names guard; the caller holds ``self.lock``."""
+        index = self._index()
+        if room not in index["rooms"]:
+            raise ValueError("Unknown room")
+        # A light's row belongs to the light's room only.
+        rows = value.get("devices") if isinstance(value, dict) else None
+        if any(isinstance(row, dict) and _light(row.get("id"))
+               and self.room_of(row["id"], index) != room
+               for row in (rows if isinstance(rows, list) else ())):
+            raise ValueError("A light's row belongs to its own room")
+        # The Sync Box's room keeps a screen: Sync samples the picture on it.
+        if room == index["sync"] and "screen" not in validate_layout(value):
+            raise RoomRefused("no_screen")
+        if self.materialized():
+            return self.store(room).save(value)
+        result = self._layout_store(room).save(value)
+        self.write_index(index)
+        (self.state_dir / LEGACY_LAYOUT).unlink(missing_ok=True)
+        return result
 
     def write_index(self, value):
         data = validate_index(value)
@@ -307,15 +333,23 @@ class Rooms:
         store = self._room_store(light)
         return store.calibration(light) if store is not None else calibration_values({})
 
-    def names(self):
-        result = {}
-        index = self._index()
-        for room in index["rooms"]:
-            store = self.store(room)
-            for light, name in (store.names() if store is not None else {}).items():
-                if self.room_of(light, index) == room:
-                    result[light] = name
-        return result
+    def legacy_role_names(self):
+        """The role names that files from before layout version 10 store, merged over the
+        rooms: each light keeps the name of its own room.
+
+        The name store takes them once, so a part of them is no answer: an index or a
+        layout that exists but cannot be read, or a corrupt index, raises ``OSError``.
+        The files are read as they are now, without the last good index of ``_index``.
+        """
+        try:
+            index = validate_index(json.loads(self.index_path.read_text()))
+        except FileNotFoundError:
+            return LayoutStore(self.state_dir / LEGACY_LAYOUT).legacy_role_names()
+        except (ValueError, TypeError) as error:
+            raise OSError("The room index is corrupt") from error
+        return {light: name for room in index["rooms"]
+                for light, name in self._layout_store(room).legacy_role_names().items()
+                if self.room_of(light, index) == room}
 
     def present(self, role, fallback=True):
         """Scene membership, from the light's own room."""
@@ -376,7 +410,7 @@ class Rooms:
             return
         legacy = self.store(FIRST_ROOM).snapshot()
         if legacy is not None:
-            self.save(FIRST_ROOM, legacy)
+            self._save(FIRST_ROOM, legacy)
         else:
             self.write_index(SINGLE)
 
@@ -436,6 +470,7 @@ class Rooms:
         """Add a room with the default layout at the end; return its id."""
         name = room_name(name)
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             if len(index["rooms"]) >= MAX_ROOMS:
@@ -451,16 +486,18 @@ class Rooms:
     def rename(self, room, name):
         name = room_name(name)
         with self.lock:
+            self.ensure_names()
             index = self.index()
             self._known(room, index)
             data = self._own_layout(room, index) or new_layout(name)
             data["room"] = name
-            return self.save(room, data)
+            return self._save(room, data)
 
     def reorder(self, order):
         """Put the rooms in ``order``; no light changes its room, since the default room
         is kept apart from the order."""
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             if (not isinstance(order, list) or len(order) != len(index["rooms"])
@@ -474,6 +511,7 @@ class Rooms:
         no Sync Box. Its layout goes with it, with the rows of drawings and of lights
         that are not connected."""
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             self._known(room, index)
@@ -499,6 +537,7 @@ class Rooms:
         if not _light(light):
             raise RoomRefused("unknown_light")
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             self._known(room, index)
@@ -516,16 +555,17 @@ class Rooms:
             if row is not None:
                 target["devices"] = [item for item in target["devices"]
                                      if item["id"] != light] + [row]
-                self.save(room, target)
+                self._save(room, target)
                 source["devices"] = [item for item in source["devices"]
                                      if item["id"] != light]
-                self.save(old, source)
+                self._save(old, source)
 
     def place(self, light, room):
         """Record the room of a light that is connected now (before its enrollment)."""
         if not _light(light):
             raise RoomRefused("unknown_light")
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             self._known(room, index)
@@ -535,6 +575,7 @@ class Rooms:
     def place_sync_box(self, room):
         """Register the Sync Box in ``room``, or in no room with None."""
         with self.lock:
+            self.ensure_names()
             self._materialize()
             index = self.index()
             if room is not None:

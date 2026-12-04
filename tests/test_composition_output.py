@@ -41,6 +41,9 @@ class Layout:
 
     present = enabled
 
+    def legacy_role_names(self):
+        return {}
+
     def scale(self, role, fallback):
         return fallback
 

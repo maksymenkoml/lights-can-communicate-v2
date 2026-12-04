@@ -99,7 +99,7 @@ room without `room`). `POST /api/layout` takes the
 whole layout with `If-Match: "<revision>"` (`""` when nothing is saved yet). A
 missing header returns 428 and a stale revision returns 409; the client then
 refetches and merges its changes field by field. Writes must use the current
-layout version (9); older versions are refused. The browser keeps a
+layout version (10); older versions are refused. The browser keeps a
 draft per room (`light-studio-grid-v3` for the first room and
 `light-studio-grid-v3:<room>` for the others, each with `-base` and `-pending`): offline edits are retried
 every 3 s, and the first load imports a browser draft when the server has none.
@@ -120,12 +120,11 @@ Sync; removing a found or drawn lamp deletes its row. The optional
 it keeps its own light; `"off"` (role lamps only) also leaves the composition and
 switches the lamp off while Sync runs, restoring it afterwards (see
 `core/README.md`, "Lamp controls"); `"sync"` is the default and is not stored.
-Outside Sync, own-light and off lamps still get scenes. The six role rows accept
-an optional `name` (1-35 characters after stripping, 1-32 for the four Hue lamps,
-no control characters), stored only when given: it is the lamp's name in Light
-Studio, on the virtual Hue bridge, in HomeKit and on the physical Hue light
-(see `core/README.md`, "Lamp names"). A row without `name` renames nothing; an
-invalid name refuses the whole write. Version 5 adds
+Outside Sync, own-light and off lamps still get scenes. A row of an enrolled lamp
+carries no lamp name for the six role lamps: since version 10 their names live in
+the core name store (see "Lamp names"). A discovered lamp's row keeps its canonical
+`name` (the fallback while the store has none) and a drawn lamp's row its own name
+(1-35 characters). Version 5 adds
 the second, without-Sync (scene) configuration: row `sceneScale` (0-100; a row
 without it gets a copy of `scale` once, after which the two change
 independently), top-level `sceneZone` (same format as `syncZone`, missing or null is
@@ -139,10 +138,40 @@ optional `calibration` on the two Govee rows: `{"warmth": -100..100, "tint":
 calibration is not stored). Versions 3-5 load as version 6, so their revision
 changes and pages opened before the upgrade must refetch. Version 8
 stores the desk as a piece in `furniture` and the display standing on it or
-hanging (see `core/README.md`, "Room furniture"). Version 9 (current) adds depth:
+hanging (see `core/README.md`, "Room furniture"). Version 9 adds depth:
 `positionCm.depth` on lights and the screen, `depth` and `deep` on pieces and the
-`seat`; older files load as version 9 with default depths, and writes must use it. Writes accept geometry and corrections only: no power,
+`seat`. Version 10 (current) removes the name of the six role rows: the first read
+of an older file hands those names to the name store once, and a layout save writes
+version 10 without them. Older files load as version 10 with default depths, and
+writes must use it. Writes accept geometry and corrections only: no power,
 physical identifiers or commands (power has its own route, see "Power").
+
+## Lamp names
+
+Every lamp has one name, kept in the core name store (`lamp-names.json` in the state
+folder, `bridge/lamp_names.py`) and shared with Apple Home, the virtual Hue bridge
+and the physical Hue bridge: a name set in any of them shows in the others, and in
+Light Studio. A lamp shows its store name when it has one, else its own name (the
+built-in name of a role lamp, or the row's canonical name of a discovered lamp). The
+name field of the lamp card is editable for every lamp the core drives (up to 32
+characters for a Hue lamp, up to 64 for a Govee lamp) and for a drawn lamp (up to 35,
+saved in the layout with undo). Renaming an enrolled lamp is not an undo step and does
+not change the layout; a refusal puts the previous name back in the field and says
+"Name not accepted", "Name is too long" or "Name not saved". The page reads the names
+when it loads and with each layout poll (every 3 s while idle: no open card, drag or
+typing), so a rename made in Apple Home appears on the stage and in the list. At
+start the server reads the store once before it serves: that first read takes the
+role names of an older layout, which the first layout save would erase.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/names` | | `{"names": {"<light id>": "<name>"}}` for every named lamp; 503 `{"error": "names unavailable"}` when the store cannot be read |
+| `POST /api/names` | `{"light": "<enrolled light id>", "name": "<name>"}`, with `client` and `seq` to number a page's renames | `{"names": ...}`; an older `seq` of the same `client` changes nothing; 400 for an invalid body or a name that is empty, has control characters or is past the lamp's limit (32 Hue, 64 Govee, counted after stripping); 404 for a light the registry does not list (a drawn `virtual-*` lamp is a layout edit); 503 `{"error": "names unavailable"}` when the registry or the store cannot be read or written |
+
+`POST` has the local-origin protections of layout writes (403 for a foreign origin,
+415 without `application/json`, 413 past 1 KiB). The change is stored with source
+`studio`; the gateway and the adapter read the file and carry the name to the Hue
+bridge, the virtual bridge and HomeKit.
 
 ## Calibrate
 

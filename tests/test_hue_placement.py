@@ -1,17 +1,20 @@
 """The light placement the Hue app keeps for the desk Entertainment area."""
 
+import ast
 import json
 import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
 
 import hue_placement  # noqa: E402
 from hue_placement import InvalidPlacement  # noqa: E402
+from rooms import FIRST_ROOM, Rooms  # noqa: E402
 
 
 def point(x, y, z):
@@ -466,6 +469,42 @@ class PointCountTests(unittest.TestCase):
         pushed = [{**p, "x": min(1, p["x"] + 0.1)} for p in app.sent]
         self.assertIsNone(app.send(pushed))
         self.assertEqual(app.send(moved_by(pushed, dx=-0.1))["x"], 370)
+
+
+class NamesGuardTests(unittest.TestCase):
+    def test_a_placement_refused_by_the_names_guard_keeps_the_older_layout(self):
+        # Putting the rooms back writes them in the current version, without the role
+        # names; a guard that refused the save must not lead there.
+        from desk_layout import validate_layout
+        from test_desk_layout import layout
+
+        tree = ast.parse((ROOT / "bridge/bootstrap.py").read_text())
+        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in ("apply_desk_placement", "move_desk_rows")]
+        with tempfile.TemporaryDirectory(prefix="tmp_placement_") as folder:
+            path = Path(folder) / "desk-layout.json"
+            data = validate_layout(layout())
+            data["version"] = 9
+            data["devices"][0]["name"] = "Desk left"
+            path.write_text(json.dumps(data))
+            before = path.read_bytes()
+            row = data["devices"][0]
+            rooms = Rooms(folder)
+
+            def guard():
+                raise OSError("names store unwritable")
+
+            rooms.before_write = guard
+            scope = {"layout_store": rooms, "sys": sys, "state": Path(folder),
+                     "desk_last": {}, "desk_seen": {}, "desk_placement": {},
+                     "hue_placement": SimpleNamespace(save=lambda *_: None),
+                     "desk_moves": lambda *_: ({FIRST_ROOM: {row["id"]: row["positionCm"]}}, {}),
+                     "placement_answer": lambda text, code: code}
+            exec(compile(ast.Module(body=functions, type_ignores=[]), "bootstrap.py", "exec"),
+                 scope)
+            self.assertEqual(scope["apply_desk_placement"]({}, "app", None), 503)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse((Path(folder) / "rooms.json").exists())
 
 
 if __name__ == "__main__":

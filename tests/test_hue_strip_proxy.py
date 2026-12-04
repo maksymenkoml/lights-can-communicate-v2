@@ -2,14 +2,25 @@ import copy
 import http.client
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from lights_can_communicate_v2_core.native_profile import NativeHueProfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-from hue_strip_proxy import HueStripProxy, PinnedHueClient, hue_payload  # noqa: E402
+from hue_strip_proxy import (  # noqa: E402
+    HueStripProxy,
+    NotApplied,
+    PinnedHueClient,
+    RefusedStatus,
+    hue_payload,
+)
+from lamp_names import HUE_LIMIT, LampNames  # noqa: E402
 from test_native_profile import PLAY_IDS, STRIP_ID, profile_data  # noqa: E402
+
+DEVICE_ID = "a8c4e0f2-3b1d-4c6a-9e57-2d8f1b0c7a36"
+DEVICE_PATH = "/clip/v2/resource/device/" + DEVICE_ID
 
 
 def state():
@@ -351,26 +362,51 @@ class FakeNames:
 
 
 class OwnerNameTests(unittest.TestCase):
-    def pinned(self, light_name="Hue Monitor"):
+    def pinned(self, name="Hue Monitor", light_name=None, owner=True):
+        """A pinned client on a fake bridge with a light and its owner device.
+
+        ``name`` is the bridge name (the device's, which the Hue app shows); the light
+        copies it unless ``light_name`` says otherwise. A write to the device name
+        reaches the light too, as the bridge does; a write to the light does not reach
+        the device. ``owner`` is True, False (no owner) or the owner object itself.
+        """
         requests = []
-        light = {"id": STRIP_ID, "metadata": {"name": light_name}, "on": {"on": True}}
+        light = {"id": STRIP_ID, "metadata": {"name": light_name or name},
+                 "on": {"on": True}}
+        if owner is True:
+            owner = {"rid": DEVICE_ID, "rtype": "device"}
+        if owner:
+            light["owner"] = owner
+        device = {"id": DEVICE_ID, "metadata": {"name": name},
+                  "services": [{"rid": STRIP_ID, "rtype": "light"}]}
+        paths = {"/clip/v2/resource/light/" + STRIP_ID: light,
+                 "/clip/v2/resource/device/" + DEVICE_ID: device}
 
         def request(method, path, body):
             requests.append((method, path, body))
+            resource = paths[path]
             if method == "PUT" and "metadata" in body:
-                light["metadata"] = dict(body["metadata"])
-            return {"data": [dict(light, rid=STRIP_ID)], "errors": []}
+                resource["metadata"] = dict(body["metadata"])
+                if resource is device:
+                    light["metadata"] = dict(body["metadata"])
+            return {"data": [dict(resource, rid=resource["id"])], "errors": []}
 
         client = PinnedHueClient(
             {"bridge": "192.168.10.21", "hue_key": "test"}, requester=request,
             resource_id=STRIP_ID, profile=NativeHueProfile.from_dict(profile_data()))
+        client.fake = {"light": light, "device": device}
         return client, requests
 
     def test_rename_sends_only_the_name_and_refuses_unusable_names(self):
         client, requests = self.pinned()
+        # The owner device is learned from a read of the light.
+        with self.assertRaises(ValueError):
+            client.rename("Desk strip")
+        self.assertEqual(requests, [])
+        client.read_owner_name()
         client.rename("Desk strip")
-        self.assertEqual(requests, [("PUT", "/clip/v2/resource/light/" + STRIP_ID,
-                                     {"metadata": {"name": "Desk strip"}})])
+        self.assertEqual(requests[-1], ("PUT", DEVICE_PATH,
+                                        {"metadata": {"name": "Desk strip"}}))
         for name in ("", "x" * 33, 5, None):
             with self.assertRaises(ValueError):
                 client.rename(name)
@@ -378,73 +414,431 @@ class OwnerNameTests(unittest.TestCase):
         # The color path still has no metadata or name access.
         with self.assertRaises(ValueError):
             client.write({"metadata": {"name": "Other"}})
-        self.assertEqual(len(requests), 2)
+        self.assertEqual([r[0] for r in requests], ["GET", "GET", "PUT", "PUT"])
+        # The light itself is never renamed.
+        self.assertNotIn("PUT", [r[0] for r in requests if r[1].endswith(STRIP_ID)])
 
-    def test_the_name_is_written_once_per_layout_change(self):
-        client, requests = self.pinned()
-        store = FakeNames({})
-        proxy = HueStripProxy(client, "hue-monitor", layout_store=store, clock=lambda: 10)
-        writes = lambda: [r for r in requests if r[0] == "PUT"]  # noqa: E731
-        # No owner name: nothing is read or written, however often it runs.
-        self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(requests, [])
-        store.value = {"hue-monitor": "Desk strip"}
-        self.assertTrue(proxy.sync_owner_name())
-        self.assertEqual([r[2] for r in writes()], [{"metadata": {"name": "Desk strip"}}])
-        count = len(requests)
-        for _ in range(3):
+    def test_a_store_name_is_written_to_the_owner_device(self):
+        client, requests = self.pinned(name="Lightstrip 32")
+        store = self.names(**{"hue-monitor": ("Hue Led Stripe 32", None)})
+        self.assertTrue(self.proxy(client, store).sync_owner_name())
+        self.assertEqual([r for r in requests if r[0] == "PUT"],
+                         [("PUT", DEVICE_PATH, {"metadata": {"name": "Hue Led Stripe 32"}})])
+        self.assertEqual(client.fake["device"]["metadata"]["name"], "Hue Led Stripe 32")
+        self.assertEqual(store.entry("hue-monitor")["bridge"], "Hue Led Stripe 32")
+
+    def test_the_bridge_name_is_read_from_the_owner_device(self):
+        # The light's own name is stale; the device name is what the Hue app shows.
+        client, requests = self.pinned(name="Lightstrip 27 2", light_name="Stale")
+        store = self.names()
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Lightstrip 27 2", "hue", "Lightstrip 27 2"))
+        self.assertEqual(requests, [
+            ("GET", "/clip/v2/resource/light/" + STRIP_ID, None),
+            ("GET", DEVICE_PATH, None)])
+
+    def test_a_light_without_a_device_owner_fails_the_pass_without_writing(self):
+        for owner in (False, {"rid": DEVICE_ID, "rtype": "room"},
+                      {"rid": DEVICE_ID}, {"rtype": "device"}, {"rid": 5, "rtype": "device"},
+                      {"rid": "../light/x", "rtype": "device"}, "device"):
+            clock = [10.0]
+            client, requests = self.pinned(name="A", owner=owner)
+            store = self.names(**{"hue-monitor": ("Desk", "A")})
+            proxy = self.proxy(client, store, clock=lambda: clock[0])
+            self.assertFalse(proxy.sync_owner_name(), owner)
+            self.assertEqual([r[0] for r in requests], ["GET"], owner)
+            self.assertEqual(store.entry("hue-monitor")["name"], "Desk")
+            # The pass went to the back-off: no new read before the pause ends.
             self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(len(requests), count)
-        # Another light's name never reaches this light.
-        store.value = {"hue-monitor": "Desk strip", "play-left": "Left"}
+            self.assertEqual(len(requests), 1)
+            with self.assertRaises(ValueError):
+                client.rename("Desk")
+            self.assertNotIn("PUT", [r[0] for r in requests])
+
+    def names(self, **entries):
+        """A real name store in a temporary directory; ``entries`` maps light to a dict."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        store = LampNames(Path(directory.name) / "lamp-names.json")
+        for light, (name, bridge) in entries.items():
+            if name is not None:
+                store.set(light, name, "studio", HUE_LIMIT)
+            if bridge is not None:
+                store.set_bridge(light, bridge)
+        return store
+
+    def proxy(self, client, store, clock=lambda: 10):
+        return HueStripProxy(client, "hue-monitor", names_store=store, clock=clock)
+
+    def test_a_proxy_without_a_name_store_does_nothing(self):
+        client, requests = self.pinned()
+        self.assertFalse(HueStripProxy(
+            client, "hue-monitor", layout_store=FakeNames({"hue-monitor": "Desk strip"}),
+            clock=lambda: 10).sync_owner_name())
+        self.assertEqual(requests, [])
+
+    def shared_device(self, services, names):
+        """Pinned clients for lights on one fake device; ``names`` maps light id to name.
+
+        Writes to a light change only that light; a write to the device name would
+        reach every light on it, as the bridge copies it. ``services`` are the device's.
+        """
+        requests = []
+        lights = {rid: {"id": rid, "metadata": {"name": name}, "on": {"on": True},
+                        "owner": {"rid": DEVICE_ID, "rtype": "device"}}
+                  for rid, name in names.items()}
+        device = {"id": DEVICE_ID, "metadata": {"name": "Fixture"}, "services": services}
+        paths = {"/clip/v2/resource/light/" + rid: light for rid, light in lights.items()}
+        paths[DEVICE_PATH] = device
+
+        def request(method, path, body):
+            requests.append((method, path, body))
+            resource = paths[path]
+            if method == "PUT" and "metadata" in body:
+                resource["metadata"] = dict(body["metadata"])
+                if resource is device:
+                    for light in lights.values():
+                        light["metadata"] = dict(body["metadata"])
+            return {"data": [dict(resource, rid=resource["id"])], "errors": []}
+
+        clients = {rid: PinnedHueClient(
+            {"bridge": "192.168.10.21", "hue_key": "test"}, requester=request,
+            resource_id=rid, profile=NativeHueProfile.from_dict(profile_data()))
+            for rid in names}
+        return clients, lights, device, requests
+
+    def test_a_device_with_two_lights_keeps_names_on_the_lights(self):
+        left = PLAY_IDS["play-left"]
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"}, {"rid": left, "rtype": "light"},
+             {"rid": "c3333333-3333-4333-8333-333333333333", "rtype": "zigbee_connectivity"}],
+            {STRIP_ID: "Strip one", left: "Strip two"})
+        store = self.names()
+        clock = [10.0]
+        proxies = {
+            STRIP_ID: HueStripProxy(clients[STRIP_ID], "hue-monitor", names_store=store,
+                                    clock=lambda: clock[0]),
+            left: HueStripProxy(clients[left], "play-left", names_store=store,
+                                clock=lambda: clock[0])}
+
+        def passes(count=4):
+            for _ in range(count):
+                clock[0] += 11
+                for proxy in proxies.values():
+                    proxy.sync_owner_name()
+
+        def names():
+            return (store.entry("hue-monitor")["name"], store.entry("play-left")["name"])
+
+        passes()
+        # Each lamp took its own light's name, not the shared device's.
+        self.assertEqual(names(), ("Strip one", "Strip two"))
+        # A store rename is written to that light only.
+        store.set("hue-monitor", "Desk one", "studio", HUE_LIMIT)
+        passes()
+        self.assertEqual(names(), ("Desk one", "Strip two"))
+        self.assertEqual((lights[STRIP_ID]["metadata"]["name"],
+                          lights[left]["metadata"]["name"]), ("Desk one", "Strip two"))
+        # A Hue app rename of one light changes only that lamp's store name.
+        lights[left]["metadata"] = {"name": "Shelf two"}
+        passes()
+        self.assertEqual(names(), ("Desk one", "Shelf two"))
+        self.assertEqual(lights[STRIP_ID]["metadata"]["name"], "Desk one")
+        # The device is only read, its name is never written, and no light is PUT but
+        # with its own name path.
+        self.assertEqual(device["metadata"]["name"], "Fixture")
+        self.assertEqual([r for r in requests if r[0] == "PUT" and r[1] == DEVICE_PATH], [])
+        self.assertEqual(
+            [(r[1], r[2]) for r in requests if r[0] == "PUT"],
+            [("/clip/v2/resource/light/" + STRIP_ID, {"metadata": {"name": "Desk one"}})])
+        self.assertEqual(clients[STRIP_ID].name_target, "light")
+
+    def test_a_device_whose_only_light_is_another_is_not_renamed(self):
+        left = PLAY_IDS["play-left"]
+        for services in ([{"rid": left, "rtype": "light"}], [], None,
+                         [{"rid": STRIP_ID, "rtype": "motion"}],
+                         [{"rid": STRIP_ID, "rtype": "light"},
+                          {"rid": STRIP_ID, "rtype": "light"}]):
+            clients, lights, device, requests = self.shared_device(
+                services, {STRIP_ID: "Strip one"})
+            if services is None:
+                del device["services"]
+            client = clients[STRIP_ID]
+            self.assertEqual(client.read_owner_name(), "Strip one", services)
+            client.rename("Desk")
+            self.assertEqual(requests[-1], (
+                "PUT", "/clip/v2/resource/light/" + STRIP_ID, {"metadata": {"name": "Desk"}}))
+            self.assertEqual(device["metadata"]["name"], "Fixture", services)
+            self.assertNotIn(("PUT", DEVICE_PATH), [r[:2] for r in requests], services)
+
+    def test_a_device_with_only_this_light_is_read_and_renamed_as_the_device(self):
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"},
+             {"rid": "c3333333-3333-4333-8333-333333333333", "rtype": "zigbee_connectivity"}],
+            {STRIP_ID: "Stale"})
+        client = clients[STRIP_ID]
+        self.assertEqual(client.read_owner_name(), "Fixture")
+        client.rename("Desk")
+        self.assertEqual(requests[-1], ("PUT", DEVICE_PATH, {"metadata": {"name": "Desk"}}))
+        self.assertEqual(device["metadata"]["name"], "Desk")
+
+    def test_the_name_target_follows_the_last_read(self):
+        left = PLAY_IDS["play-left"]
+        clients, lights, device, requests = self.shared_device(
+            [{"rid": STRIP_ID, "rtype": "light"}], {STRIP_ID: "Strip one"})
+        client = clients[STRIP_ID]
+        client.read_owner_name()
+        self.assertEqual(client.name_target, "device")
+        device["services"].append({"rid": left, "rtype": "light"})
+        client.read_owner_name()
+        client.rename("Desk")
+        self.assertEqual(requests[-1][1], "/clip/v2/resource/light/" + STRIP_ID)
+        # A failed read leaves no target behind.
+        device["id"] = "other"
+        with self.assertRaises(ValueError):
+            client.read_owner_name()
+        with self.assertRaises(ValueError):
+            client.rename("Desk")
+
+    def test_a_hue_lamp_without_an_entry_is_seeded_from_the_bridge(self):
+        client, requests = self.pinned(name="Lightstrip 27")
+        store = self.names()
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Lightstrip 27", "hue", "Lightstrip 27"))
+        self.assertIs(entry["seeded"], True)
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+
+    def test_a_name_stored_while_the_bridge_was_read_is_not_overwritten(self):
+        client, requests = self.pinned(name="Lightstrip 27")
+        store = self.names()
+        self.assertIsNone(store.entry("hue-monitor"))
+        read = client.read
+
+        def read_then_store_a_virtual_name():
+            result = read()
+            # The gateway stores the owner's virtual name while the bridge is read.
+            LampNames(store.path).set("hue-monitor", "Hue Led Stripe 27", "virtual",
+                                      HUE_LIMIT)
+            return result
+
+        client.read = read_then_store_a_virtual_name
+        proxy = self.proxy(client, store)
         self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(len(requests), count)
-        store.value = {"hue-monitor": "Monitor bar"}
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Hue Led Stripe 27", "virtual", "Lightstrip 27"))
+        self.assertNotIn("seeded", entry)
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+        client.read = read
         self.assertTrue(proxy.sync_owner_name())
-        self.assertEqual(writes()[-1][2], {"metadata": {"name": "Monitor bar"}})
-        # Removing the owner name leaves the light's name alone.
-        store.value = {}
+        self.assertEqual(requests[-1][2], {"metadata": {"name": "Hue Led Stripe 27"}})
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Hue Led Stripe 27", "virtual", "Hue Led Stripe 27"))
+
+    def test_a_hue_app_rename_becomes_a_store_change(self):
+        client, requests = self.pinned(name="B")
+        store = self.names(**{"hue-monitor": ("A", "A")})
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]), ("B", "hue", "B"))
+        self.assertNotIn("seeded", entry)
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+
+    def test_a_store_change_is_written_to_the_bridge_once(self):
+        clock = [10.0]
+        client, requests = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("Desk", "A")})
+        proxy = self.proxy(client, store, clock=lambda: clock[0])
+        writes = lambda: [r for r in requests if r[0] == "PUT"]  # noqa: E731
+        self.assertTrue(proxy.sync_owner_name())
+        self.assertEqual([r[2] for r in writes()], [{"metadata": {"name": "Desk"}}])
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("Desk", "studio", "Desk"))
+        self.assertNotIn("pending", entry)
+        # The echo of our own write and the polls after it change and write nothing.
+        for _ in range(3):
+            clock[0] += 11
+            self.assertFalse(proxy.sync_owner_name())
+        self.assertEqual(len(writes()), 1)
+        self.assertEqual(store.entry("hue-monitor")["source"], "studio")
+
+    def test_a_refused_write_does_not_hide_a_later_hue_app_rename(self):
+        for answer in (RefusedStatus("HTTP 403"), {"errors": [{"description": "no"}], "data": []}):
+            with self.subTest(answer=answer):
+                clock = [10.0]
+                client, _ = self.pinned(name="A")
+                store = self.names(**{"hue-monitor": ("B", "A")})
+                proxy = self.proxy(client, store, clock=lambda: clock[0])
+                requester = client.requester
+
+                def refuse(method, path, body, answer=answer, requester=requester):
+                    if method != "PUT":
+                        return requester(method, path, body)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+
+                client.requester = refuse
+                self.assertFalse(proxy.sync_owner_name())
+                self.assertNotIn("pending", store.entry("hue-monitor"))
+                client.requester = requester
+                # Light Studio moves on to C, then the owner types B in the Hue app.
+                store.set("hue-monitor", "C", "studio", HUE_LIMIT)
+                client.fake["device"]["metadata"]["name"] = "B"
+                clock[0] += 31
+                proxy.sync_owner_name()
+                entry = store.entry("hue-monitor")
+                self.assertEqual((entry["name"], entry["source"]), ("B", "hue"))
+
+    def test_a_write_without_an_answer_stays_pending(self):
+        client, _ = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("B", "A")})
+        requester = client.requester
+
+        def lost(method, path, body):
+            if method == "PUT":
+                raise OSError("no answer")
+            return requester(method, path, body)
+
+        client.requester = lost
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        self.assertEqual(store.entry("hue-monitor")["pending"], "B")
+
+    def test_an_interrupted_write_is_not_taken_for_a_hue_app_rename(self):
+        clock = [10.0]
+        client, requests = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("B", "A")})
+        proxy = self.proxy(client, store, clock=lambda: clock[0])
+
+        def stopped(*args):
+            raise OSError("stopped before the record")
+
+        # B reaches the bridge, but the record of it does not reach the store.
+        store.set_bridge = stopped
         self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(len(writes()), 2)
+        del store.set_bridge
+        self.assertEqual(client.fake["device"]["metadata"]["name"], "B")
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["bridge"], entry["pending"]), ("A", "B"))
+        # A Light Studio rename arrives before the next pass.
+        LampNames(store.path).set("hue-monitor", "C", "studio", HUE_LIMIT)
+        for _ in range(3):
+            clock[0] += 31
+            proxy.sync_owner_name()
+        entry = store.entry("hue-monitor")
+        self.assertEqual((entry["name"], entry["source"], entry["bridge"]),
+                         ("C", "studio", "C"))
+        self.assertNotIn("pending", entry)
+        self.assertEqual(client.fake["device"]["metadata"]["name"], "C")
+        self.assertEqual([r[2] for r in requests if r[0] == "PUT"],
+                         [{"metadata": {"name": "B"}}, {"metadata": {"name": "C"}}])
+
+    def test_a_store_change_is_written_without_waiting_for_the_poll(self):
+        client, requests = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("A", "A")})
+        proxy = self.proxy(client, store)
+        self.assertFalse(proxy.sync_owner_name())
+        self.assertFalse(proxy.sync_owner_name())
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+        store.set("hue-monitor", "Monitor bar", "homekit", HUE_LIMIT)
+        self.assertTrue(proxy.sync_owner_name())
+        self.assertEqual(requests[-1][2], {"metadata": {"name": "Monitor bar"}})
+        self.assertEqual(store.entry("hue-monitor")["bridge"], "Monitor bar")
+
+    def test_a_rename_made_while_stopped_wins_on_start(self):
+        client, requests = self.pinned(name="New")
+        store = self.names(**{"hue-monitor": ("Old", "Old")})
+        self.assertFalse(self.proxy(client, store).sync_owner_name())
+        self.assertEqual(store.entry("hue-monitor")["name"], "New")
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+
+    def test_a_store_name_without_a_bridge_record_is_written_on_start(self):
+        client, requests = self.pinned(name="Hue Monitor")
+        store = self.names(**{"hue-monitor": ("Desk strip", None)})
+        self.assertTrue(self.proxy(client, store).sync_owner_name())
+        self.assertEqual(requests[-1][2], {"metadata": {"name": "Desk strip"}})
+        self.assertEqual(store.entry("hue-monitor")["bridge"], "Desk strip")
 
     def test_a_light_that_already_has_the_name_is_not_written(self):
-        client, requests = self.pinned(light_name="Desk strip")
-        proxy = HueStripProxy(client, "hue-monitor",
-                              layout_store=FakeNames({"hue-monitor": "Desk strip"}),
-                              clock=lambda: 10)
+        client, requests = self.pinned(name="Desk strip")
+        store = self.names(**{"hue-monitor": ("Desk strip", None)})
+        proxy = self.proxy(client, store)
         self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual([r[0] for r in requests], ["GET"])
+        self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+        self.assertEqual(store.entry("hue-monitor")["bridge"], "Desk strip")
         self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(requests), 2)
 
-    def test_a_name_set_in_the_hue_app_stays_until_the_layout_name_changes(self):
-        client, requests = self.pinned()
-        store = FakeNames({"hue-monitor": "Desk strip"})
-        proxy = HueStripProxy(client, "hue-monitor", layout_store=store, clock=lambda: 10)
+    def test_an_invalid_bridge_name_changes_nothing(self):
+        for bad in ("", "   ", "x" * 33, "bad\x07name"):
+            client, requests = self.pinned(name=bad)
+            store = self.names(**{"hue-monitor": ("Desk", "Desk")})
+            self.assertFalse(self.proxy(client, store).sync_owner_name())
+            self.assertEqual([r[0] for r in requests], ["GET", "GET"])
+            entry = store.entry("hue-monitor")
+            self.assertEqual((entry["name"], entry["bridge"]), ("Desk", "Desk"))
+            empty = self.names()
+            client, requests = self.pinned(name=bad)
+            self.assertFalse(self.proxy(client, empty).sync_owner_name())
+            self.assertIsNone(empty.entry("hue-monitor"))
+
+    def test_the_bridge_is_read_at_most_every_poll_interval(self):
+        clock = [10.0]
+        client, requests = self.pinned(name="Desk")
+        store = self.names(**{"hue-monitor": ("Desk", "Desk")})
+        proxy = self.proxy(client, store, clock=lambda: clock[0])
+        for _ in range(4):
+            proxy.sync_owner_name()
+        self.assertEqual(len(requests), 2)
+        clock[0] += 10
         proxy.sync_owner_name()
-        client.rename("Chosen in Hue app")
-        count = len(requests)
-        self.assertFalse(proxy.sync_owner_name())
-        self.assertEqual(len(requests), count)
+        self.assertEqual(len(requests), 4)
 
     def test_a_failed_name_write_is_retried_only_after_the_pause(self):
         clock = [10.0]
         calls = []
 
         class Broken(FakeHue):
-            def read(self):
+            def read_owner_name(self):
                 calls.append("read")
                 raise OSError("bridge unreachable")
 
-        proxy = HueStripProxy(Broken(), "hue-monitor",
-                              layout_store=FakeNames({"hue-monitor": "Desk strip"}),
-                              clock=lambda: clock[0])
+        proxy = self.proxy(Broken(), self.names(**{"hue-monitor": ("Desk strip", None)}),
+                           clock=lambda: clock[0])
         self.assertFalse(proxy.sync_owner_name())
         self.assertFalse(proxy.sync_owner_name())
         self.assertEqual(calls, ["read"])
         clock[0] += 31
         proxy.sync_owner_name()
         self.assertEqual(calls, ["read", "read"])
+
+    def test_a_failed_rename_is_retried_and_a_store_error_never_raises(self):
+        clock = [10.0]
+        client, requests = self.pinned(name="A")
+        store = self.names(**{"hue-monitor": ("Desk", "A")})
+        proxy = self.proxy(client, store, clock=lambda: clock[0])
+        original = client.rename
+        client.rename = lambda name: (_ for _ in ()).throw(OSError("down"))
+        self.assertFalse(proxy.sync_owner_name())
+        client.rename = original
+        self.assertFalse(proxy.sync_owner_name())
+        clock[0] += 31
+        self.assertTrue(proxy.sync_owner_name())
+        self.assertEqual(requests[-1][2], {"metadata": {"name": "Desk"}})
+
+        def broken(*args):
+            raise OSError("unreadable")
+
+        seeded = self.names()
+        seeded.set_bridge = broken
+        client2, _ = self.pinned(name="Seeded")
+        self.assertFalse(self.proxy(client2, seeded).sync_owner_name())
 
 
 class FakeResponse:
@@ -506,6 +900,21 @@ class KeptAliveClientTests(unittest.TestCase):
         ])
         self.assertEqual({entry[4] for entry in log}, {"test"})
 
+    def test_only_a_refusal_of_the_first_attempt_means_nothing_was_applied(self):
+        refusals = (FakeResponse(403, {}), FakeResponse(200, {"errors": [{}], "data": []}))
+        for refusal in refusals:
+            for lost in (False, True):
+                with self.subTest(status=refusal.status, lost=lost):
+                    log = []
+                    client, _ = self.client(FakeConnection(log, responses=[refusal]))
+                    if lost:
+                        # The bridge may have taken the write before it closed this one.
+                        client.connection = FakeConnection(
+                            log, failures=[http.client.RemoteDisconnected("no answer")])
+                    with self.assertRaises((OSError, ValueError)) as caught:
+                        client.request("PUT", client.path, {"metadata": {"name": "B"}})
+                    self.assertIs(isinstance(caught.exception, NotApplied), not lost)
+
     def test_a_connection_the_bridge_closed_while_idle_is_replaced_once(self):
         log = []
         stale = FakeConnection(log, failures=[http.client.RemoteDisconnected("idle")])
@@ -550,6 +959,63 @@ class KeptAliveClientTests(unittest.TestCase):
         client.read()
         self.assertTrue(connection.closed)
         self.assertIsNone(client.connection)
+
+    def test_the_client_refuses_any_other_device_path_or_body(self):
+        light_answer = FakeResponse(200, {"data": [{
+            "id": STRIP_ID, "owner": {"rid": DEVICE_ID, "rtype": "device"}}], "errors": []})
+        device_answer = FakeResponse(200, {"data": [{
+            "id": DEVICE_ID, "rid": DEVICE_ID, "metadata": {"name": "Desk"}}], "errors": []})
+        log = []
+        client, made = self.client(FakeConnection(log, responses=[light_answer]))
+        # Before a light GET no device path is known.
+        with self.assertRaises(ValueError):
+            client.request("GET", DEVICE_PATH, None)
+        self.assertEqual(made, [])
+        client.read()
+        self.assertEqual(len(log), 1)
+        other = "/clip/v2/resource/device/" + STRIP_ID
+        name = {"metadata": {"name": "Desk"}}
+        for method, path, body in (
+            ("GET", other, None),
+            ("PUT", other, name),
+            ("GET", DEVICE_PATH + "/x", None),
+            ("GET", DEVICE_PATH + "?a=1", None),
+            ("GET", "/clip/v2/resource/device", None),
+            ("GET", "/clip/v2/resource/room/" + DEVICE_ID, None),
+            ("DELETE", DEVICE_PATH, None),
+            ("POST", DEVICE_PATH, name),
+            ("PUT", DEVICE_PATH, None),
+            ("PUT", DEVICE_PATH, {}),
+            ("PUT", DEVICE_PATH, {"metadata": {}}),
+            ("PUT", DEVICE_PATH, {"metadata": {"name": 5}}),
+            ("PUT", DEVICE_PATH, {"metadata": {"name": "Desk", "archetype": "x"}}),
+            ("PUT", DEVICE_PATH, {"metadata": {"name": "Desk"}, "identify": {}}),
+            ("PUT", DEVICE_PATH, {"identify": {"action": "identify"}}),
+            ("PUT", DEVICE_PATH, {"metadata": "Desk"}),
+            ("PUT", DEVICE_PATH, [name]),
+        ):
+            with self.assertRaises(ValueError, msg=(method, path, body)):
+                client.request(method, path, body)
+        self.assertEqual(len(log), 1)
+        # The pinned device itself is reachable by exactly these two requests.
+        connection = client.connection
+        connection.responses = [device_answer, device_answer]
+        client.request("GET", DEVICE_PATH, None)
+        client.request("PUT", DEVICE_PATH, name)
+        self.assertEqual([entry[1:4] for entry in log][1:], [
+            ("GET", DEVICE_PATH, None), ("PUT", DEVICE_PATH, name)])
+
+    def test_the_owner_comes_only_from_a_device_owner_of_the_light(self):
+        for owner in (None, {"rid": DEVICE_ID, "rtype": "room"}, {"rid": DEVICE_ID},
+                      {"rid": "../light/x", "rtype": "device"}):
+            light = {"id": STRIP_ID}
+            if owner is not None:
+                light["owner"] = owner
+            client, made = self.client(FakeConnection([], responses=[FakeResponse(
+                200, {"data": [light], "errors": []})]))
+            client.read()
+            with self.assertRaises(ValueError):
+                client.request("GET", DEVICE_PATH, None)
 
     def test_the_pinned_path_is_still_enforced(self):
         client, made = self.client(FakeConnection([]))

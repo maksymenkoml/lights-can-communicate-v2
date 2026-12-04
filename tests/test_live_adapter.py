@@ -1285,6 +1285,47 @@ class LiveAdapterTests(unittest.TestCase):
             with self.subTest(bad=len(bad)), self.assertRaises(ValueError):
                 adapter.GoveeController(targets() + bad)
 
+    def test_the_adapter_prunes_names_of_removed_lights(self):
+        from lamp_names import GOVEE_LIMIT, LampNames
+
+        with TemporaryDirectory(prefix="tmp_adapter_names_") as folder:
+            registry = write_registry(folder, targets())
+            names = LampNames(Path(folder) / "lamp-names.json")
+            for light in ("govee-left", "govee-right", "device-" + "c" * 32):
+                names.set(light, "Name " + light[-4:], "studio", GOVEE_LIMIT)
+            self.assertEqual(adapter.prune_lamp_names(names, registry), ["device-" + "c" * 32])
+            self.assertEqual(sorted(names.names()), ["govee-left", "govee-right"])
+            # Nothing left to remove.
+            self.assertEqual(adapter.prune_lamp_names(names, registry), [])
+
+    def test_the_adapter_keeps_all_names_when_the_registry_lists_no_light(self):
+        from lamp_names import GOVEE_LIMIT, LampNames
+
+        from lights_can_communicate_v2_core.light_registry import LightRegistry
+
+        with TemporaryDirectory(prefix="tmp_adapter_names_") as folder:
+            names = LampNames(Path(folder) / "lamp-names.json")
+            names.set("govee-left", "Desk", "studio", GOVEE_LIMIT)
+            empty = LightRegistry.from_dict(write_registry(folder, targets()).to_dict()
+                                            | {"lights": []})
+            self.assertEqual(empty.ids, ())
+            self.assertEqual(adapter.prune_lamp_names(names, empty), [])
+            self.assertEqual(names.names(), {"govee-left": "Desk"})
+
+    def test_the_adapter_reads_the_name_store_at_start_without_failing_on_an_error(self):
+        # The seed is inside main(), so this checks its source: the call that seeds the
+        # store sits in a try block that catches OSError and logs it.
+        import ast
+        import inspect
+
+        tree = ast.parse(inspect.getsource(adapter.main))
+        guarded = [node for node in ast.walk(tree) if isinstance(node, ast.Try)
+                   and any(isinstance(inner, ast.Call)
+                           and ast.unparse(inner.func) == "lamp_names.ensure_seeded"
+                           for statement in node.body for inner in ast.walk(statement))
+                   and any(ast.unparse(handler.type) == "OSError" for handler in node.handlers)]
+        self.assertEqual(len(guarded), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

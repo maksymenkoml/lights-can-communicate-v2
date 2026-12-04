@@ -18,6 +18,7 @@ import threading
 import time
 from pathlib import Path
 
+from lamp_names import GOVEE_LIMIT, clean_name
 from power_history import PowerHistory
 from power_owner import GRANT_SECONDS, MAX_MESSAGE_AGE, switch_power
 from power_requests import PowerRequestUnavailable
@@ -27,7 +28,7 @@ from lights_can_communicate_v2_core.light_registry import LEGACY_SIDES
 
 STATE_VERSION = 2
 # Version of the signed /homekit API: lamps keyed by their Govee device ID.
-HOMEKIT_API = 3
+HOMEKIT_API = 4
 CONFIRM_SECONDS = 3.0
 RESEND_SECONDS = 1.0
 SETTLE_SECONDS = 3.0
@@ -212,9 +213,9 @@ class HomeKitPower:
         """The ``/homekit`` document: every Govee lamp keyed by its device ID.
 
         Each lamp carries its model and a ``label`` for a new HomeKit accessory:
-        the owner's Light Studio name, else the discovery naming (model and the
-        last four digits of the device ID). ``name`` stays the owner name only,
-        since the plugin renames an existing accessory to it.
+        the lamp's name in the core name store, else the discovery naming (model
+        and the last four digits of the device ID). ``name`` stays the stored name
+        only, since the plugin renames an existing accessory to it.
         """
         lights = self.state()["lights"]
         wire = {}
@@ -226,6 +227,22 @@ class HomeKitPower:
             wire[key] = {**value, "model": model,
                          "label": value.get("name") or f"{model or 'Govee'} {suffix}"}
         return {"version": HOMEKIT_API, "core": self.core_version, "lights": wire}
+
+    def wire_name(self, payload):
+        """``(light, name)`` of a ``/homekit`` rename ``{"device": ..., "name": ...}``."""
+        if (type(payload) is not dict or set(payload) != {"device", "name"}
+                or type(payload["device"]) is not str):
+            raise ValueError("Invalid HomeKit name")
+        try:
+            light = self.by_device.get(lan.device_key(payload))
+        except ValueError:
+            light = None
+        if light is None:
+            raise ValueError("Unknown HomeKit lamp")
+        name = clean_name(payload["name"], GOVEE_LIMIT)
+        if name is None:
+            raise ValueError("Invalid HomeKit name")
+        return light, name
 
     def wire_intent(self, payload):
         """Light-keyed intent from a ``/homekit`` intent that names the Govee ``device``."""
