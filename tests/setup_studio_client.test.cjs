@@ -5073,6 +5073,8 @@ test('the setup window leads a fresh install through the steps and closes for go
  assert.equal(app.$('#bridge-card').hidden,true);
  await setupAction(app,'skip');
  assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupTitle(app),'Add your lamps');
+ assert.match(card.textContent,/Philips HueConnect the Hue bridgeGoveeThird/);
+ await setupAction(app,'hue');assert.equal(setupTitle(app),'Connect the Hue bridge');await setupAction(app,'skip');
  // Back leads to the step that was left; one that is done elsewhere moves on by itself.
  await setupAction(app,'back');
  assert.equal(setupTitle(app),'Connect the Hue bridge');assert.deepEqual(state.saved.at(-1),{skipped:[]});
@@ -5093,11 +5095,12 @@ test('the setup window leads a fresh install through the steps and closes for go
 
 test('the setup window asks what the owner has and shows only the steps for that',async()=>{
  const {state,start}=freshInstall();state.card.have=null;
- const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('[data-setup-have]').map(n=>n.textContent);
+ const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('.setup-pick:not(.away)').map(n=>n.textContent);
  const pick=id=>app.click(card.querySelector('[data-setup-have="'+id+'"]'));
  assert.equal(setupTitle(app),'What do you have?');assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps']);
  await pick('govee');assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps','Apple Home'],'it is for Govee lamps');
- await pick('home');await app.advance(3000);
+ const row=card.querySelector('[data-setup-have="home"]');
+ await pick('home');await app.advance(3000);assert.equal(card.querySelector('[data-setup-have="home"]'),row,'the rows stay, so they can animate');
  assert.equal(card.querySelectorAll('[aria-checked="true"]').length,2,'a poll keeps the choice');
  await setupAction(app,'have');
  assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.equal(setupTitle(app),'Add your lamps');

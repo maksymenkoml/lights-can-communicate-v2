@@ -49,12 +49,13 @@ A fresh install (no saved layout and no connected lamp) opens one window over th
 It asks **What do you have?** (Philips Hue lamps, Hue Sync Box, Govee lamps and, with
 Govee lamps, Apple Home) and then connects that, one step at a time: Hue bridge, Lamps,
 Hue app (for an owner of Hue lamps or a Sync Box), Sync Box, Apple Home. Every step
-happens in the window; the rest of the page waits. An added lamp gets a free place along
-the wall and is connected at once, one lamp after another, because the core restarts for
-each. A step moves on by itself from the real state; **Skip** leaves it and the back
-arrow returns to it. Apple Home is not a step without HomeKit power. `setup.json` in the
-state folder keeps the answers, the skipped steps and whether the owner closed the window
-(`bridge/first_run.py`).
+happens in the window; the rest of the page waits. The lamps are listed by maker, so a
+missing one shows why (no Hue bridge, or no LAN Control). An added lamp gets a free place
+along the wall and is connected at once, one lamp after another, because the core
+restarts for each. A step moves on by itself from the real state; **Skip** leaves it and
+the back arrow returns to it. Apple Home is not a step without HomeKit power.
+`setup.json` in the state folder keeps the answers, the skipped steps and whether the
+owner closed the window (`bridge/first_run.py`).
 
 - `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
   `home`; `null` before the owner answers), `skipped` (`hue`, `lamps`, `home`, `app`,

@@ -3844,16 +3844,27 @@ async function setupBoxRoom(){
  render();return ok;
 }
 // Found lamps and the ones already in the room, in one order that does not change as they connect.
+const lampMakers=new Map();
 function setupLamps(){
+ for(const d of catalogRows())lampMakers.set(d.id,d.provider);
  const here=activeLamps().filter(l=>linkable(l.id)).map(l=>({id:l.id,name:l.name,shape:l.shape,sub:lampInfo(l),added:!l.unbound||linking.has(l.id)||linkQueue.includes(l.id),connected:!l.unbound}));
  const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:e.model,reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
- return [...here,...found].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+ return [...here,...found].map(l=>({...l,maker:lampMakers.get(l.id)??(goveeLight(l.id)?'govee':'hue')})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
+// The lamps by maker, so a missing one shows why: its bridge or its setting.
 function setupLampRows(){
- const rows=setupLamps().map(l=>'<div class="lp-row found"><span class="lp-glyph">'+(glyph[l.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
-  +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>').join('');
- return (rows?'<div class="setup-lamps">'+rows+'</div>':'<p class="note">Looking for lamps on this network…</p>')
-  +(setup.have.includes('govee')?'<p class="note">A Govee lamp is missing? Turn on LAN Control for it in the Govee Home app.</p>':'');
+ const lamps=setupLamps(),group=(maker,name,hint)=>{
+  const rows=lamps.filter(l=>l.maker===maker);
+  return rows.length||setup.have.includes(maker)?'<h3>'+name+'</h3>'+rows.map(setupLampRow).join('')+(setup.have.includes(maker)?hint(rows.length):''):'';
+ };
+ const looking='<p class="note">Looking for lamps on this network…</p>',hue=['paired','configured'].includes(hueBridge.state);
+ const html=group('hue','Philips Hue',n=>n?'':hue?looking:btn('Connect the Hue bridge',{'data-setup':'hue'},'sm'))
+  +group('govee','Govee',n=>'<p class="note">'+(n?'A lamp is missing? ':'No lamps found yet. ')+'Turn on LAN Control for it in the Govee Home app.</p>');
+ return '<div class="setup-lamps">'+(html||looking)+'</div>';
+}
+function setupLampRow(l){
+ return '<div class="lp-row found"><span class="lp-glyph">'+(glyph[l.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
+  +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>';
 }
 // A free place along the wall; the owner drags the lamp to its own place later.
 function addSetupLamp(id){
@@ -3891,18 +3902,27 @@ function paintSetup(){
  const now=setupHave?null:setupStep();enterSetup(now);
  const html='<div class="setup-window" role="dialog" aria-modal="true" aria-labelledby="setup-title">'+(setupHave?setupQuestion():now?setupStepHtml(now):setupReady())+'</div>';
  if(html===setupHtml)return;
+ if(setupHave&&patchQuestion(el,html)){setupHtml=html;return}
  const scroll=el.querySelector('.setup-lamps')?.scrollTop;setupHtml=html;
  if(!repaint(el,html))el.querySelector('#setup-title').focus({preventScroll:true});
  const list=el.querySelector('.setup-lamps');if(list&&scroll)list.scrollTop=scroll;
+}
+// The rows of the question stay in place and change, so Apple Home can fade in and out.
+function patchQuestion(el,html){
+ const next=document.createElement('div');next.innerHTML=html;
+ const rows=[...el.querySelectorAll('.setup-pick')],fresh=[...next.querySelectorAll('.setup-pick')];
+ if(!rows.length||rows.length!==fresh.length)return false;
+ rows.forEach((row,i)=>{row.className=fresh[i].className;row.setAttribute('aria-checked',fresh[i].getAttribute('aria-checked'));row.firstElementChild.innerHTML=fresh[i].firstElementChild.innerHTML});
+ return true;
 }
 const setupPage=(head,title,body,foot)=>'<header>'+head+'</header><h2 id="setup-title" tabindex="-1">'+title+'</h2><div class="setup-body">'+body+'</div><footer>'+foot+'</footer>';
 const setupBack=()=>iconBtn(iconSvg('back'),'Back',{'data-setup':'back'});
 function setupQuestion(){
  const row=([id,name])=>{
-  const on=setupHave.includes(id);
-  return '<button type="button" class="setup-pick" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i>'+name+'</button>';
+  const on=setupHave.includes(id),away=id==='home'&&!setupHave.includes('govee');
+  return '<button type="button" class="setup-pick'+(away?' away':'')+'" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i>'+name+'</button>';
  };
- return setupPage('','What do you have?',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHave.includes('govee')&&setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
+ return setupPage('','What do you have?',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
 }
 function setupStepHtml(now){
  const steps=setupSteps(),next=now.id==='lamps'&&setupLamps().some(l=>l.added);
@@ -3923,6 +3943,7 @@ $('#setup').addEventListener('click',e=>{
  const id=e.target.closest('[data-setup]')?.dataset.setup,now=id&&!setupHave?setupStep():null;
  if(id==='close')saveSetup({closed:true});
  else if(id==='have'){const have=setupHave;setupHave=null;saveSetup({have})}
+ else if(id==='hue')saveSetup({skipped:setup.skipped.filter(s=>s!=='hue')});
  else if(id==='skip')saveSetup({skipped:[...setup.skipped,now.id]});
  else if(id==='back'){
   // Back to the last step that was left unfinished, or to the question.

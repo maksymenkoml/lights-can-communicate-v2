@@ -614,7 +614,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 /* The first setup: one window over the room, the same size at every step. */
 .setup{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px;background:color-mix(in srgb,var(--canvas) 55%,transparent);color:var(--text);font-size:var(--fs-ui)}
 .setup[hidden],.setup:not([hidden])~.empty-room{display:none}
-.setup-window{display:flex;flex-direction:column;width:400px;min-height:392px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
+.setup-window{display:flex;flex-direction:column;width:400px;min-height:420px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
 .setup header{display:flex;align-items:center;justify-content:space-between;min-height:28px;margin-left:-8px;color:var(--muted);font-size:var(--fs-small)}
 .setup h2{margin:6px 0 14px;font-size:var(--fs-title);font-weight:600;outline:none}
 .setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
@@ -623,12 +623,18 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup .note{font-size:var(--fs-ui)}
 .setup i{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid var(--line);border-radius:5px;font-style:normal}
 .setup i svg{width:13px;height:13px}
-.setup-pick{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:-8px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--fs-ui);font-weight:500;text-align:left}
+.setup-pick{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:-8px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--fs-ui);font-weight:500;text-align:left;transition:opacity .2s ease,transform .2s ease,visibility .2s,border-color .15s ease,background .15s ease}
+.setup-pick.away{visibility:hidden;opacity:0;transform:translateY(-10px)}
+@media (prefers-reduced-motion:reduce){.setup-pick{transition:none}}
 .setup-pick:hover{border-color:var(--accent)}
 .setup-pick[aria-checked=true]{border-color:var(--accent);background:var(--soft)}
 .setup-pick[aria-checked=true] i{border-color:var(--accent);background:var(--accent);color:#fff}
-.setup-lamps{max-height:min(252px,40dvh);margin:0 -10px;overflow:auto}
+.setup-lamps{max-height:min(330px,50dvh);margin:0 -10px;overflow:auto}
 .setup-body>.setup-lamps{width:calc(100% + 20px)}
+.setup-lamps h3{margin:0;padding:0 10px 2px;color:var(--muted);font-size:var(--fs-small);font-weight:500}
+.setup-lamps>:not(h3)+h3{margin-top:14px}
+.setup-lamps .note{padding:4px 10px 0}
+.setup-lamps>.btn{margin:8px 10px 0}
 .setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
 .setup .lp-status svg{width:15px;height:15px}
 .setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}
