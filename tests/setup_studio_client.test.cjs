@@ -604,6 +604,8 @@ test('the Bridge card pairs the Hue bridge after its button is pressed, without 
  await app.click(panel.querySelector('[data-hue="type"]'));
  assert.equal(app.document.activeElement,panel.querySelector('[data-hue-input]'));
  await app.click(panel.querySelector('[data-hue-ip="192.168.10.5"]'));
+ assert.match(panel.textContent,/press its round button\. You have one minute/);assert.ok(!app.requests.hue.some(r=>r.url.endsWith('/pair')),'the time starts after the owner confirms');
+ await app.click(panel.querySelector('[data-hue="go"]'));
  assert.match(panel.textContent,/30Press the round button on the Hue bridge/);
  await app.advance(1000);await app.advance(1000);
  assert.match(panel.textContent,/Hue bridgeConnectedChange/);
@@ -633,11 +635,11 @@ test('a Hue bridge address is typed when none is found, and errors stay readable
  assert.match(panel.textContent,/None found on this network/);
  const input=panel.querySelector('[data-hue-input]');
  input.value='192.168.10.7';app.dispatch(input,'input');
- await app.press(input,'Enter');
+ await app.press(input,'Enter');await app.click(panel.querySelector('[data-hue="go"]'));
  assert.match(panel.textContent,/No Hue bridge answers at this address\./);
  const again=panel.querySelector('[data-hue-input]');
  again.value='192.168.10.9';app.dispatch(again,'input');
- await app.click(panel.querySelector('[data-hue="address"]'));
+ await app.click(panel.querySelector('[data-hue="address"]'));await app.click(panel.querySelector('[data-hue="go"]'));
  assert.match(panel.textContent,/Another Hue bridge has connected lamps\. Remove them first\./);
  assert.deepEqual(app.requests.hue.filter(r=>r.url==='/api/hue-bridge/pair').map(r=>r.body.ip),['192.168.10.7','192.168.10.9']);
  await app.click(panel.querySelector('[data-hue="close"]'));
@@ -5143,6 +5145,8 @@ test('the Sync Box step adds a display, saves it and puts the box in the room fi
  state.card.skipped=['hue','lamps','home','app'];const app=await start(),card=app.$('#setup');
  assert.equal(setupTitle(app),'Connect the Sync Box');assert.deepEqual(order,[],'looking for it changes nothing');
  await app.click(card.querySelector('[data-box-ip]'));
+ assert.deepEqual(order,[]);assert.match(card.textContent,/go to the Sync Box and hold its button/);
+ await app.click(card.querySelector('[data-box="go"]'));
  assert.deepEqual(order,['sync-box',true]);
  assert.ok(app.stage.querySelector('[data-select="box"]'),'the box is drawn in the room');
  assert.match(card.textContent,/Hold the button on the Sync Box/);assert.equal(app.$('#box-card').hidden,true);

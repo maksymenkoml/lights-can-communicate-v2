@@ -404,7 +404,7 @@ Sync Box".
 Without a box the block offers Connect Sync Box and opens two steps inside it:
 1 Choose your Sync Box (the boxes that answer an mDNS query for `_huesync._tcp`,
 or an IP address; a container without host networking cannot receive multicast)
-and 2 Hold the button on the box (a 30-second countdown while the server asks the
+and 2 Hold the button on the box (a 60-second countdown while the server asks the
 box for a registration once a second; the owner holds the button until the box's
 light blinks green). Errors appear at their step. Forget Sync Box asks first and
 removes the registration on the box when it answers.
@@ -483,7 +483,7 @@ server only, never returned or logged. Routes (local origin only):
 The second row is **Hue bridge**, the owner's physical bridge, which Light Studio pairs
 with to control the Hue lamps. **Connect** takes the whole card: it lists the bridges on
 the network, and **Another address** takes an IP address; then the owner presses the
-button on the bridge within 30 s. **Change** pairs another bridge or a new address. One
+button on the bridge within 60 s, which start after the owner confirms. **Change** pairs another bridge or a new address. One
 from the service configuration is only shown.
 
 The last row is **Apple Home**, with its state on the right (Added, Through Homebridge,

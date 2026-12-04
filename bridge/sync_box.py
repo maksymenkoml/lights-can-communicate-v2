@@ -21,7 +21,7 @@ from pathlib import Path
 
 APP_NAME = "lightscan"
 INSTANCE_NAME = "Light Studio"
-PAIR_SECONDS = 30
+PAIR_SECONDS = 60
 # The box answers a registration with this code until its button is held.
 BUTTON_NOT_PRESSED = 16
 SERVICE = "_huesync._tcp.local"

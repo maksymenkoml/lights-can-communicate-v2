@@ -594,7 +594,7 @@ See `evidence/native-hue-profile.json` for tests, live frame samples and limits.
 
 The Lamps panel has a Hue bridge section. Connect looks for bridges on the LAN
 (mDNS `_hue._tcp`) or takes a typed private IPv4 address, and Light Studio then
-asks the owner to press the bridge's link button within 30 seconds. Every
+asks the owner to press the bridge's link button within 60 seconds. Every
 request verifies the bridge certificate against the Signify root CA, and the
 bridge must name the same bridge ID in its answer as in its certificate.
 

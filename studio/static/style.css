@@ -617,7 +617,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup-window{display:flex;flex-direction:column;width:400px;min-height:392px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
 .setup header{display:flex;align-items:center;gap:4px;min-height:28px;margin-bottom:14px;color:var(--muted);font-size:var(--fs-small)}
 .setup header .icon-btn{margin-left:-8px}
-.setup h2{flex:1;margin:0;color:var(--text);font-size:var(--fs-title);font-weight:600;outline:none}
+.setup h2{flex:1;margin:0;color:var(--text);font-size:var(--fs-title);font-weight:600}
+.setup h2:focus-visible{outline:none}
 .setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
 .setup-body>.note,.setup-body>.find-list,.setup-body>.find-address,.setup-body>.setup-lamps,.setup-list,.setup-pick{width:100%}
 .setup footer{display:flex;align-items:center;justify-content:flex-end;padding-top:16px}
@@ -663,6 +664,8 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .find-list .card-row svg:last-child path,.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
 .find-address{display:flex;gap:6px}
 .find-list+.btn.quiet{margin:-6px 0 0 -11px}
+.find-ask{margin:0;line-height:1.45}
+.find-ask+.btn{justify-self:center}
 .find-press{display:flex;align-items:center;gap:14px;width:100%}
 .find-press p{flex:1;margin:0;line-height:1.45}
 .find-press .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
