@@ -391,10 +391,10 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 #object-menu .card-switch:disabled{opacity:.6;cursor:default}
 #object-menu .card-list,#box-card .card-list{display:grid;padding:4px 6px;border-top:1px solid var(--line)}
 #object-menu .card-list.card-end,#box-card .card-list.card-end{padding-bottom:6px}
-#object-menu .card-row,#box-card .card-row,#bridge-card .card-row{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
+#object-menu .card-row,#box-card .card-row{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
 #object-menu .card-row svg,#box-card .card-row svg{width:15px;height:15px;flex:none;color:var(--muted)}
-#object-menu .card-row span,#box-card .card-row span,#bridge-card .card-row span{flex:1}
-#object-menu .card-row em,#box-card .card-row em,#bridge-card .card-row em{font-style:normal;font-size:var(--fs-ui);color:var(--muted);font-variant-numeric:tabular-nums}
+#object-menu .card-row span,#box-card .card-row span{flex:1}
+#object-menu .card-row em,#box-card .card-row em{font-style:normal;font-size:var(--fs-ui);color:var(--muted);font-variant-numeric:tabular-nums}
 #object-menu .card-row:hover:not(:disabled),#box-card .card-row:hover{background:var(--soft)}
 #object-menu .card-row:hover:not(:disabled) svg:first-child,#box-card .card-row:hover svg:first-child{color:var(--accent)}
 #object-menu .card-row:disabled{opacity:.45;cursor:default}
@@ -553,14 +553,13 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .bridge-card .note{padding:2px 14px 6px 40px}
 .bridge-end{display:flex;align-items:center;gap:4px}
 .bridge-end .quiet{margin-right:-10px}
-.bridge-card .card-list{padding:0 6px 6px 32px}
-.bridge-card .hue-address{display:flex;align-items:center;gap:6px;padding:2px 14px 8px 40px}
-.bridge-row.hue-pairing{grid-template-columns:44px 1fr auto;padding-block:8px}
-.bridge-card .hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
 .bridge-card .ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 14px 8px 40px}
-.bridge-card .ah-setup{display:flex;align-items:center;gap:12px;padding:2px 14px 10px 40px}
-.bridge-card .ah-setup>div{display:grid;gap:2px;padding:0}
-.bridge-card .ah-setup .bridge-hint{padding:0}
+.bridge-card .card-back{display:flex;align-items:center;gap:6px;padding:8px 14px 8px 6px;border-bottom:1px solid var(--line)}
+.bridge-card .card-back b{font-weight:600}
+.bridge-view{display:grid;justify-items:start;gap:10px;padding:14px}
+.bridge-view>.find-list,.bridge-view>.find-address{width:100%}
+.bridge-card .bridge-view .note{padding:0}
+.bridge-card .ah-setup{display:flex;align-items:center;gap:12px}
 @media(max-width:850px){.bridge-control{right:116px}}
 @media(max-width:550px){
  .bridge-control{right:88px;bottom:20px}
@@ -612,32 +611,46 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .rc-hint{margin:8px 2px 0;font-size:var(--fs-small);color:var(--muted)}
 #object-menu .card-refusal{padding:2px 14px 10px}
 
-/* The setup steps of a fresh install: under the room button, out of the way of any open card. */
-.setup{position:absolute;top:92px;right:30px;z-index:5;width:300px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui)}
-.setup[hidden],.app.placing .setup,.app.room-pending .setup,.app:has(#object-menu:not([hidden])) .setup,.setup:not([hidden])~.empty-room{display:none}
-.setup header{display:flex;align-items:baseline;gap:8px;padding:13px 14px 9px}
-.setup h2{flex:1;margin:0;font-size:var(--fs-title);font-weight:600}
-.setup header span,.setup em{color:var(--muted);font-size:var(--fs-small);font-style:normal}
-.setup ol{list-style:none;margin:0;padding:0 6px 8px}
-.setup-row{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;width:100%;min-height:38px;padding:4px 8px;border-radius:var(--r-ctl);text-align:left;font-size:var(--fs-ui)}
-button.setup-row:hover{background:var(--soft)}
-.setup i{display:grid;place-items:center;width:22px;height:22px;border:1px solid var(--line);border-radius:50%;color:var(--muted);font-size:var(--fs-small);font-style:normal;font-weight:600}
+/* The first setup: one window over the room, the same size at every step. */
+.setup{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px;background:color-mix(in srgb,var(--canvas) 55%,transparent);color:var(--text);font-size:var(--fs-ui)}
+.setup[hidden],.setup:not([hidden])~.empty-room{display:none}
+.setup-window{display:flex;flex-direction:column;width:400px;min-height:392px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
+.setup header{display:flex;align-items:center;justify-content:space-between;min-height:28px;margin-left:-8px;color:var(--muted);font-size:var(--fs-small)}
+.setup h2{margin:6px 0 14px;font-size:var(--fs-title);font-weight:600;outline:none}
+.setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
+.setup-body>.note,.setup-body>.find-list,.setup-body>.find-address,.setup-body>.setup-lamps,.setup-list,.setup-pick{width:100%}
+.setup footer{display:flex;justify-content:flex-end;padding-top:16px}
+.setup .note{font-size:var(--fs-ui)}
+.setup i{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid var(--line);border-radius:5px;font-style:normal}
 .setup i svg{width:13px;height:13px}
-.setup b{font-weight:500}
-.setup .todo b{color:var(--muted)}
-.setup .now b{font-weight:600}
-.setup .now i{border-color:var(--accent);background:var(--accent);color:#fff}
-.setup .done i{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface));color:var(--ok)}
-.setup [role=checkbox] i{border-radius:5px}
-.setup [aria-checked=true] i{border-color:var(--accent);background:var(--accent);color:#fff}
-.setup-next{display:flex;justify-content:flex-end;padding:0 14px 14px}
-.setup .icon-btn{align-self:center;margin:-4px 0 -4px -8px}
-.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
-.setup-more{display:grid;gap:10px;padding:0 8px 10px 40px}
-.setup header+.setup-more{padding:0 14px 14px}
-.setup-more p{margin:0;color:var(--muted);font-size:var(--fs-small);line-height:1.4}
-.setup-more div{display:flex;gap:4px}
-@media(max-width:720px){
- .setup{top:100px;right:12px;left:12px;width:auto}
- .setup li:not(.now,.ask),.app:has(#lamp-panel:not([hidden]),#bridge-card:not([hidden]),#sync-box.open) .setup{display:none}
-}
+.setup-pick{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:-8px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--fs-ui);font-weight:500;text-align:left}
+.setup-pick:hover{border-color:var(--accent)}
+.setup-pick[aria-checked=true]{border-color:var(--accent);background:var(--soft)}
+.setup-pick[aria-checked=true] i{border-color:var(--accent);background:var(--accent);color:#fff}
+.setup-lamps{max-height:min(252px,40dvh);margin:0 -10px;overflow:auto}
+.setup-body>.setup-lamps{width:calc(100% + 20px)}
+.setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
+.setup .lp-status svg{width:15px;height:15px}
+.setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}
+.setup .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.setup-list{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.setup-list li{display:flex;align-items:center;gap:12px;font-weight:500}
+.setup-list i{border-radius:50%}
+.setup-list .ok i{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface));color:var(--ok)}
+.setup-list em{margin-left:auto;color:var(--muted);font-style:normal;font-weight:400}
+.setup .ah-setup{display:flex;align-items:center;gap:20px}
+.setup .ah-qr{width:168px;height:168px}
+.setup .ah-code{display:block;margin-bottom:4px}
+/* Choosing a device on the network, in the first setup and in the Bridge card. */
+.find-list{display:grid;gap:6px}
+.find-list .card-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
+.find-list .card-row:hover{border-color:var(--accent);background:var(--soft)}
+.find-list .card-row svg{width:16px;height:16px;flex:none;color:var(--muted)}
+.find-list .card-row span{flex:1}
+.find-list .card-row em{color:var(--muted);font-style:normal}
+.find-list .card-row svg:last-child path,.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+.find-address{display:flex;gap:6px}
+.find-list+.btn.quiet{margin:-6px 0 0 -11px}
+.find-press{display:flex;align-items:center;gap:16px}
+.find-press p{margin:0;line-height:1.45}
+.find-press .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}

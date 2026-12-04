@@ -599,12 +599,12 @@ test('the Bridge card pairs the Hue bridge after its button is pressed, without 
  const panel=app.$('#bridge-card');
  assert.match(panel.textContent,/Hue bridgeConnect/);
  await app.click(panel.querySelector('[data-hue="find"]'));
- assert.match(panel.textContent,/CancelHue <Bridge>192\.168\.10\.5Another address/);
+ assert.match(panel.textContent,/^Hue bridgeHue <Bridge>192\.168\.10\.5Another address/);
  assert.equal(panel.querySelector('[data-hue-input]'),null,'no address field beside a found bridge');
  await app.click(panel.querySelector('[data-hue="type"]'));
  assert.equal(app.document.activeElement,panel.querySelector('[data-hue-input]'));
  await app.click(panel.querySelector('[data-hue-ip="192.168.10.5"]'));
- assert.match(panel.textContent,/30Press the button on the bridge/);
+ assert.match(panel.textContent,/30Press the round button on the Hue bridge/);
  await app.advance(1000);await app.advance(1000);
  assert.match(panel.textContent,/Hue bridgeConnectedChange/);
  await app.click(panel.querySelector('[data-hue="find"]'));
@@ -2614,7 +2614,7 @@ test('a click outside the Sync Box connect card keeps it open; Cancel closes it'
 test('every text button, icon button, confirmation and field comes from the shared controls',()=>{
  // Rows, segments, switches and cards are their own components; any other button goes
  // through btn() or iconBtn(), so a new Cancel cannot get a style of its own again.
- const own=new Set(['btn','icon-btn','card-row','lp-row','lp-tile','card-switch','box-action','rc-pick','rc-card','setup-row']);
+ const own=new Set(['btn','icon-btn','card-row','lp-row','lp-tile','card-switch','box-action','rc-pick','rc-card','setup-pick']);
  const raw=[...code.matchAll(/<button[^>]*/g)].map(m=>m[0]).filter(b=>!/data-menu="'\+prefix/.test(b)&&!b.startsWith("<button ','"));
  for(const b of raw)assert.ok(own.has((/class="([a-z-]+)/.exec(b)||[])[1]),'a button outside the shared controls: '+b.slice(0,80));
  assert.deepEqual([...code.matchAll(/<input(?![^>]*type="(?:range|file)")[^>]*/g)].map(m=>m[0]).filter(i=>!/class="field/.test(i)&&!/class="card-name"/.test(i)&&!/class="dim-input"/.test(i)),[],'text fields use field()');
@@ -5062,67 +5062,92 @@ function freshInstall(options={}){
   bridge:()=>({name:'Bridge',ip:'192.168.1.40',now:1000,pairing_until:null}),
   setup:body=>{if(body){state.saved.push(body);if(body.closed)state.card={open:false};else Object.assign(state.card,body)}return state.card},...options})};
 }
-const setupNow=app=>app.$('#setup .now b')?.textContent;
+const setupTitle=app=>app.$('#setup-title')?.textContent;
+const setupAction=(app,id)=>app.click(app.$('#setup [data-setup="'+id+'"]'));
 
-test('the setup card leads a fresh install through the steps and closes for good',async()=>{
+test('the setup window leads a fresh install through the steps and closes for good',async()=>{
  const {state,start}=freshInstall(),app=await start(),card=app.$('#setup');
- assert.equal(card.hidden,false);assert.match(card.textContent,/Get started0 of 5/);assert.equal(setupNow(app),'Hue bridge');
- await app.click(card.querySelector('[data-setup="go"]'));
- assert.match(app.$('#bridge-card').textContent,/None found on this network/);
- await app.click(card.querySelector('[data-setup="skip"]'));
- assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupNow(app),'Lamps');
- // A step that is done elsewhere marks itself; a skipped or later one can be chosen.
+ assert.equal(card.hidden,false);assert.equal(app.$('#bridge').inert,true,'the rest of the page waits');
+ assert.equal(setupTitle(app),'Connect the Hue bridge');assert.match(card.textContent,/1 of 5/);
+ assert.match(card.textContent,/None found on this network/,'the search starts by itself, in the window');
+ assert.equal(app.$('#bridge-card').hidden,true);
+ await setupAction(app,'skip');
+ assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupTitle(app),'Add your lamps');
+ // Back leads to the step that was left; one that is done elsewhere moves on by itself.
+ await setupAction(app,'back');
+ assert.equal(setupTitle(app),'Connect the Hue bridge');assert.deepEqual(state.saved.at(-1),{skipped:[]});
+ state.hue={state:'paired',name:'Hue',ip:'192.168.1.20'};await app.advance(3000);
+ assert.equal(setupTitle(app),'Add your lamps');
+ await setupAction(app,'skip');assert.equal(setupTitle(app),'Add this bridge to the Hue app');
+ assert.match(card.textContent,/choose Bridge \(192\.168\.1\.40\)/);
+ await app.click(card.querySelector('[data-bridge="press"]'));
+ assert.equal(app.requests.bridge.at(-1).url,'/api/bridge/pairing');
+ state.card.app=true;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box');
+ await setupAction(app,'skip');assert.match(card.querySelector('.ah-code').textContent,/000-00-000/);
  state.home={state:'added'};await app.advance(3000);
- assert.match(card.textContent,/Apple HomeAdded/);
- await app.click(card.querySelector('[data-setup="hue"]'));
- assert.equal(setupNow(app),'Hue bridge');assert.deepEqual(state.saved.at(-1),{skipped:[]});
- state.hue={state:'paired',name:'Hue',ip:'192.168.1.20'};state.card.app=true;await app.advance(3000);
- assert.match(card.textContent,/3 of 5/);assert.equal(setupNow(app),'Lamps');
- await app.click(card.querySelector('[data-setup="skip"]'));assert.equal(setupNow(app),'Sync Box');
- await app.click(card.querySelector('[data-setup="skip"]'));
- assert.match(card.textContent,/Ready3 of 5 connected/);
- await app.click(card.querySelector('[data-setup="close"]'));
- assert.deepEqual(state.saved.at(-1),{closed:true});assert.equal(card.hidden,true);
+ assert.equal(setupTitle(app),'Ready');assert.match(card.textContent,/Hue bridgeConnectedLampsSkippedHue appLinkedSync BoxSkippedApple HomeAdded/);
+ await setupAction(app,'close');
+ assert.deepEqual(state.saved.at(-1),{closed:true});assert.equal(card.hidden,true);assert.equal(app.$('#bridge').inert,false);
  await app.advance(10000);assert.equal(card.hidden,true);
 });
 
-test('the setup card asks what the owner has and shows only the steps for that',async()=>{
+test('the setup window asks what the owner has and shows only the steps for that',async()=>{
  const {state,start}=freshInstall();state.card.have=null;
- const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('b').map(n=>n.textContent);
- const pick=id=>app.click(card.querySelector('[data-setup-have="'+id+'"]')),next=()=>app.click(card.querySelector('[data-setup="have"]'));
- assert.match(card.textContent,/What do you have\?/);assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps']);
+ const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('[data-setup-have]').map(n=>n.textContent);
+ const pick=id=>app.click(card.querySelector('[data-setup-have="'+id+'"]'));
+ assert.equal(setupTitle(app),'What do you have?');assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps']);
  await pick('govee');assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps','Apple Home'],'it is for Govee lamps');
  await pick('home');await app.advance(3000);
  assert.equal(card.querySelectorAll('[aria-checked="true"]').length,2,'a poll keeps the choice');
- await next();
- assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.deepEqual(names(),['Lamps','Apple Home']);
- assert.match(card.textContent,/LAN Control/);
+ await setupAction(app,'have');
+ assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.equal(setupTitle(app),'Add your lamps');
+ assert.match(card.textContent,/1 of 2.*LAN Control/);
  // The answers can be changed.
- await app.click(card.querySelector('[data-setup="back"]'));
- await pick('govee');await pick('hue');await next();
+ await setupAction(app,'back');
+ await pick('govee');await pick('hue');await setupAction(app,'have');
  assert.deepEqual(state.saved.at(-1),{have:['hue']},'Apple Home goes with the Govee lamps');
- assert.deepEqual(names(),['Hue bridge','Lamps','Hue app']);assert.equal(setupNow(app),'Hue bridge');
- await app.click(card.querySelector('[data-setup="skip"]'));assert.doesNotMatch(card.textContent,/LAN Control/);
+ assert.match(card.textContent,/1 of 3Connect the Hue bridge/);
+ await setupAction(app,'skip');assert.doesNotMatch(card.textContent,/LAN Control/);
+});
+
+test('the setup window places the chosen lamps and connects them one after another',async()=>{
+ const id=c=>'device-'+c.repeat(32),sent=[],on=[];let busy=false;
+ const {state,start}=freshInstall({discovery:{connected:true,providers:{},devices:[discovered({id:id('a'),name:'A'}),discovered({id:id('b'),name:'B'})]},
+  live:()=>liveOk({lights:on.map(id=>({id,provider:'govee'}))}),
+  lights:(url,body)=>{sent.push(body.id);return busy?{status:409,body:{accepted:false,reason:'restarting'}}:{status:200,body:{accepted:true}}}});
+ state.card.have=['govee'];
+ const app=await start(),card=app.$('#setup'),add=()=>app.click(card.querySelector('[data-setup-lamp]'));
+ assert.match(card.textContent,/AH6076Add/);
+ await add();await add();await app.advance(500);
+ assert.deepEqual(sent,[id('a')],'the core restarts for each lamp');
+ const places=json(app,'lamps.map(l=>l.x)');assert.equal(new Set(places).size,2,'each has its own place');
+ assert.equal(app.run('menuOpen'),false,'no card opens behind the window');
+ // The core may still be restarting when it lists the first lamp: the next one waits.
+ busy=true;on.push(id('a'));await app.advance(500);assert.deepEqual(sent,[id('a'),id('b')]);
+ busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('b'),id('b')]);
+ on.push(id('b'));await app.advance(500);
+ assert.equal(card.querySelectorAll('.lp-status.ok').length,2);
+ await setupAction(app,'skip');assert.match(card.textContent,/Ready.*Lamps2 added/);
 });
 
 test('the Sync Box step adds a display, saves it and puts the box in the room first',async()=>{
- const order=[],{state,start}=freshInstall({roomPost:(action,body,server)=>{order.push(action,!!server.layout?.screen);server.index.sync=body.room}});
+ const order=[],{state,start}=freshInstall({roomPost:(action,body,server)=>{order.push(action,!!server.layout?.screen);server.index.sync=body.room},
+  syncBox:url=>{if(url.endsWith('/find'))return {boxes:[{name:'Sync Box',ip:'192.168.1.30'}]};if(url.endsWith('/pair'))state.box={state:'connecting',name:'Sync Box',ip:'192.168.1.30',remaining:30};return state.box}});
  state.card.skipped=['hue','lamps','home','app'];const app=await start(),card=app.$('#setup');
- assert.equal(setupNow(app),'Sync Box');
- await app.click(card.querySelector('[data-setup="go"]'));
+ assert.equal(setupTitle(app),'Connect the Sync Box');assert.deepEqual(order,[],'looking for it changes nothing');
+ await app.click(card.querySelector('[data-box-ip]'));
  assert.deepEqual(order,['sync-box',true]);
  assert.ok(app.stage.querySelector('[data-select="box"]'),'the box is drawn in the room');
- assert.match(app.$('#box-card').textContent,/Choose your Sync Box/);
+ assert.match(card.textContent,/Hold the button on the Sync Box/);assert.equal(app.$('#box-card').hidden,true);
  // Connected to Light Studio, the box still has to pair with our bridge.
  state.box={state:'ready',name:'Sync Box',ip:'192.168.1.30',syncing:false};await app.advance(6000);
- assert.equal(card.querySelector('[data-setup="go"]').textContent,'Link');
- await app.click(card.querySelector('[data-setup="go"]'));assert.equal(app.$('#bridge-card').hidden,false);
- state.card.box=true;await app.advance(3000);assert.match(card.textContent,/Ready/);
+ assert.equal(setupTitle(app),'Link the Sync Box');assert.ok(card.querySelector('[data-bridge="press"]'));
+ state.card.box=true;await app.advance(3000);assert.equal(setupTitle(app),'Ready');
 });
 
-test('the setup card leaves Apple Home out without HomeKit power, and stays away when closed',async()=>{
+test('the setup window leaves Apple Home out without HomeKit power, and stays away when closed',async()=>{
  const off=freshInstall();off.state.home={state:'off'};
- assert.match((await off.start()).$('#setup').textContent,/0 of 4/);
+ assert.match((await off.start()).$('#setup').textContent,/1 of 4/);
  const closed=freshInstall();closed.state.card={open:false};
  assert.equal((await closed.start()).$('#setup').hidden,true);
  assert.equal((await harness()).$('#setup').hidden,true);

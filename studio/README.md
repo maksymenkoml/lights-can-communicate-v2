@@ -45,14 +45,15 @@ files and credentials are never served. The page makes no external requests.
 
 ## First setup
 
-A fresh install (no saved layout and no connected lamp) shows the **Get started** card
-under the room button. It first asks **What do you have?** (Philips Hue lamps, Hue Sync
-Box, Govee lamps and, with Govee lamps, Apple Home) and then shows only the steps for
-that, in this order: Hue bridge, Lamps, Hue app (for an owner of Hue lamps or a Sync
-Box), Sync Box, Apple Home. The back arrow changes the answers. Each step opens the panel
-that does the job and marks itself finished from the real state; **Skip** leaves it.
-Apple Home is not a step without HomeKit power. `setup.json` in the state folder keeps
-the answers, the skipped steps and whether the owner closed the card
+A fresh install (no saved layout and no connected lamp) opens one window over the room.
+It asks **What do you have?** (Philips Hue lamps, Hue Sync Box, Govee lamps and, with
+Govee lamps, Apple Home) and then connects that, one step at a time: Hue bridge, Lamps,
+Hue app (for an owner of Hue lamps or a Sync Box), Sync Box, Apple Home. Every step
+happens in the window; the rest of the page waits. An added lamp gets a free place along
+the wall and is connected at once, one lamp after another, because the core restarts for
+each. A step moves on by itself from the real state; **Skip** leaves it and the back
+arrow returns to it. Apple Home is not a step without HomeKit power. `setup.json` in the
+state folder keeps the answers, the skipped steps and whether the owner closed the window
 (`bridge/first_run.py`).
 
 - `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
@@ -479,14 +480,14 @@ server only, never returned or logged. Routes (local origin only):
 | `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
 The second row is **Hue bridge**, the owner's physical bridge, which Light Studio pairs
-with to control the Hue lamps: **Connect** lists the bridges on the network, and **Another
-address** takes an IP address, then the owner presses the button on the bridge within 30 s. **Change** pairs
-another bridge or a new address. One from the service configuration is only shown.
+with to control the Hue lamps. **Connect** takes the whole card: it lists the bridges on
+the network, and **Another address** takes an IP address; then the owner presses the
+button on the bridge within 30 s. **Change** pairs another bridge or a new address. One
+from the service configuration is only shown.
 
 The last row is **Apple Home**, with its state on the right (Added, Through Homebridge,
-Moving, Off, Not running), or **Show code** while the lamps are not added: it opens the
-setup code (QR and digits) under the row. Connecting the Hue bridge closes what is under
-this row, so one row is open at a time. Added is only that status. In the other
+Moving, Off, Not running), or **Show code** while the lamps are not added: the
+setup code (QR and digits) then takes the whole card. Added is only that status. In the other
 states what the owner needs shows under the row: the move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
 needs the owner (any state but Added and Off), the Bridge button shows a small
 attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
