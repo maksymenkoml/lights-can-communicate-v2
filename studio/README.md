@@ -60,7 +60,8 @@ owner closed the window (`bridge/first_run.py`).
 - `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
   `home`; `null` before the owner answers), `skipped` (`hue`, `lamps`, `home`, `app`,
   `box`) and whether a Hue app (`app`) and a Sync Box (`box`) are paired with the virtual
-  bridge. The client names stay on the server.
+  bridge. Both are `null` while the bridge does not answer.
+  The client names stay on the server.
 - `POST /api/setup`: `{"have": [...]}`, `{"skipped": [...]}` or `{"closed": true}`.
 
 ## Depth

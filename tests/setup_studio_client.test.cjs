@@ -229,7 +229,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(url.startsWith('/api/bridge')){const body=options.body?JSON.parse(options.body):null;requests.bridge.push({url,body,at:now});if(!bridge)return response(404,{});const result=await bridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/hue-bridge')){const body=options.body?JSON.parse(options.body):null;requests.hue.push({url,body,at:now});if(!hueBridge)return response(404,{});const result=await hueBridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/homekit')){const type=options.headers?.['Content-Type'];const body=options.body===undefined?null:type==='application/json'?JSON.parse(options.body):options.body;requests.homekit.push({url,body,type,at:now});if(!appleHome)return response(404,{});const result=await appleHome(url,body,type);return result&&'status' in result?response(result.status,result.body):response(200,result)}
-   if(url==='/api/setup'){if(!setup)return response(404,{});return response(200,await setup(options.body?JSON.parse(options.body):null))}
+   if(url==='/api/setup'){if(!setup)return response(404,{});const result=await setup(options.body?JSON.parse(options.body):null);return 'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/lights/')){assert.ok(lights,'unexpected light change');const result=await lights(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url==='/api/names'){
     const post=options.method==='POST',{client,seq,...sent}=post?JSON.parse(options.body):{},body=post?sent:null;requests.names.push({method:post?'POST':'GET',body,at:now});if(post)requests.renameOrder.push({client,seq});
@@ -5111,6 +5111,9 @@ test('the setup window asks what the owner has and shows only the steps for that
  await setupAction(app,'have');
  assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.equal(setupTitle(app),'Add your lamps');
  assert.match(card.textContent,/1 of 2.*LAN Control/);
+ // Without lamps there is no step for them.
+ await setupAction(app,'back');await pick('govee');await pick('box');await setupAction(app,'have');
+ assert.match(card.textContent,/^Add this bridge to the Hue app1 of 2/);await setupAction(app,'back');await pick('box');await pick('govee');await setupAction(app,'have');
  // The answers can be changed.
  await setupAction(app,'back');
  await pick('govee');await pick('hue');await setupAction(app,'have');
@@ -5134,9 +5137,10 @@ test('the setup window places the chosen lamps and connects them one after anoth
  // The core may still be restarting when it lists the first lamp: the next one waits.
  busy=true;on.push(id('a'));await app.advance(500);assert.deepEqual(sent,[id('a'),id('b')]);
  busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('b'),id('b')]);
+ assert.equal(card.querySelectorAll('.lp-status.ok').length,1);
+ await setupAction(app,'skip');assert.match(card.textContent,/Ready.*LampsConnecting 1…/,'a lamp counts once the core has it');
  on.push(id('b'));await app.advance(500);
- assert.equal(card.querySelectorAll('.lp-status.ok').length,2);
- await setupAction(app,'skip');assert.match(card.textContent,/Ready.*Lamps2 added/);assert.doesNotMatch(card.textContent,/Drag/);
+ assert.match(card.textContent,/Ready.*Lamps2 added/);assert.doesNotMatch(card.textContent,/Drag/);
  const hint=app.$('#placement-hint');assert.equal(hint.hidden,true);
  await setupAction(app,'close');assert.match(hint.textContent,/^Drag each lamp/);assert.equal(hint.hidden,false);
  app.dispatch(app.stage,'pointerdown',{clientX:20,clientY:20});assert.equal(hint.hidden,true);
@@ -5157,6 +5161,21 @@ test('the Sync Box step adds a display, saves it and puts the box in the room fi
  state.box={state:'ready',name:'Sync Box',ip:'192.168.1.30',syncing:false};await app.advance(6000);
  assert.equal(setupTitle(app),'Link the Sync Box');assert.ok(card.querySelector('[data-bridge="press"]'));
  state.card.box=true;await app.advance(3000);assert.equal(setupTitle(app),'Ready');
+});
+
+test('the setup window keeps the order of the choices, the last known links and a failed first read',async()=>{
+ const sent=[],release=[];let down=true;const {state,start}=freshInstall({setup:body=>{
+  if(down)return {status:503,body:{}};
+  if(!body)return state.card;
+  sent.push(body.skipped);return new Promise(done=>release.push(()=>{Object.assign(state.card,body);done({...state.card})}))}});
+ const app=await start(),card=app.$('#setup');
+ assert.equal(card.hidden,true);down=false;await app.advance(3000);assert.equal(card.hidden,false,'a failed first read is asked again');
+ await setupAction(app,'skip');await setupAction(app,'skip');
+ assert.deepEqual(sent,[['hue']],'the next save waits');assert.equal(setupTitle(app),'Add this bridge to the Hue app');
+ release.shift()();await app.advance(0);assert.deepEqual(sent,[['hue'],['hue','lamps']]);
+ release.shift()();await app.advance(0);
+ state.card.app=true;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box');
+ state.card.app=null;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box','a bridge that does not answer changes nothing');
 });
 
 test('the setup window leaves Apple Home out without HomeKit power, and stays away when closed',async()=>{

@@ -101,7 +101,7 @@ class FirstRunTests(unittest.TestCase):
         # The client names name the owner's devices: only the two answers leave the server.
         self.assertEqual(self.request("/api/setup", {"skipped": ["hue"]}), (200, card))
         self.gateway = None
-        self.assertEqual(self.request("/api/setup")[1], {**card, "app": False, "box": False})
+        self.assertEqual(self.request("/api/setup")[1], {**card, "app": None, "box": None})
         for bad in ({}, [], {"skipped": ["tv"]}, {"skipped": [[]]}, {"have": ["tv"]},
                     {"have": None}, {"have": [], "skipped": []}, {"closed": False},
                     {"closed": True, "skipped": []}):

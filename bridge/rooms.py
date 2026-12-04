@@ -42,11 +42,8 @@ MAX_ROOMS = 10
 # Before the first write: the single layout is the first room, with Sync.
 SINGLE = {"version": ROOMS_VERSION, "rooms": [FIRST_ROOM], "lights": {}, "sync": FIRST_ROOM,
           "default": FIRST_ROOM}
-# Nothing is saved yet.
-FRESH = {**SINGLE, "sync": None}
-# A corrupt index without a good one: no permission to drive Sync.
-UNREADABLE = {"version": ROOMS_VERSION, "rooms": [FIRST_ROOM], "lights": {}, "sync": None,
-              "default": FIRST_ROOM}
+# Nothing is saved yet, or a corrupt index without a good one: no permission to drive Sync.
+NO_SYNC = {**SINGLE, "sync": None}
 ROOM_ID = re.compile(r"room-[0-9a-f]{8}")
 DEVICE_ID = re.compile(r"device-[a-f0-9]{32}")
 MAX_ROWS = 12
@@ -212,7 +209,7 @@ class Rooms:
                 stat = self.index_path.stat()
             except FileNotFoundError:
                 self.signature, self.data = None, None
-                return SINGLE if (self.state_dir / LEGACY_LAYOUT).exists() else FRESH
+                return SINGLE if (self.state_dir / LEGACY_LAYOUT).exists() else NO_SYNC
             except OSError:
                 stat = None
             if stat is not None:
@@ -224,7 +221,7 @@ class Rooms:
                     except (OSError, ValueError, TypeError):
                         pass
             if self.data is None:
-                return UNREADABLE
+                return NO_SYNC
             return self.data
 
     def materialized(self):
@@ -416,7 +413,7 @@ class Rooms:
         if legacy is not None:
             self._save(FIRST_ROOM, legacy)
         else:
-            self.write_index(FRESH)
+            self.write_index(NO_SYNC)
 
     def _layout_store(self, room):
         return LayoutStore(self.state_dir / LAYOUTS_DIR / (room + ".json"),

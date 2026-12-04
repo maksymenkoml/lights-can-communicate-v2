@@ -33,8 +33,8 @@ layout does not change.
 
 - It first asks **What do you have?**: Philips Hue lamps, Hue Sync Box, Govee lamps and,
   with Govee lamps, Apple Home (our HomeKit bridge has only those). Only the steps for the
-  chosen ones follow. Lamps is always a step; the Hue app is one for an owner of Hue lamps
-  or a Sync Box.
+  chosen ones follow. Lamps is a step for an owner of Hue or Govee lamps; the Hue app is one
+  for an owner of Hue lamps or a Sync Box.
 - It shows one step: its title, its number, what to do and **Skip**. The back arrow returns
   to the last unfinished step, or to the question. The rest of the page waits.
 - A step moves on by itself from the real state. Lamps moves on with **Continue**.
@@ -69,7 +69,8 @@ is where one looks for it.
   (no saved layout and no connected lamp), closed on any other. An existing owner never
   sees the window.
 - `GET /api/setup` returns `open`, `have`, `skipped` and two booleans: a Hue app and a Sync Box
-  are paired with our bridge. They come from the client names in the gateway's
+  are paired with our bridge, or `null` while the bridge does not answer. They come from the
+  client names in the gateway's
   `/probe/status` (`Hue#…`, `HueSyncBox#…`). The names stay on the server.
 - `POST /api/setup` saves the answers or the skipped steps, or closes the window, with the
   checks of the other writes.

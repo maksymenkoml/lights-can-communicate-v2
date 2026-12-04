@@ -3820,11 +3820,11 @@ async function moveLamp(l,target){
 // then connects that, one step at a time. Everything happens in the window. A step moves on
 // by itself from the real state; Skip and Continue leave it. The server keeps the answers.
 const SETUP_POLL_MS=3000;
-let setupHave=null,setupPressed=false,setupTimer=null,setupHtml='',setupChange=0;
+let setupHave=null,setupPressed=false,setupTimer=null,setupAsks=false,setupHtml='',setupChange=0,setupSaves=Promise.resolve();
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
  {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueAsk=hueError=''}},
- {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,said:()=>setupLamps().filter(l=>l.added).length+' added',body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
+ {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
  {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
  {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;boxAsk='';findBoxes()}},
  {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
@@ -3832,8 +3832,8 @@ const SETUP_STEPS=[
 const SETUP_DEVICES=[['hue','Philips Hue lamps'],['box','Hue Sync Box'],['govee','Govee lamps'],['home','Apple Home']];
 // Without HomeKit power there is nothing to add to Apple Home.
 const setupHomeKit=()=>!!appleHome&&appleHome.state!=='off';
-// The Hue app belongs to an owner of Hue devices; lamps are for everyone.
-const setupSteps=()=>SETUP_STEPS.filter(s=>s.id==='lamps'||(s.id==='app'?setup.have.includes('hue')||setup.have.includes('box'):setup.have.includes(s.id))&&(s.id!=='home'||setupHomeKit()));
+// The Hue app belongs to an owner of Hue devices, the lamps to an owner of Hue or Govee ones.
+const setupSteps=()=>SETUP_STEPS.filter(s=>({lamps:['hue','govee'],app:['hue','box']}[s.id]||[s.id]).some(d=>setup.have.includes(d))&&(s.id!=='home'||setupHomeKit()));
 const setupStep=()=>setupSteps().find(s=>!s.done()&&!setup.skipped.includes(s.id));
 // Pairing with our bridge from an app, which asks to press the button on the bridge. A press
 // for the step before does not count as one for this step.
@@ -3866,8 +3866,8 @@ function setupLamps(){
  return [...here,...found].map(l=>({...l,maker:lampMakers.get(l.id)??(goveeLight(l.id)?'govee':'hue')})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
 // The lamps by maker, so a missing one shows why: its bridge or its setting.
-function setupLampRows(){
- const lamps=setupLamps(),group=(maker,name,hint)=>{
+function setupLampRows(lamps){
+ const group=(maker,name,hint)=>{
   const rows=lamps.filter(l=>l.maker===maker);
   return rows.length||setup.have.includes(maker)?'<h3>'+name+'</h3>'+rows.map(setupLampRow).join('')+(setup.have.includes(maker)?hint(rows.length):''):'';
  };
@@ -3888,19 +3888,29 @@ function addSetupLamp(id){
  placeDevice({...e,form},{x,h:form==='table'?surfaceNear(x,DEPTH_DEFAULTS.free,0):form==='floor'?0:STEP},true);
 }
 async function refreshSetup(){
- clearTimeout(setupTimer);const change=setupChange,r=await hueCall('/api/setup');
+ clearTimeout(setupTimer);await setupSaves;const change=setupChange,r=await hueCall('/api/setup');
  // The first step depends on what is connected already.
  if(r.status===200&&r.body.open===true)await Promise.all([refreshHueBridge(),refreshAppleHome()]);
- if(r.status===200&&change===setupChange)setup=r.body.open===true?r.body:null;
- if(setup&&!document.hidden)setupTimer=setTimeout(refreshSetup,SETUP_POLL_MS);
+ takeSetup(r,change);
+ // A failed read is asked again, also the first one.
+ setupAsks=!!setup||![200,404].includes(r.status);
+ clearTimeout(setupTimer);if(setupAsks&&!document.hidden)setupTimer=setTimeout(refreshSetup,SETUP_POLL_MS);
  paintSetup();
 }
-async function saveSetup(body){
+// An answer older than the last choice changes nothing. While the bridge does not answer, the
+// server does not know whether the Hue app and the Sync Box are linked: the last answer stays.
+function takeSetup(r,change){
+ if(r.status!==200||change!==setupChange)return;
+ const known=setup||{};setup=r.body.open===true?{...r.body,app:r.body.app??known.app,box:r.body.box??known.box}:null;
+}
+// Each save holds the whole list, so the saves go out one after another.
+function saveSetup(body){
  const change=++setupChange;Object.assign(setup,body);paintSetup();
- const r=await hueCall('/api/setup',body);
- if(r.status===200&&change===setupChange)setup=r.body.open===true?r.body:null;
- else if(r.status!==200)tell('Light Studio server is unavailable');
- paintSetup();
+ return setupSaves=setupSaves.then(async()=>{
+  const r=await hueCall('/api/setup',body);takeSetup(r,change);
+  if(r.status!==200)tell('Light Studio server is unavailable');
+  paintSetup();
+ });
 }
 function enterSetup(step){
  const id=step?.id??null;if(id===setupShown)return;
@@ -3941,12 +3951,17 @@ function setupQuestion(){
  return setupPage('','What do you have?','',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
 }
 function setupStepHtml(now){
- const steps=setupSteps(),next=now.id==='lamps'&&setupLamps().some(l=>l.added);
- return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),(now.waits?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
+ const steps=setupSteps(),lamps=now.id==='lamps'?setupLamps():[],next=lamps.some(l=>l.added);
+ return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(lamps),(now.waits?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
 }
 function setupReady(){
- const rows=setupSteps().map(s=>{const ok=s.done()||s.id==='lamps'&&setupLamps().some(l=>l.added);return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok?s.said():'Skipped')+'</em></li>'}).join('');
- return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(rows.includes('Skipped')?'<p class="note">You can connect the rest later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
+ // A lamp counts once the core has it; one that is still connecting may fail.
+ const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
+ const rows=setupSteps().map(s=>{
+  const ok=s.id==='lamps'?added>0&&!waiting:s.done(),said=s.id==='lamps'?(waiting?'Connecting '+waiting+'…':added+' added'):ok&&s.said();
+  return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok||s.id==='lamps'&&waiting?said:'Skipped')+'</em></li>';
+ }).join('');
+ return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(!rows||rows.includes('Skipped')?'<p class="note">You can connect more later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
 }
 // Once the window is gone, the room says what to do with the new lamps, until the next press.
 function setupArrange(){
@@ -3976,7 +3991,7 @@ $('#setup').addEventListener('click',e=>{
   else{setupHave=setup.have;paintSetup()}
  }
 });
-document.addEventListener('visibilitychange',()=>{if(setup&&!document.hidden)refreshSetup()});
+document.addEventListener('visibilitychange',()=>{if(setupAsks&&!document.hidden)refreshSetup()});
 
 // ----------------------------------------------------------------- start --
 $('#room-switch').addEventListener('click',e=>{e.stopPropagation();roomsOpen?closeRooms():openRooms()});

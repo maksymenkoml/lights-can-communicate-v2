@@ -585,7 +585,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
     def first_run_status():
         """The setup card's state, with whether a Hue app and a Sync Box are paired with
-        the virtual bridge. The clients' names name the owner's devices and stay here."""
+        the virtual bridge (None while the bridge does not answer). The clients' names name
+        the owner's devices and stay here."""
         card = first_run.read() if first_run is not None else {"open": False}
         if not card["open"]:
             return {"open": False}
@@ -596,8 +597,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 error.close()
             data = None
         clients = data.get("clients") if isinstance(data, dict) else None
-        names = [name for name in clients if isinstance(name, str)] \
-            if isinstance(clients, list) else []
+        if not isinstance(clients, list):
+            return {**card, "app": None, "box": None}
+        names = [name for name in clients if isinstance(name, str)]
         return {**card,
                 "app": any(name.startswith("Hue#") for name in names),
                 "box": any(name.startswith("HueSyncBox#") for name in names)}
