@@ -6,7 +6,8 @@ one window: the card sent the eye to other panels.
 ## Intent
 
 A new owner opens Light Studio and sees an empty room. Everything needed to set it up
-exists, but in different panels and with no order. One window leads through it. The owner password (#53) is postponed and is not a step.
+exists, but in different panels and with no order. One window leads through it. The owner
+password (#53) is postponed and is not a step.
 
 ## A fresh install cannot save its room
 
@@ -47,6 +48,9 @@ layout does not change.
 | Hue app | what to do in the app, and the Link button | a Hue app is paired with our bridge |
 | Sync Box | the boxes on the network, its button, then the Link button | the box is connected to Light Studio and paired with our bridge |
 | Apple Home | the code to scan | Apple Home has the lamps |
+
+Before a button press on a device, the window says what to do there, and the owner confirms
+that they are going. Only then does the minute for it start.
 
 An added lamp gets a free place along the wall, and the owner drags it later. The core
 restarts for each new lamp, so they connect one after another.
