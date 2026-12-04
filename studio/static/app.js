@@ -3766,23 +3766,27 @@ async function moveLamp(l,target){
 }
 
 // ------------------------------------------------------------- first setup --
-// A fresh install shows a card with the setup steps until the owner closes it. Each step
+// A fresh install shows a card until the owner closes it. It asks what the owner has and
+// shows only the steps for that. Each step
 // opens the panel that does the job and marks itself finished from the real state. The
-// server keeps the skipped steps; style.css hides the card while something else is open.
+// server keeps the answers; style.css hides the card while something else is open.
 const SETUP_POLL_MS=3000;
-let setup=null,setupPicked=null,setupTimer=null,setupHtml='',setupChange=0;
+let setup=null,setupHave=null,setupPicked=null,setupTimer=null,setupHtml='',setupChange=0;
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
- {id:'hue',name:'Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',act:()=>'Connect',text:()=>'Only needed for Hue lamps.',
+ {id:'hue',name:'Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',act:()=>'Connect',text:()=>'Light Studio finds it on your network.',
   go(){openBridgeCard();if(hueBridge.state!=='pairing')findHueBridges()}},
- {id:'lamps',name:'Lamps',done:()=>enrolled.size>0,said:()=>enrolled.size+' connected',act:()=>'Add lamps',text:()=>'Choose a lamp, then click where it stands in the room.',go:openAdd},
+ {id:'lamps',name:'Lamps',done:()=>enrolled.size>0,said:()=>enrolled.size+' connected',act:()=>'Add lamps',text:()=>(setup.have.includes('govee')?'Turn on LAN Control for each Govee lamp in the Govee Home app. ':'')+'Choose a lamp, then click where it stands in the room.',go:openAdd},
  {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go(){openBridgeCard();showAppleHomeCode(true)}},
  {id:'app',name:'Hue app',done:()=>setup.app,said:()=>'Linked',act:()=>'Link',text:()=>'Add a bridge in the Hue app, then press Link button here.',go:openBridgeCard},
  {id:'box',name:'Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',act:()=>boxConnected()?'Link':'Connect',
   text:()=>boxConnected()?'Choose this bridge in the app of the Sync Box, then press Link button here.':'Lamps follow the picture on your screen.',
   go:()=>boxConnected()?openBridgeCard():setupBox()}];
+const SETUP_DEVICES=[['govee','Govee lamps',''],['hue','Philips Hue lamps','with a Hue Bridge'],['box','Hue Sync Box',''],['home','Apple Home','for Govee lamps']];
 // Without HomeKit power there is nothing to add to Apple Home.
-const setupSteps=()=>SETUP_STEPS.filter(s=>s.id!=='home'||appleHome&&appleHome.state!=='off');
+const setupHomeKit=()=>!!appleHome&&appleHome.state!=='off';
+// The Hue app belongs to an owner of Hue devices; lamps are for everyone.
+const setupSteps=()=>SETUP_STEPS.filter(s=>s.id==='lamps'||(s.id==='app'?setup.have.includes('hue')||setup.have.includes('box'):setup.have.includes(s.id))&&(s.id!=='home'||setupHomeKit()));
 function setupStep(){const left=setupSteps().filter(s=>!s.done());return left.find(s=>s.id===setupPicked)||left.find(s=>!setup.skipped.includes(s.id))}
 async function setupBox(){
  if(roomsInfo?.sync){await switchRoom(roomsInfo.sync);openBoxCard('connect');return}
@@ -3804,21 +3808,37 @@ async function saveSetup(body){
 }
 function paintSetup(){
  const el=$('#setup');el.hidden=!setup;if(!setup){el.innerHTML=setupHtml='';return}
+ if(!setup.have&&!setupHave)setupHave=[];
+ if(setupHave){showSetup(setupQuestion());return}
  const steps=setupSteps(),now=setupStep(),count=steps.filter(s=>s.done()).length+' of '+steps.length;
  const row=(s,i)=>{
   const done=s.done(),state=done?'done':s===now?'now':'todo',inner='<i>'+(done?boxSvg('check'):i+1)+'</i><b>'+s.name+'</b><em>'+(done?s.said():s!==now&&setup.skipped.includes(s.id)?'Skipped':'')+'</em>';
   return '<li class="'+state+'">'+(state==='todo'?'<button type="button" class="setup-row" data-setup="'+s.id+'">'+inner+'</button>':'<div class="setup-row"'+(s===now?' aria-current="step"':'')+'>'+inner+'</div>')
    +(s===now?'<div class="setup-more"><p>'+s.text()+'</p><div>'+btn(s.act(),{'data-setup':'go'},'primary sm')+btn('Skip',{'data-setup':'skip'},'sm quiet')+'</div></div>':'')+'</li>';
  };
- const html=now?'<header><h2>Get started</h2><span>'+count+'</span></header><ol>'+steps.map(row).join('')+'</ol>'
+ const html=now?'<header>'+iconBtn(iconSvg('back'),'Change what you have',{'data-setup':'back'})+'<h2>Get started</h2><span>'+count+'</span></header><ol>'+steps.map(row).join('')+'</ol>'
   :'<header><h2>Ready</h2><span>'+count+' connected</span></header><div class="setup-more"><p>Everything here stays in Objects and Bridge.</p><div>'+btn('Done',{'data-setup':'close'},'primary sm')+'</div></div>';
+ showSetup(html);
+}
+function setupQuestion(){
+ const row=([id,name,note])=>{
+  const on=setupHave.includes(id);
+  return '<li class="ask"><button type="button" class="setup-row" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i><b>'+name+'</b><em>'+note+'</em></button></li>';
+ };
+ return '<header><h2>What do you have?</h2></header><ol>'+SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join('')+'</ol><div class="setup-next">'+btn('Continue',{'data-setup':'have'},'primary sm')+'</div>';
+}
+function showSetup(html){
  if(html===setupHtml)return;
- const focused=el.contains(document.activeElement);setupHtml=html;el.innerHTML=html;
- if(focused)el.querySelector('.primary')?.focus({preventScroll:true});
+ const el=$('#setup'),active=el.contains(document.activeElement)?document.activeElement:null,have=active?.dataset.setupHave;setupHtml=html;el.innerHTML=html;
+ if(active)el.querySelector(have?'[data-setup-have="'+have+'"]':'.primary')?.focus({preventScroll:true});
 }
 $('#setup').addEventListener('click',e=>{
- const b=e.target.closest('[data-setup]');if(!b)return;e.stopPropagation();
- const id=b.dataset.setup,now=setupStep();
+ const b=e.target.closest('[data-setup],[data-setup-have]');if(!b)return;e.stopPropagation();
+ const id=b.dataset.setup,device=b.dataset.setupHave;
+ if(device){setupHave=setupHave.includes(device)?setupHave.filter(d=>d!==device):[...setupHave,device];paintSetup();return}
+ if(id==='back'){setupHave=setup.have;paintSetup();return}
+ if(id==='have'){const have=setup.have=setupHave;setupHave=null;paintSetup();saveSetup({have});return}
+ const now=setupStep();
  if(id==='close'){saveSetup({closed:true});return}
  if(id==='go'){now.go();return}
  const skipped=setup.skipped.filter(s=>s!==(id==='skip'?now.id:id));

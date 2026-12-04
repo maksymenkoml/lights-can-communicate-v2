@@ -30,6 +30,10 @@ layout does not change.
 
 ## The card
 
+- It first asks **What do you have?**: Govee lamps, Philips Hue lamps, Hue Sync Box, Apple
+  Home (owner, 2026-12-04). Only the steps for the chosen ones follow. Lamps is always a
+  step; the Hue app is one for an owner of Hue lamps or a Sync Box. A back arrow changes
+  the answers.
 - It is under the room switcher, 300 px wide: the title, the number of finished steps and
   the steps in order. The current step shows one line of help, its action and **Skip**.
 - A click on a skipped or later step makes it current. A step marks itself finished from
@@ -58,14 +62,14 @@ is where one looks for it.
 
 ## State
 
-- `state/setup.json` keeps `closed` and the skipped steps, so every browser shows the
+- `state/setup.json` keeps `closed`, the answers and the skipped steps, so every browser shows the
   same card. Light Studio creates it at start when it is missing: open on a fresh install
   (no saved layout and no connected lamp), closed on any other. An existing owner never
   sees the card.
-- `GET /api/setup` returns `open`, `skipped` and two booleans: a Hue app and a Sync Box
+- `GET /api/setup` returns `open`, `have`, `skipped` and two booleans: a Hue app and a Sync Box
   are paired with our bridge. They come from the client names in the gateway's
   `/probe/status` (`Hue#…`, `HueSyncBox#…`). The names stay on the server.
-- `POST /api/setup` saves the skipped steps or closes the card, with the checks of the
+- `POST /api/setup` saves the answers or the skipped steps, or closes the card, with the checks of the
   other writes.
 - The steps call only existing routes. Nothing recreates an identity, a pairing or a
   credential.

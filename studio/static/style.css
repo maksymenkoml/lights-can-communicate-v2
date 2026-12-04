@@ -628,11 +628,16 @@ button.setup-row:hover{background:var(--soft)}
 .setup .now b{font-weight:600}
 .setup .now i{border-color:var(--accent);background:var(--accent);color:#fff}
 .setup .done i{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface));color:var(--ok)}
+.setup [role=checkbox] i{border-radius:5px}
+.setup [aria-checked=true] i{border-color:var(--accent);background:var(--accent);color:#fff}
+.setup-next{display:flex;justify-content:flex-end;padding:0 14px 14px}
+.setup .icon-btn{align-self:center;margin:-4px 0 -4px -8px}
+.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
 .setup-more{display:grid;gap:10px;padding:0 8px 10px 40px}
 .setup header+.setup-more{padding:0 14px 14px}
 .setup-more p{margin:0;color:var(--muted);font-size:var(--fs-small);line-height:1.4}
 .setup-more div{display:flex;gap:4px}
 @media(max-width:720px){
  .setup{top:100px;right:12px;left:12px;width:auto}
- .setup li:not(.now),.app:has(#lamp-panel:not([hidden]),#bridge-card:not([hidden]),#sync-box.open) .setup{display:none}
+ .setup li:not(.now,.ask),.app:has(#lamp-panel:not([hidden]),#bridge-card:not([hidden]),#sync-box.open) .setup{display:none}
 }

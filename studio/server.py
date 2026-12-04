@@ -586,8 +586,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
     def first_run_status():
         """The setup card's state, with whether a Hue app and a Sync Box are paired with
         the virtual bridge. The clients' names name the owner's devices and stay here."""
-        is_open, skipped = first_run.read() if first_run is not None else (False, [])
-        if not is_open:
+        card = first_run.read() if first_run is not None else {"open": False}
+        if not card["open"]:
             return {"open": False}
         try:
             data = _read_local_json(bridge_url + "/probe/status", 1)
@@ -598,7 +598,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         clients = data.get("clients") if isinstance(data, dict) else None
         names = [name for name in clients if isinstance(name, str)] \
             if isinstance(clients, list) else []
-        return {"open": True, "skipped": skipped,
+        return {**card,
                 "app": any(name.startswith("Hue#") for name in names),
                 "box": any(name.startswith("HueSyncBox#") for name in names)}
 

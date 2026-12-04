@@ -56,8 +56,8 @@ outside the router's DHCP range, and the address of your router.
 4. Select **Next** and **Done**. Container Manager downloads the image and starts
    the core.
 5. Open Light Studio at `http://<NAS address>:19881`.
-6. Follow **Get started** in Light Studio: the Hue bridge, the lamps, Apple Home,
-   the Hue app and the Sync Box. Skip what you do not have.
+6. Follow **Get started** in Light Studio: choose what you have, and it shows the steps
+   to connect it.
 
 The first start creates the configuration, the internal credentials and the
 identities of the virtual Hue bridge and the HomeKit bridge in the `data` folder

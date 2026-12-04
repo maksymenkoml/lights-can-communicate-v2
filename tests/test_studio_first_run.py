@@ -92,15 +92,18 @@ class FirstRunTests(unittest.TestCase):
 
     def test_the_card_is_open_on_a_fresh_install_until_it_is_closed(self):
         self.start()
-        card = {"open": True, "skipped": [], "app": False, "box": False}
+        card = {"open": True, "have": None, "skipped": [], "app": False, "box": False}
         self.assertEqual(self.request("/api/setup"), (200, card))
         self.gateway = {"clients": ["Hue#Owner's phone", "HueSyncBox#1"]}
-        card = {"open": True, "skipped": ["hue"], "app": True, "box": True}
+        card = {"open": True, "have": ["govee", "home"], "skipped": ["hue"],
+                "app": True, "box": True}
+        self.request("/api/setup", {"have": ["govee", "home"]})
         # The client names name the owner's devices: only the two answers leave the server.
         self.assertEqual(self.request("/api/setup", {"skipped": ["hue"]}), (200, card))
         self.gateway = None
         self.assertEqual(self.request("/api/setup")[1], {**card, "app": False, "box": False})
-        for bad in ({}, [], {"skipped": ["tv"]}, {"skipped": [[]]}, {"closed": False},
+        for bad in ({}, [], {"skipped": ["tv"]}, {"skipped": [[]]}, {"have": ["tv"]},
+                    {"have": None}, {"have": [], "skipped": []}, {"closed": False},
                     {"closed": True, "skipped": []}):
             self.assertEqual(self.request("/api/setup", bad)[0], 400, bad)
         self.assertEqual(self.request("/api/setup", {"closed": True}), (200, {"open": False}))

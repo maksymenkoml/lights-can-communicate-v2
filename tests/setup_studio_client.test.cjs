@@ -5055,12 +5055,12 @@ test('the Bridge button has a tooltip that adds to its label; inside the card on
 
 // A fresh install: the server keeps the skipped steps, the page reads what is connected.
 function freshInstall(options={}){
- const state={card:{open:true,skipped:[],app:false,box:false},hue:{state:'none'},home:{state:'not-added',setupCode:'000-00-000',qr:[]},box:{state:'none'},saved:[]};
+ const state={card:{open:true,have:['govee','hue','box','home'],skipped:[],app:false,box:false},hue:{state:'none'},home:{state:'not-added',setupCode:'000-00-000',qr:[]},box:{state:'none'},saved:[]};
  const first='room-00000001';
  return {state,start:()=>harness({layout:null,rooms:{rooms:[{id:first,name:'Office'}],sync:null,lights:{},assigned:{},placed:{}},
   hueBridge:url=>url.endsWith('/find')?{bridges:[]}:state.hue,appleHome:()=>state.home,syncBox:url=>url.endsWith('/find')?{boxes:[]}:state.box,
   bridge:()=>({name:'Bridge',ip:'192.168.1.40',now:1000,pairing_until:null}),
-  setup:body=>{if(body){state.saved.push(body);if(body.closed)state.card={open:false};else state.card.skipped=body.skipped}return state.card},...options})};
+  setup:body=>{if(body){state.saved.push(body);if(body.closed)state.card={open:false};else Object.assign(state.card,body)}return state.card},...options})};
 }
 const setupNow=app=>app.$('#setup .now b')?.textContent;
 
@@ -5084,6 +5084,23 @@ test('the setup card leads a fresh install through the steps and closes for good
  await app.click(card.querySelector('[data-setup="close"]'));
  assert.deepEqual(state.saved.at(-1),{closed:true});assert.equal(card.hidden,true);
  await app.advance(10000);assert.equal(card.hidden,true);
+});
+
+test('the setup card asks what the owner has and shows only the steps for that',async()=>{
+ const {state,start}=freshInstall();state.card.have=null;
+ const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('b').map(n=>n.textContent);
+ const pick=id=>app.click(card.querySelector('[data-setup-have="'+id+'"]')),next=()=>app.click(card.querySelector('[data-setup="have"]'));
+ assert.match(card.textContent,/What do you have\?/);assert.deepEqual(names(),['Govee lamps','Philips Hue lamps','Hue Sync Box','Apple Home']);
+ await pick('govee');await pick('home');await app.advance(3000);
+ assert.equal(card.querySelectorAll('[aria-checked="true"]').length,2,'a poll keeps the choice');
+ await next();
+ assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.deepEqual(names(),['Lamps','Apple Home']);
+ assert.match(card.textContent,/LAN Control/);
+ // The answers can be changed.
+ await app.click(card.querySelector('[data-setup="back"]'));
+ await pick('govee');await pick('home');await pick('hue');await next();
+ assert.deepEqual(names(),['Hue bridge','Lamps','Hue app']);assert.equal(setupNow(app),'Hue bridge');
+ await app.click(card.querySelector('[data-setup="skip"]'));assert.doesNotMatch(card.textContent,/LAN Control/);
 });
 
 test('the Sync Box step adds a display, saves it and puts the box in the room first',async()=>{

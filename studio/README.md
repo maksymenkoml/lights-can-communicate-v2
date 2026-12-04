@@ -46,15 +46,19 @@ files and credentials are never served. The page makes no external requests.
 ## First setup
 
 A fresh install (no saved layout and no connected lamp) shows the **Get started** card
-under the room button: Hue bridge, Lamps, Apple Home, Hue app, Sync Box. Each step opens
-the panel that does the job and marks itself finished from the real state; **Skip** leaves
-it. Apple Home is not a step without HomeKit power. `setup.json` in the state folder keeps
-the skipped steps and whether the owner closed the card (`bridge/first_run.py`).
+under the room button. It first asks **What do you have?** (Govee lamps, Philips Hue
+lamps, Hue Sync Box, Apple Home) and then shows only the steps for that, in this order:
+Hue bridge, Lamps, Apple Home, Hue app (for an owner of Hue lamps or a Sync Box), Sync
+Box. The back arrow changes the answers. Each step opens the panel that does the job and
+marks itself finished from the real state; **Skip** leaves it. Apple Home is not a step
+without HomeKit power. `setup.json` in the state folder keeps the answers, the skipped
+steps and whether the owner closed the card (`bridge/first_run.py`).
 
-- `GET /api/setup`: `{"open": false}`, or `open`, `skipped` (`hue`, `lamps`, `home`, `app`,
+- `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
+  `home`; `null` before the owner answers), `skipped` (`hue`, `lamps`, `home`, `app`,
   `box`) and whether a Hue app (`app`) and a Sync Box (`box`) are paired with the virtual
   bridge. The client names stay on the server.
-- `POST /api/setup`: `{"skipped": [...]}` or `{"closed": true}`.
+- `POST /api/setup`: `{"have": [...]}`, `{"skipped": [...]}` or `{"closed": true}`.
 
 ## Depth
 
