@@ -3537,7 +3537,7 @@ function paintBridge(){
    :ahCode&&appleHome?.state==='not-added'?view('Apple Home',{'data-ah':'code'},appleHomeCode())
    :'<div class="bridge-head"><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div>'
    +bridgeRow(boxSvg('bridge'),'Hue app, Sync Box','<button type="button" class="btn sm" data-bridge="press" aria-description="'+esc(BRIDGE_HINT)+'"></button>')
-   +badNote(bridgeError)+hueRow()+appleHomeRows();
+   +badNote(bridgeError)+hueRow()+badNote(hueError)+appleHomeRows();
   // The words change every second; the rest of the card is replaced only when it changes.
   if(html!==bridgeKeyHtml){bridgeKeyHtml=html;repaint(card,html)}
   const press=card.querySelector('[data-bridge="press"]');
