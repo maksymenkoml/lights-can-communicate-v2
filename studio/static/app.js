@@ -3777,12 +3777,13 @@ const SETUP_STEPS=[
  {id:'hue',name:'Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',act:()=>'Connect',text:()=>'Light Studio finds it on your network.',
   go(){openBridgeCard();if(hueBridge.state!=='pairing')findHueBridges()}},
  {id:'lamps',name:'Lamps',done:()=>enrolled.size>0,said:()=>enrolled.size+' connected',act:()=>'Add lamps',text:()=>(setup.have.includes('govee')?'Turn on LAN Control for each Govee lamp in the Govee Home app. ':'')+'Choose a lamp, then click where it stands in the room.',go:openAdd},
- {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go(){openBridgeCard();showAppleHomeCode(true)}},
  {id:'app',name:'Hue app',done:()=>setup.app,said:()=>'Linked',act:()=>'Link',text:()=>'Add a bridge in the Hue app, then press Link button here.',go:openBridgeCard},
  {id:'box',name:'Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',act:()=>boxConnected()?'Link':'Connect',
   text:()=>boxConnected()?'Choose this bridge in the app of the Sync Box, then press Link button here.':'Lamps follow the picture on your screen.',
-  go:()=>boxConnected()?openBridgeCard():setupBox()}];
-const SETUP_DEVICES=[['govee','Govee lamps',''],['hue','Philips Hue lamps','with a Hue Bridge'],['box','Hue Sync Box',''],['home','Apple Home','for Govee lamps']];
+  go:()=>boxConnected()?openBridgeCard():setupBox()},
+ {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go(){openBridgeCard();showAppleHomeCode(true)}}];
+// Our HomeKit bridge has the Govee lamps only, so Apple Home is asked about after them.
+const SETUP_DEVICES=[['hue','Philips Hue lamps'],['box','Hue Sync Box'],['govee','Govee lamps'],['home','Apple Home']];
 // Without HomeKit power there is nothing to add to Apple Home.
 const setupHomeKit=()=>!!appleHome&&appleHome.state!=='off';
 // The Hue app belongs to an owner of Hue devices; lamps are for everyone.
@@ -3821,11 +3822,11 @@ function paintSetup(){
  showSetup(html);
 }
 function setupQuestion(){
- const row=([id,name,note])=>{
+ const row=([id,name])=>{
   const on=setupHave.includes(id);
-  return '<li class="ask"><button type="button" class="setup-row" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i><b>'+name+'</b><em>'+note+'</em></button></li>';
+  return '<li class="ask"><button type="button" class="setup-row" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i><b>'+name+'</b></button></li>';
  };
- return '<header><h2>What do you have?</h2></header><ol>'+SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join('')+'</ol><div class="setup-next">'+btn('Continue',{'data-setup':'have'},'primary sm')+'</div>';
+ return '<header><h2>What do you have?</h2></header><ol>'+SETUP_DEVICES.filter(([id])=>id!=='home'||setupHave.includes('govee')&&setupHomeKit()).map(row).join('')+'</ol><div class="setup-next">'+btn('Continue',{'data-setup':'have'},'primary sm')+'</div>';
 }
 function showSetup(html){
  if(html===setupHtml)return;
@@ -3835,7 +3836,7 @@ function showSetup(html){
 $('#setup').addEventListener('click',e=>{
  const b=e.target.closest('[data-setup],[data-setup-have]');if(!b)return;e.stopPropagation();
  const id=b.dataset.setup,device=b.dataset.setupHave;
- if(device){setupHave=setupHave.includes(device)?setupHave.filter(d=>d!==device):[...setupHave,device];paintSetup();return}
+ if(device){setupHave=setupHave.includes(device)?setupHave.filter(d=>d!==device&&(device!=='govee'||d!=='home')):[...setupHave,device];paintSetup();return}
  if(id==='back'){setupHave=setup.have;paintSetup();return}
  if(id==='have'){const have=setup.have=setupHave;setupHave=null;paintSetup();saveSetup({have});return}
  const now=setupStep();

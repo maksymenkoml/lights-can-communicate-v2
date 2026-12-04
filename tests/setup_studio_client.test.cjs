@@ -5090,15 +5090,17 @@ test('the setup card asks what the owner has and shows only the steps for that',
  const {state,start}=freshInstall();state.card.have=null;
  const app=await start(),card=app.$('#setup'),names=()=>card.querySelectorAll('b').map(n=>n.textContent);
  const pick=id=>app.click(card.querySelector('[data-setup-have="'+id+'"]')),next=()=>app.click(card.querySelector('[data-setup="have"]'));
- assert.match(card.textContent,/What do you have\?/);assert.deepEqual(names(),['Govee lamps','Philips Hue lamps','Hue Sync Box','Apple Home']);
- await pick('govee');await pick('home');await app.advance(3000);
+ assert.match(card.textContent,/What do you have\?/);assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps']);
+ await pick('govee');assert.deepEqual(names(),['Philips Hue lamps','Hue Sync Box','Govee lamps','Apple Home'],'it is for Govee lamps');
+ await pick('home');await app.advance(3000);
  assert.equal(card.querySelectorAll('[aria-checked="true"]').length,2,'a poll keeps the choice');
  await next();
  assert.deepEqual(state.saved,[{have:['govee','home']}]);assert.deepEqual(names(),['Lamps','Apple Home']);
  assert.match(card.textContent,/LAN Control/);
  // The answers can be changed.
  await app.click(card.querySelector('[data-setup="back"]'));
- await pick('govee');await pick('home');await pick('hue');await next();
+ await pick('govee');await pick('hue');await next();
+ assert.deepEqual(state.saved.at(-1),{have:['hue']},'Apple Home goes with the Govee lamps');
  assert.deepEqual(names(),['Hue bridge','Lamps','Hue app']);assert.equal(setupNow(app),'Hue bridge');
  await app.click(card.querySelector('[data-setup="skip"]'));assert.doesNotMatch(card.textContent,/LAN Control/);
 });

@@ -46,13 +46,14 @@ files and credentials are never served. The page makes no external requests.
 ## First setup
 
 A fresh install (no saved layout and no connected lamp) shows the **Get started** card
-under the room button. It first asks **What do you have?** (Govee lamps, Philips Hue
-lamps, Hue Sync Box, Apple Home) and then shows only the steps for that, in this order:
-Hue bridge, Lamps, Apple Home, Hue app (for an owner of Hue lamps or a Sync Box), Sync
-Box. The back arrow changes the answers. Each step opens the panel that does the job and
-marks itself finished from the real state; **Skip** leaves it. Apple Home is not a step
-without HomeKit power. `setup.json` in the state folder keeps the answers, the skipped
-steps and whether the owner closed the card (`bridge/first_run.py`).
+under the room button. It first asks **What do you have?** (Philips Hue lamps, Hue Sync
+Box, Govee lamps and, with Govee lamps, Apple Home) and then shows only the steps for
+that, in this order: Hue bridge, Lamps, Hue app (for an owner of Hue lamps or a Sync
+Box), Sync Box, Apple Home. The back arrow changes the answers. Each step opens the panel
+that does the job and marks itself finished from the real state; **Skip** leaves it.
+Apple Home is not a step without HomeKit power. `setup.json` in the state folder keeps
+the answers, the skipped steps and whether the owner closed the card
+(`bridge/first_run.py`).
 
 - `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
   `home`; `null` before the owner answers), `skipped` (`hue`, `lamps`, `home`, `app`,

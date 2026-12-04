@@ -30,8 +30,8 @@ layout does not change.
 
 ## The card
 
-- It first asks **What do you have?**: Govee lamps, Philips Hue lamps, Hue Sync Box, Apple
-  Home (owner, 2026-12-04). Only the steps for the chosen ones follow. Lamps is always a
+- It first asks **What do you have?**: Philips Hue lamps, Hue Sync Box, Govee lamps
+  and, with Govee lamps, Apple Home (owner, 2026-12-04): our HomeKit bridge has only those. Only the steps for the chosen ones follow. Lamps is always a
   step; the Hue app is one for an owner of Hue lamps or a Sync Box. A back arrow changes
   the answers.
 - It is under the room switcher, 300 px wide: the title, the number of finished steps and
@@ -47,9 +47,9 @@ layout does not change.
 | --- | --- | --- |
 | Hue bridge | Bridge card, search for the bridge | the bridge is paired or configured |
 | Lamps | Objects, found lamps | a lamp is connected |
-| Apple Home | Bridge card with the code | Apple Home has the lamps |
 | Hue app | Bridge card, Link button | a Hue app is paired with our bridge |
 | Sync Box | see below | the box is connected to Light Studio and paired with our bridge |
+| Apple Home | Bridge card with the code | Apple Home has the lamps |
 
 Apple Home is not a step when HomeKit power is off.
 
