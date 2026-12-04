@@ -2375,7 +2375,7 @@ function foundRows(){
 }
 // The physical Hue bridge: Light Studio pairs it after its link button is pressed.
 // The keys stay in the core's private state; the page only sees name and address.
-let hueBridge={state:'unknown'},hueFlow=false,hueFound=null,hueAddress='',hueError='',hueTimer=null,hueBusy=false;
+let hueBridge={state:'unknown'},hueFlow=false,hueFound=null,hueTyped=false,hueAddress='',hueError='',hueTimer=null,hueBusy=false;
 const hueGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="3.5" width="13" height="13" rx="3.5"/><circle cx="10" cy="10" r="2.6"/></svg>';
 const HUE_RESULTS={timeout:'The button was not pressed in time.',failed:'The bridge did not accept the connection.'};
 async function hueCall(path,body){
@@ -2390,7 +2390,7 @@ async function refreshHueBridge(){
  paintBridge();
 }
 async function findHueBridges(){
- hueFlow=true;hueFound=null;hueError='';paintBridge();
+ hueFlow=true;hueFound=null;hueTyped=ahCode=false;hueError='';paintBridge();
  const r=await hueCall('/api/hue-bridge/find',{});
  hueFound=r.status===200&&Array.isArray(r.body.bridges)?r.body.bridges:[];paintBridge();
  if(!hueFound.length)$('#bridge-card [data-hue-input]')?.focus();
@@ -2415,15 +2415,18 @@ function hueRows(){
  // the core refuses another bridge while its Hue lamps are connected.
  if(!hueFlow)return rowOf(b.state==='paired'?connected+btn('Change',{'data-hue':'find','data-tooltip':'Pair another bridge or a new address'},'sm quiet'):btn('Connect',{'data-hue':'find'},'sm'));
  const rows=(hueFound||[]).map(f=>'<button class="card-row" data-hue-ip="'+esc(f.ip)+'"><span>'+esc(f.name)+'</span><em>'+esc(f.ip)+'</em>'+iconSvg('next')+'</button>').join('');
- const hint=hueFound===null?'Looking on this network…':hueFound.length?'Found on this network:':'None found. Enter its IP address:';
- return rowOf(btn('Cancel',{'data-hue':'close'},'sm quiet'),'<p class="bridge-hint">'+hint+'</p>'+(rows?'<div class="card-list">'+rows+'</div>':'')
-  +'<div class="hue-address">'+ipField({'data-hue-input':true,placeholder:hueFound?.length?'Or an IP address':'IP address','aria-label':'Hue bridge IP address',value:hueAddress})+btn('Connect',{'data-hue':'address'},'sm')+'</div>');
+ // An address is typed only when the search does not list the bridge.
+ const typed=hueFound&&(hueTyped||!hueFound.length);
+ return rowOf(btn('Cancel',{'data-hue':'close'},'sm quiet'),(rows?'<div class="card-list">'+rows+(typed?'':'<button class="card-row" data-hue="type"><span>Another address</span>'+iconSvg('next')+'</button>')+'</div>'
+   :'<p class="bridge-hint">'+(hueFound?'None found on this network':'Looking on this network…')+'</p>')
+  +(typed?'<div class="hue-address">'+ipField({'data-hue-input':true,placeholder:'IP address','aria-label':'Hue bridge IP address',value:hueAddress})+btn('Connect',{'data-hue':'address'},'sm')+'</div>':''));
 }
 function hueClick(e){
  const ip=e.target.closest('[data-hue-ip]');if(ip){pairHueBridge(ip.dataset.hueIp);return true}
  const b=e.target.closest('[data-hue]');if(!b)return false;
  const action=b.dataset.hue;
  if(action==='find')findHueBridges();
+ else if(action==='type'){hueTyped=true;paintBridge();$('#bridge-card [data-hue-input]')?.focus()}
  else if(action==='address')pairHueBridge(hueAddress.trim());
  else if(action==='close'){hueFlow=false;hueError='';paintBridge()}
  else if(action==='cancel')hueCall('/api/hue-bridge/cancel',{}).then(r=>{if(r.status===200)hueBridge=r.body;hueError='';paintBridge()});
@@ -2431,9 +2434,9 @@ function hueClick(e){
 }
 // Apple Home: the built-in HomeKit bridge says itself whether the Govee lamps are in
 // Apple Home. It is a connection of our bridge, so the Bridge card shows it. Until they are
-// added, the card shows the setup code to scan in the Home app;
+// added, Show code opens the setup code to scan in the Home app;
 // an install with the external Homebridge plugin moves to it with a Homebridge backup.
-let appleHome=null,ahBusy=false,ahError='',ahTimer=null;
+let appleHome=null,ahCode=false,ahBusy=false,ahError='',ahTimer=null;
 const ahGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
 const AH_ERRORS={'not-a-backup':'This file is not a Homebridge backup.','no-plugin':'This backup has no Lights Can Communicate bridge.','no-identity':'This backup lacks the bridge keys. Add the lamps as new instead.','paired':'Apple Home already uses the built-in bridge.','too-large':'This file is too large for a Homebridge backup.','off':'HomeKit power is off in core.json.'};
 const AH_STATES=['not-added','added','not-running','off','external','waiting'];
@@ -2477,11 +2480,12 @@ function qrSvg(rows,code){
  return '<svg class="ah-qr" viewBox="0 0 '+size+' '+size+'" role="img" aria-label="Apple Home setup code '+esc(code)+'" shape-rendering="crispEdges"><rect width="'+size+'" height="'+size+'" fill="#fff"/><path fill="#000" d="'+d+'"/></svg>';
 }
 // Apple Home in the Bridge card: one row with its state on the right; what the owner needs
-// to do (the code to scan, the move, the reason) shows compactly under the row.
+// to do (the code to scan, the move, the reason) shows compactly under the row. One row of
+// the card is open at a time: connecting the Hue bridge leaves only this row's state.
 function appleHomeRows(){
  const h=appleHome;if(!h)return '';
  const error=ahError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(ahError)+'</span></p>':'';
- const rowOf=(status,detail='')=>bridgeRow(ahGlyph,'Apple Home','<span class="bridge-status">'+status+'</span>')+detail;
+ const rowOf=(status,detail='')=>bridgeRow(ahGlyph,'Apple Home','<span class="bridge-status">'+status+'</span>')+(hueFlow?'':detail);
  const hint=text=>'<p class="bridge-hint">'+text+'</p>';
  if(h.state==='off')return rowOf('Off',hint('HomeKit power is off in core.json'));
  if(h.state==='added')return rowOf('Added');
@@ -2491,14 +2495,17 @@ function appleHomeRows(){
   const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
   return rowOf('Through Homebridge',hint('Homebridge, Settings, Backup: download a backup and choose it here')+actions+error);
  }
- return rowOf('Not added','<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<div><span class="ah-code">'+esc(h.setupCode||'')+'</span><span class="bridge-hint">Scan it in the Home app</span></div></div>'+error);
+ return bridgeRow(ahGlyph,'Apple Home',btn(ahCode?'Hide code':'Show code',{'data-ah':'code','aria-expanded':String(ahCode)},'sm'))
+  +(ahCode?'<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<div><span class="ah-code">'+esc(h.setupCode||'')+'</span><span class="bridge-hint">Scan it in the Home app</span></div></div>':'')+error;
 }
 function appleHomeClick(e){
  const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
  if(b.dataset.ah==='move')$('#ah-file').click();
  else if(b.dataset.ah==='new')appleHomeNew();
+ else if(b.dataset.ah==='code')showAppleHomeCode(!ahCode);
  return true;
 }
+function showAppleHomeCode(on){ahCode=on;if(on)hueFlow=false;paintBridge()}
 // The Sync Box is a device of one room. Another room adds it, or moves it in after a
 // confirm; Sync, its settings and its Start/Stop then follow it. Moving it never asks for a
 // new pairing in the Hue app: the stream keeps its group, only the driven lamps change.
@@ -3510,7 +3517,7 @@ function openBridgeCard(){
  const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
  card.querySelector('[data-bridge="press"]')?.focus();
 }
-function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;hueFlow=false;hueError='';paintBridge()}
+function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=hueFlow=ahCode=false;hueError='';paintBridge()}
 $('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
 $('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e)||hueClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
 $('#bridge-card').addEventListener('input',e=>{if(e.target.matches('[data-hue-input]')){hueAddress=e.target.value;if(hueError){hueError='';paintBridge()}}});
@@ -3769,7 +3776,7 @@ const SETUP_STEPS=[
  {id:'hue',name:'Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',act:()=>'Connect',text:()=>'Only needed for Hue lamps.',
   go(){openBridgeCard();if(hueBridge.state!=='pairing')findHueBridges()}},
  {id:'lamps',name:'Lamps',done:()=>enrolled.size>0,said:()=>enrolled.size+' connected',act:()=>'Add lamps',text:()=>'Choose a lamp, then click where it stands in the room.',go:openAdd},
- {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go:openBridgeCard},
+ {id:'home',name:'Apple Home',done:inAppleHome,said:()=>'Added',act:()=>'Show code',text:()=>'Scan the code in the Home app.',go(){openBridgeCard();showAppleHomeCode(true)}},
  {id:'app',name:'Hue app',done:()=>setup.app,said:()=>'Linked',act:()=>'Link',text:()=>'Add a bridge in the Hue app, then press Link button here.',go:openBridgeCard},
  {id:'box',name:'Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',act:()=>boxConnected()?'Link':'Connect',
   text:()=>boxConnected()?'Choose this bridge in the app of the Sync Box, then press Link button here.':'Lamps follow the picture on your screen.',

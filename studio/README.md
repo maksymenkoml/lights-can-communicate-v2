@@ -474,14 +474,15 @@ server only, never returned or logged. Routes (local origin only):
 | `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
 The second row is **Hue bridge**, the owner's physical bridge, which Light Studio pairs
-with to control the Hue lamps: **Connect** lists the bridges on the network or takes an IP
-address, then the owner presses the button on the bridge within 30 s. **Change** pairs
+with to control the Hue lamps: **Connect** lists the bridges on the network, and **Another
+address** takes an IP address, then the owner presses the button on the bridge within 30 s. **Change** pairs
 another bridge or a new address. One from the service configuration is only shown.
 
-The last row is **Apple Home**, with its state on the right (Added, Not added,
-Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
-states what the owner needs shows under the row: the setup code (QR and digits), the
-move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
+The last row is **Apple Home**, with its state on the right (Added, Through Homebridge,
+Moving, Off, Not running), or **Show code** while the lamps are not added: it opens the
+setup code (QR and digits) under the row. Connecting the Hue bridge closes what is under
+this row, so one row is open at a time. Added is only that status. In the other
+states what the owner needs shows under the row: the move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
 needs the owner (any state but Added and Off), the Bridge button shows a small
 attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
 the card never opens by itself. The state is read when the page loads and when the
@@ -492,7 +493,7 @@ needs nothing. A failed read keeps the last state; only a server without Apple H
 last name it read and the configured address from the 503 answer.
 
 The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
-are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home
+are in Apple Home, it offers the setup code as a QR code and digits to scan in the Home
 app; then its status is Added. When the bridge does not run, the status is Not
 running with the reason; with HomeKit power off in `core.json`, it is Off. An
 install whose Homebridge plugin was paired offers **Move from Homebridge**: the

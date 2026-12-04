@@ -599,13 +599,16 @@ test('the Bridge card pairs the Hue bridge after its button is pressed, without 
  const panel=app.$('#bridge-card');
  assert.match(panel.textContent,/Hue bridgeConnect/);
  await app.click(panel.querySelector('[data-hue="find"]'));
- assert.match(panel.textContent,/Found on this network:/);
+ assert.match(panel.textContent,/CancelHue <Bridge>192\.168\.10\.5Another address/);
+ assert.equal(panel.querySelector('[data-hue-input]'),null,'no address field beside a found bridge');
+ await app.click(panel.querySelector('[data-hue="type"]'));
+ assert.equal(app.document.activeElement,panel.querySelector('[data-hue-input]'));
  await app.click(panel.querySelector('[data-hue-ip="192.168.10.5"]'));
  assert.match(panel.textContent,/30Press the button on the bridge/);
  await app.advance(1000);await app.advance(1000);
  assert.match(panel.textContent,/Hue bridgeConnectedChange/);
  await app.click(panel.querySelector('[data-hue="find"]'));
- assert.match(panel.textContent,/Found on this network:/,'a paired bridge can be paired again');
+ assert.match(panel.textContent,/Another address/,'a paired bridge can be paired again');
  // Closing the card ends the search.
  await app.press(app.document.body,'Escape');await app.click(app.$('#bridge-toggle'));
  assert.match(panel.textContent,/Hue bridgeConnectedChange/);
@@ -627,7 +630,7 @@ test('a Hue bridge address is typed when none is found, and errors stay readable
  await app.click(app.$('#bridge-toggle'));
  const panel=app.$('#bridge-card');
  await app.click(panel.querySelector('[data-hue="find"]'));
- assert.match(panel.textContent,/None found\. Enter its IP address:/);
+ assert.match(panel.textContent,/None found on this network/);
  const input=panel.querySelector('[data-hue-input]');
  input.value='192.168.10.7';app.dispatch(input,'input');
  await app.press(input,'Enter');
@@ -3099,7 +3102,9 @@ async function appleHomePanel(state,more={}){
 
 test('Apple Home shows the setup code in the Bridge card until the lamps are added',async()=>{
  const {app,panel,set}=await appleHomePanel(notAdded);
- assert.match(panel.textContent,/Apple HomeNot added/);
+ assert.match(panel.textContent,/Apple HomeShow code/);
+ assert.equal(panel.querySelector('svg.ah-qr'),null,'the code stays closed until it is asked for');
+ await app.click(panel.querySelector('[data-ah="code"]'));
  assert.match(panel.textContent,/Scan it in the Home app/);
  assert.equal(panel.querySelector('.ah-code').textContent,'031-45-154');
  const qr=panel.querySelector('svg.ah-qr');
@@ -3128,7 +3133,7 @@ test('the Objects panel no longer shows Apple Home',async()=>{
 });
 
 test('the Bridge card is a list of connections: a row for the link button and one for Apple Home',async()=>{
- const expected=[[notAdded,'Not added'],[{state:'added'},'Added'],[{state:'external'},'Through Homebridge'],[{state:'waiting'},'Moving'],[{state:'off'},'Off'],[{state:'not-running',reason:'x'},'Not running']];
+ const expected=[[notAdded,'Show code'],[{state:'added'},'Added'],[{state:'external'},'Through Homebridge'],[{state:'waiting'},'Moving'],[{state:'off'},'Off'],[{state:'not-running',reason:'x'},'Not running']];
  for(const [state,label] of expected){
   const {panel}=await appleHomePanel(state);
   const rows=panel.querySelectorAll('.bridge-row').map(n=>n.textContent.replace(/\s+/g,' ').trim());
@@ -5063,7 +5068,7 @@ test('the setup card leads a fresh install through the steps and closes for good
  const {state,start}=freshInstall(),app=await start(),card=app.$('#setup');
  assert.equal(card.hidden,false);assert.match(card.textContent,/Get started0 of 5/);assert.equal(setupNow(app),'Hue bridge');
  await app.click(card.querySelector('[data-setup="go"]'));
- assert.match(app.$('#bridge-card').textContent,/None found\. Enter its IP address:/);
+ assert.match(app.$('#bridge-card').textContent,/None found on this network/);
  await app.click(card.querySelector('[data-setup="skip"]'));
  assert.deepEqual(state.saved,[{skipped:['hue']}]);assert.equal(setupNow(app),'Lamps');
  // A step that is done elsewhere marks itself; a skipped or later one can be chosen.

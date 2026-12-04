@@ -553,7 +553,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .bridge-card .note{padding:2px 14px 6px 40px}
 .bridge-end{display:flex;align-items:center;gap:4px}
 .bridge-end .quiet{margin-right:-10px}
-.bridge-card .card-list{padding:0 6px 2px 30px}
+.bridge-card .card-list{padding:0 6px 6px 32px}
 .bridge-card .hue-address{display:flex;align-items:center;gap:6px;padding:2px 14px 8px 40px}
 .bridge-row.hue-pairing{grid-template-columns:44px 1fr auto;padding-block:8px}
 .bridge-card .hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
