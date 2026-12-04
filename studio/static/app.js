@@ -2424,10 +2424,10 @@ function finderHtml(kind,icon,found,typed,input){
   +(typed?field:btn('Another address',{['data-'+kind]:'type'},'sm quiet'));
 }
 const badNote=text=>text?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(text)+'</span></p>':'';
-const pressHtml=(left,text)=>'<div class="find-press">'+boxRing(Math.max(0,Math.min(BOX_PAIR_S,left|0)))+'<p>'+text+'</p></div>';
+const pressHtml=(left,text,cancel)=>'<div class="find-press">'+boxRing(Math.max(0,Math.min(BOX_PAIR_S,left|0)))+'<p>'+text+'</p>'+btn('Cancel',cancel,'sm')+'</div>';
 // Connecting the physical Hue bridge, in the Bridge card and in the first setup.
 function hueConnect(){
- if(hueBridge.state==='pairing')return pressHtml(hueBridge.left,'Press the round button on the Hue bridge.')+btn('Cancel',{'data-hue':'cancel'},'sm');
+ if(hueBridge.state==='pairing')return pressHtml(hueBridge.left,'Press the round button on the Hue bridge.',{'data-hue':'cancel'});
  return finderHtml('hue',hueGlyph,hueFound,hueTyped,{'data-hue-input':true,'aria-label':'Hue bridge IP address',value:hueAddress})+badNote(hueError);
 }
 // The physical Hue bridge is a connection of ours, so the Bridge card shows it like Apple Home.
@@ -3810,14 +3810,14 @@ async function moveLamp(l,target){
 // then connects that, one step at a time. Everything happens in the window. A step moves on
 // by itself from the real state; Skip and Continue leave it. The server keeps the answers.
 const SETUP_POLL_MS=3000;
-let setupHave=null,setupTimer=null,setupHtml='',setupChange=0;
+let setupHave=null,setupPressed=false,setupTimer=null,setupHtml='',setupChange=0;
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
- {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',waits:()=>hueBridge.state==='pairing',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueError=''}},
+ {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueError=''}},
  {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,said:()=>setupLamps().filter(l=>l.added).length+' added',body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
- {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',waits:()=>true,body:()=>setupLink('In the Hue app, add a bridge')},
- {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',waits:()=>boxConnected()||box.state==='connecting',body:setupBoxConnect,enter(){boxFound=null;findBoxes()}},
- {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:()=>true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
+ {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
+ {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;findBoxes()}},
+ {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
 // Our HomeKit bridge has the Govee lamps only, so Apple Home is asked about after them.
 const SETUP_DEVICES=[['hue','Philips Hue lamps'],['box','Hue Sync Box'],['govee','Govee lamps'],['home','Apple Home']];
 // Without HomeKit power there is nothing to add to Apple Home.
@@ -3825,14 +3825,16 @@ const setupHomeKit=()=>!!appleHome&&appleHome.state!=='off';
 // The Hue app belongs to an owner of Hue devices; lamps are for everyone.
 const setupSteps=()=>SETUP_STEPS.filter(s=>s.id==='lamps'||(s.id==='app'?setup.have.includes('hue')||setup.have.includes('box'):setup.have.includes(s.id))&&(s.id!=='home'||setupHomeKit()));
 const setupStep=()=>setupSteps().find(s=>!s.done()&&!setup.skipped.includes(s.id));
-// Pairing with our bridge from an app, which asks to press the button on the bridge.
+// Pairing with our bridge from an app, which asks to press the button on the bridge. A press
+// for the step before does not count as one for this step.
 function setupLink(where){
- return '<ol class="setup-do"><li>'+where+' and choose <b>'+esc(bridge?.name||'Hue bridge')+'</b>'+(bridge?.ip?' ('+esc(bridge.ip)+')':'')+'.</li><li>When it asks for the button on the bridge, press it here:</li></ol>'
-  +btn(linkLabel(),{'data-bridge':'press',disabled:bridgeBusy},bridgeLeft()?'on':'primary')+badNote(bridgeError);
+ const left=setupPressed?bridgeLeft():0;
+ return '<ol class="setup-do"><li>'+where+' and choose <b>'+esc(bridge?.name||'Hue bridge')+'</b>'+(bridge?.ip?' ('+esc(bridge.ip)+')':'')+'.</li><li>When it asks for the bridge button, press it here:</li></ol>'
+  +btn(left?linkLabel():'Press the bridge button',{'data-bridge':'press',disabled:bridgeBusy},left?'on':'primary')+badNote(bridgeError);
 }
 function setupBoxConnect(){
  if(boxConnected())return setupLink('In the app of the Sync Box, change the bridge');
- if(box.state==='connecting')return pressHtml(box.remaining??BOX_PAIR_S,'Hold the button on the Sync Box for about 3 seconds, until its light blinks green.')+btn('Cancel',{'data-box':'cancel'},'sm');
+ if(box.state==='connecting')return pressHtml(box.remaining??BOX_PAIR_S,'Hold the button on the Sync Box for about 3 seconds, until its light blinks green.',{'data-box':'cancel'});
  if(boxPairing())return badNote(box.state==='failed'?'Light Studio could not save the connection.':'The button was not held in time.')+btn('Try again',{'data-box':'retry'});
  return finderHtml('box',boxSvg('box'),boxFound,boxTyped,{id:'box-ip','aria-label':'Sync Box IP address',value:boxAddress})+badNote(boxError);
 }
@@ -3890,7 +3892,7 @@ async function saveSetup(body){
 }
 function enterSetup(step){
  const id=step?.id??null;if(id===setupShown)return;
- const was=SETUP_STEPS.find(s=>s.id===setupShown);setupShown=id;was?.leave?.();step?.enter?.();
+ const was=SETUP_STEPS.find(s=>s.id===setupShown);setupShown=id;setupPressed=false;was?.leave?.();step?.enter?.();
 }
 function paintSetup(){
  const el=$('#setup');
@@ -3926,7 +3928,7 @@ function setupQuestion(){
 }
 function setupStepHtml(now){
  const steps=setupSteps(),next=now.id==='lamps'&&setupLamps().some(l=>l.added);
- return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),(now.waits?.()?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
+ return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(),(now.waits?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
 }
 function setupReady(){
  const rows=setupSteps().map(s=>{const ok=s.done()||s.id==='lamps'&&setupLamps().some(l=>l.added);return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok?s.said():'Skipped')+'</em></li>'}).join('');
@@ -3942,7 +3944,7 @@ function setupArrange(){
 $('#setup').addEventListener('click',e=>{
  e.stopPropagation();
  if(hueClick(e))return;
- if(e.target.closest('[data-bridge="press"]')){pressLinkButton();return}
+ if(e.target.closest('[data-bridge="press"]')){setupPressed=true;pressLinkButton();return}
  if(e.target.closest('[data-box],[data-box-ip]')){boxClick(e);return}
  const lamp=e.target.closest('[data-setup-lamp]');if(lamp){addSetupLamp(lamp.dataset.setupLamp);return}
  const pick=e.target.closest('[data-setup-have]')?.dataset.setupHave;

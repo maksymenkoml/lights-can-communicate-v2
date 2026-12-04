@@ -643,6 +643,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
 .setup .lp-status svg{width:15px;height:15px}
 .setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}
+.setup [data-bridge=press]{justify-self:center}
 .setup .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent)}
 .setup-list{display:grid;gap:12px;margin:0;padding:0;list-style:none}
 .setup-list li{display:flex;align-items:center;gap:12px;font-weight:500}
@@ -662,6 +663,6 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .find-list .card-row svg:last-child path,.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
 .find-address{display:flex;gap:6px}
 .find-list+.btn.quiet{margin:-6px 0 0 -11px}
-.find-press{display:flex;align-items:center;gap:16px}
-.find-press p{margin:0;line-height:1.45}
+.find-press{display:flex;align-items:center;gap:14px;width:100%}
+.find-press p{flex:1;margin:0;line-height:1.45}
 .find-press .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
