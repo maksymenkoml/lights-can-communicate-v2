@@ -1,9 +1,10 @@
 # homebridge-lights-can-communicate-v2
 
 The core image runs this plugin in its built-in HomeKit bridge (see
-`../docs/design/2026-11-29-built-in-homekit-bridge.md`). A separate Homebridge
-install is needed only until an existing install moves to the built-in bridge;
-the pairing below is for that install.
+`../docs/design/2026-11-29-built-in-homekit-bridge.md`). A new install needs no
+Homebridge and no pairing. An install that already runs this plugin in its own
+Homebridge keeps working until it moves to the built-in bridge (see the
+[main README](../README.md#move-from-the-homebridge-plugin)).
 
 Homebridge platform `LightsCanCommunicateV2` for the Govee lamps that the core
 drives.
@@ -11,13 +12,16 @@ It replaces the version-specific overlay of `@homebridge-plugins/homebridge-gove
 (see `../homebridge-power`). Design:
 `../docs/design/2026-11-17-homebridge-lights-can-communicate-v2.md`.
 
-## Pairing
+## Pairing of a separate Homebridge
+
+Light Studio no longer has a button for the code, so a separate Homebridge cannot be
+paired from its page. The core still answers the requests below.
 
 The plugin runs on the same NAS as the core and reaches it at the core's
 internal address (`container.core_address`, `172.30.250.3` by default).
 
-1. In Light Studio, open the Objects panel and choose **Get code** under
-   Homebridge. The code is valid for 10 minutes and works once.
+1. `POST /api/homebridge/code` on Light Studio gives a code. It is valid for 10 minutes
+   and works once.
 2. In the Homebridge UI, open the plugin settings, keep or enter the core
    address as Light Studio shows it (with `:port` when Light Studio does not
    use 19881), enter the code and choose **Pair**.
@@ -119,7 +123,9 @@ version (and the reverse), so update the plugin together with the core. The
 core runs with `adapter.power_authority: "homekit"`, the default of a new
 container install; in that mode the legacy `/power-owner` route is closed.
 
-## Migration (requires owner authorization)
+## Migration from the Govee plugin overlay (historical)
+
+The owner's install made this move in November 2026, before the built-in bridge.
 
 1. Rehearse on copies, read-only:
    `node homebridge/tools/rehearse-identity.mjs <IdentifierCache copy> <lamps.json>`

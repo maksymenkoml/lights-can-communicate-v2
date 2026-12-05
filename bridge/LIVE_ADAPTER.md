@@ -1,5 +1,9 @@
 # Live adapter: direct physical output
 
+> **Historical record.** The desk pilot of November 2026, when the adapter ran on a Mac. The
+> core replaced it: see [core/README.md](../core/README.md) and the
+> [feature status](../docs/status.md).
+
 ## Current status
 
 The live adapter now also includes the owner's confirmed monitor strip and three
