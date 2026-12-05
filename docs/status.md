@@ -1,6 +1,6 @@
 # Feature status
 
-What works in version 1.5.0 and how it was checked.
+What works in version 1.5.1 and how it was checked.
 
 - **Automated tests** run before every push and in CI, without real lamps.
 - **Real devices** is what the owner of this project checked at home, with H6076 floor
