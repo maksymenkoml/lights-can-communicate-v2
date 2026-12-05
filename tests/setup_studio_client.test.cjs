@@ -5178,6 +5178,22 @@ test('the setup window keeps the order of the choices, the last known links and 
  state.card.app=null;await app.advance(3000);assert.equal(setupTitle(app),'Connect the Sync Box','a bridge that does not answer changes nothing');
 });
 
+test('a poll that waited for a save does not bring the setup window back after Done',async()=>{
+ const saves=[],reads=[];let hold=false;const {state,start}=freshInstall({setup:body=>{
+  const answer=()=>structuredClone(state.card);
+  if(!hold)return answer();
+  if(!body){const seen=answer();return new Promise(done=>reads.push(()=>done(seen)))}
+  return new Promise(done=>saves.push(()=>{if(body.closed)state.card={open:false};else Object.assign(state.card,body);done(answer())}));
+ }});
+ state.card.have=['box'];state.card.skipped=['app'];const app=await start();hold=true;
+ await setupAction(app,'skip');assert.equal(setupTitle(app),'Ready');
+ // The poll starts while Skip is being saved; Done is chosen while it waits.
+ await app.advance(3000);await setupAction(app,'close');
+ saves.shift()();await settle();assert.equal(reads.length,1);
+ saves.shift()();await settle();assert.equal(app.$('#setup').hidden,true);
+ reads.shift()();await settle();assert.equal(app.$('#setup').hidden,true);
+});
+
 test('the setup window leaves Apple Home out without HomeKit power, and stays away when closed',async()=>{
  const off=freshInstall();off.state.home={state:'off'};
  assert.match((await off.start()).$('#setup').textContent,/1 of 4/);

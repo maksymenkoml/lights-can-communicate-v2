@@ -3888,7 +3888,9 @@ function addSetupLamp(id){
  placeDevice({...e,form},{x,h:form==='table'?surfaceNear(x,DEPTH_DEFAULTS.free,0):form==='floor'?0:STEP},true);
 }
 async function refreshSetup(){
- clearTimeout(setupTimer);await setupSaves;const change=setupChange,r=await hueCall('/api/setup');
+ // A choice made from here on is newer than what this reads.
+ const change=setupChange;clearTimeout(setupTimer);await setupSaves;
+ const r=await hueCall('/api/setup');
  // The first step depends on what is connected already.
  if(r.status===200&&r.body.open===true)await Promise.all([refreshHueBridge(),refreshAppleHome()]);
  takeSetup(r,change);
@@ -3956,10 +3958,13 @@ function setupStepHtml(now){
 }
 function setupReady(){
  // A lamp counts once the core has it; one that is still connecting may fail.
- const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
+ const lampsEnd=()=>{
+  const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
+  return waiting?[false,'Connecting '+waiting+'…']:added?[true,added+' added']:[false,'Skipped'];
+ };
  const rows=setupSteps().map(s=>{
-  const ok=s.id==='lamps'?added>0&&!waiting:s.done(),said=s.id==='lamps'?(waiting?'Connecting '+waiting+'…':added+' added'):ok&&s.said();
-  return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+(ok||s.id==='lamps'&&waiting?said:'Skipped')+'</em></li>';
+  const [ok,said]=s.id==='lamps'?lampsEnd():s.done()?[true,s.said()]:[false,'Skipped'];
+  return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+said+'</em></li>';
  }).join('');
  return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(!rows||rows.includes('Skipped')?'<p class="note">You can connect more later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
 }
