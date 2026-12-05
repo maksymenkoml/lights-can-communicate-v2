@@ -4650,6 +4650,29 @@ test('a double click on a light keeps the view when the browser sends it to the 
  assert.equal(zoom(app),1);
 });
 
+test('a double press on a light opens its card when the browser sends no click',async()=>{
+ // Chromium sends neither a click nor a double click when the release redraws the pressed
+ // light; the second mousedown still counts two.
+ const app=await harness();await app.advance(1000);
+ const p=at(app,-30,40,20),z0=zoom(app);
+ const pressOn=async(detail,to=p)=>{
+  const pressed=app.lamp('play-left').querySelector('.hit'),down={clientX:p.x,clientY:p.y};
+  app.dispatch(pressed,'pointerdown',down);app.dispatch(pressed,'mousedown',{...down,detail});
+  if(to!==p)app.dispatch(app.stage,'pointermove',{clientX:to.x,clientY:to.y});
+  app.dispatch(app.stage,'pointerup',{clientX:to.x,clientY:to.y});await app.advance(50);
+  assert.ok(!app.stage.contains(pressed),'the release replaces the pressed light');
+ };
+ await pressOn(1);
+ assert.equal(app.$('#object-menu').hidden,true,'one press only selects the light');
+ await pressOn(2,{x:p.x+60,y:p.y});
+ assert.equal(app.$('#object-menu').hidden,true,'a drag is not a double press');
+ app.run('undo()');
+ await pressOn(1);await pressOn(2);
+ assert.equal(app.run('selected'),'play-left');
+ assert.equal(app.$('#object-menu').hidden,false,'the light opens its card');
+ assert.equal(zoom(app),z0,'the view stays');
+});
+
 test('the open Sync card stays above the zoom buttons',()=>{
  const css=fs.readFileSync(path.join(STATIC,'style.css'),'utf8');
  const z=sel=>+css.match(new RegExp('(?:^|\\n)'+sel.replace('.','\\.')+'\\{[^}]*z-index:(\\d+)'))[1];

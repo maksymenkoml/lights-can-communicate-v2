@@ -2230,9 +2230,12 @@ if(typeof ResizeObserver==='function')new ResizeObserver(()=>{updateStageViewpor
 // A double click on a lamp opens its card; on empty space it shows the whole room or the desk.
 $('#stage').addEventListener('dblclick',e=>{
  if(press.empty&&!e.target.closest('[data-lamp],[data-ghost],[data-select],[data-handle],[data-edit],.obj-chip')){if(!pendingDevice)zoomAction('whole');return}
- const id=pressedLamp(e)||press.lamp;if(!id||cal||menuOpen)return;
- requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
+ openLampCard(pressedLamp(e)||press.lamp);
 });
+function openLampCard(id){
+ if(!id||cal||menuOpen)return;
+ requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===id&&!menuOpen)openObjectMenu(chip)});
+}
 
 // ---------------------------------------------------------- lamp panel --
 let panelKind=null,confirmRemove=null,pendingDevice=null;
@@ -3095,6 +3098,9 @@ function frontLamp(id,{x,y}){
 }
 function pressedLamp(e){const n=e.target?.closest?.(LAMP_NODES);return !n?undefined:n.dataset.lamp||frontLamp(n.dataset.ghost,point(e))}
 document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:pressedLamp(e)}},true);
+// The release of a pressed light redraws it, and Chromium then sends no click and no double
+// click. The mousedown before the release still carries the click count.
+stage.addEventListener('mousedown',e=>{press.double=!e.button&&e.detail===2});
 stage.addEventListener('click',e=>{
  const mark=e.target.closest('.health-badge.switch-on');
  if(!mark||(e.button??0)!==0)return;
@@ -3215,8 +3221,9 @@ stage.addEventListener('pointermove',e=>{
 });
 stage.addEventListener('pointerup',e=>{
  if(pan&&e.pointerId===pan.id){endPan(true);return}
- if(!drag)return;const before=drag.before,clicked=!drag.moved&&selected==='box',card=drag.card;drag=null;
+ if(!drag)return;const before=drag.before,clicked=!drag.moved&&selected==='box',card=drag.card,double=press.double&&!drag.moved&&!drag.handle;drag=null;
  if(clicked){if(card)closeBoxCard();else openBoxCard(['ready','offline'].includes(box.state)?'info':'connect')}recordChange(before);endDragView();render();stage.querySelector(selectionFocus())?.focus({preventScroll:true});
+ if(double)openLampCard(press.lamp);
 });
 stage.addEventListener('pointercancel',e=>{if(pan&&e.pointerId===pan.id)endPan(false);if(drag){const before=drag.before;drag=null;restore(before)}endDragView()});
 stage.addEventListener('keydown',e=>{
