@@ -3957,13 +3957,13 @@ function setupStepHtml(now){
  return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(lamps),(now.waits?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
 }
 function setupReady(){
- // A lamp counts once the core has it; one that is still connecting may fail.
- const lampsEnd=()=>{
-  const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
-  return waiting?[false,'Connecting '+waiting+'…']:added?[true,added+' added']:[false,'Skipped'];
- };
  const rows=setupSteps().map(s=>{
-  const [ok,said]=s.id==='lamps'?lampsEnd():s.done()?[true,s.said()]:[false,'Skipped'];
+  let ok=false,said='Skipped';
+  if(s.id==='lamps'){
+   // A lamp counts once the core has it; one that is still connecting may fail.
+   const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
+   if(waiting)said='Connecting '+waiting+'…';else if(added){ok=true;said=added+' added'}
+  }else if(s.done()){ok=true;said=s.said()}
   return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+said+'</em></li>';
  }).join('');
  return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(!rows||rows.includes('Skipped')?'<p class="note">You can connect more later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
