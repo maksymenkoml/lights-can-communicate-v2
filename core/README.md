@@ -1,11 +1,12 @@
-# Packaged adapter
+# The core
 
-First production-transition component: a reproducible executable archive of the
-existing desk adapter. The Python standard library can execute this artifact
-without a checkout or an installation step. A complete NAS service and arbitrary
-device enrollment remain separate components. Physical native Hue
-identities come only from an explicit profile. The four native roles and twelve
-native channels remain fixed until a separate enrollment component is implemented.
+The core drives the lamps. One container runs the adapter (Govee and Hue output), Light
+Studio, the virtual Hue bridge and the HomeKit bridge. To install it, see the
+[main README](../README.md). This document describes how it works, for developers. The
+[feature status](../docs/status.md) lists what was checked on real devices.
+
+The adapter is a reproducible executable archive that needs only the Python standard
+library. `core/evidence/` holds records of live checks from November 2026.
 
 ## Build and run
 
@@ -173,7 +174,7 @@ version                    the version that last started
 First start (no `core.json`): the entrypoint creates the two tokens, a random
 locally administered bridge MAC (the bridge identity, kept forever), an empty
 light registry and a version-2 `core.json` with live output and gradients on,
-`power_authority` `homekit` (the paired Homebridge plugin), and the gateway flags `hue_strip`, `hue_play` and
+`power_authority` `homekit` (the built-in HomeKit bridge), and the gateway flags `hue_strip`, `hue_play` and
 `entertainment` off. The gateway builds the virtual lights 3-6 and Desk
 Entertainment from the four migrated Hue lights, so a new install without them
 starts with no lights and no Hue bridge.
@@ -221,7 +222,7 @@ until the observe logs show which writes the clients send (see `bridge/README.md
 `adapter.power_authority` selects who owns Govee power: `owner` (the remote
 heartbeat of the legacy Homebridge overlay; the default when the field is
 absent) or `homekit` (this adapter executes power for the
-`homebridge-lights-can-communicate-v2` plugin through `/homekit`;
+`homebridge-lights-can-communicate-v2` plugin, which the built-in HomeKit bridge runs, through `/homekit`;
 `/power-owner` is then closed). A new container install writes `homekit`; an
 existing `core.json` keeps its value. See `homebridge/README.md`.
 
@@ -241,12 +242,8 @@ paths and reports `service.name`/`service.version` on the existing authenticated
 `/status` route. Existing command, stream and power-owner routes are unchanged.
 SIGTERM uses the original adapter's orderly KeyboardInterrupt/finalizer path.
 
-Only one adapter may own the physical outputs and Govee reply port at a time.
-Before a verified local cutover, record the exact old invocation and current
-power state. Stop the old process, then start the checked artifact with the same
-files, address/port and profile. If it fails, stop the new process before using
-the recorded old invocation. No second writer should be started as a probe.
-Do not move/recreate HomeKit or Hue pairing state for this component replacement.
+Only one adapter may own the physical outputs and the Govee reply port at a time. Never
+run a second core with the same lamps.
 
 The isolated process fixture requires the pinned test image, `--network none`,
 no published ports/private mounts and `LIGHTS_CAN_COMMUNICATE_V2_ISOLATED_TESTS=1`. It starts
@@ -260,52 +257,23 @@ exercise seven-zone packet encoding, power ownership and calibrated output.
 References: [Python executable archives](https://docs.python.org/3/library/zipapp.html).
 
 
-## Current local acceptance
+## Discovery and layout placements
 
-The `0.1.0.dev1` artifact replaced the Mac adapter on 2026-11-15. The old
-process exited before the new listener started. It runs from the archive under
-isolated Python with the existing private files and state; no NAS plugin,
-virtual Bridge identity or HomeKit resource was replaced.
+The adapter's authenticated `GET /discovery` lists the lamps on the network. It observes
+the sole Govee reply listener and reads bridge, device and light metadata from the paired
+Hue Bridge. It creates no extra Govee socket, status polling target or hardware writer.
+Govee lamps need LAN Control. Public catalog answers omit physical IDs, addresses and
+keys; opaque placement IDs remain stable across address and name changes.
 
-Scene commands resumed, followed by real Sync Box frames and seven-zone targets
-on both Govee. An old idle source session needed explicit virtual-area Stop and
-a new Hue-app Start before fresh frames resumed. This is not seamless source
-reconnection acceptance. Final Stop restored all four native Hue fixtures to
-normal mode and six dynamic scene lights; all six already-On states were
-preserved at the sampled checkpoints. See `evidence/local-cutover.json` for
-counts and boundaries. New visual latency/smoothness acceptance was not recorded.
-
-
-## Discovery and real layout placements
-
-The local `0.1.0.dev2` adapter exposes authenticated `GET /discovery`. Its catalog
-observes the existing sole Govee reply listener and reads bridge/device/light
-metadata from the already paired Hue Bridge. It creates no extra Govee socket,
-status polling target or hardware writer. Govee LAN Control is required for LAN
-observations. Public catalog responses omit physical IDs, addresses and keys;
-opaque placement IDs remain stable across address/name changes.
-
-The setup UI's add menu now selects real catalog lights, derives their shape and
-zones, snaps them to the five-centimeter grid and autosaves canonical bindings.
-Already placed, unsupported, stale and ambiguous observations cannot be added as
-new bindings. Existing saved bindings remain editable offline. Hue catalog
-`online` means fresh Bridge inventory, not physical Zigbee reachability. New
-bindings configure placement/calibration only; the six current hardware output
-roles remain unchanged until the next topology/enrollment component.
-
-Live activation found 12 elements (7 supported lights, 6 matched to existing
-placements); an additional LCX005 strip was selectable. The existing layout bytes,
-virtual Hue IDs, selected hardware and Play intent were preserved. Both Govee
-were Off and remained Off with zero adapter color/brightness commands at sampled
-checkpoints; the four already-On native Hue fixtures continued scene writes.
-See `evidence/discovery-layout.json`. The owner requested opening the layout
-himself, so API and automated DOM checks were used without opening his tab.
-
+Light Studio offers the supported, online and unambiguous lamps. Placing one adds its
+layout row; only an enrollment (see "Light registry") makes it an output. Saved rows stay
+editable while a lamp is offline. Hue catalog `online` means fresh bridge inventory, not
+physical Zigbee reachability.
 
 ## Live output preview
 
-`0.1.0.dev3` adds a passive shared recorder to the existing successful output
-operations and appends bounded `preview` data to authenticated `/status`. It
+A passive shared recorder observes the successful output operations and appends bounded
+`preview` data to authenticated `/status`. It
 records emitted Govee zones, accepted Hue scene PUTs and calibrated native RGB16
 frames. It covers exactly the registry lights that `/status` lists, in registry
 order (an older adapter without the list shows the six migrated lamps first); with
@@ -322,15 +290,6 @@ Static valid output stays visible while its native metadata remains fresh.
 The UI paints existing SVG attributes and never saves or rebuilds the layout for
 telemetry. It uses bounded visibility-aware polling, an independent freshness
 guard, and neutral placeholders for unbound placements.
-
-After the owner's explicit morning resume, the prepared artifact and gateway
-were activated with the same output selection. All six initially-Off fixtures
-remained Off; preview had no active colors. After normal On control, scene output,
-active PS5 Sync and Stop-to-scene produced fresh colors on all six roles. The
-owner's layout was not opened or changed. These are transport/API checks; optical
-matching and the owner's visual acceptance of this preview remain separate.
-See `evidence/live-preview-offline.json` for the historical overnight checks and
-`evidence/live-preview-live.json` for morning results and the UDP publication limit.
 
 ## Light registry
 
@@ -442,11 +401,10 @@ adapter lists the reason with the light. A
 native cleanup that is still pending does not block a change: it can wait on an
 area that only the change repairs, and the area itself is not changed while it
 streams. A changed registry is saved atomically,
-then the adapter stops and Docker restarts it with the new light set. The
+then the adapter stops and the supervisor restarts it with the new light set. The
 gateway also restarts when the set of virtual lights changes (see "Virtual
 lights"). Place the light in the Light Studio layout to give it a
-Sync zone, and add `{"deviceId": ..., "name": ...}` to the Homebridge plugin's
-`lamps` for a HomeKit accessory.
+Sync zone. A Govee light becomes a HomeKit accessory by itself.
 
 ### Virtual lights
 
@@ -470,7 +428,7 @@ as they are, and Sync drives the new light by projection. Scene output, power
 requests and feedback, scene Play replay and owner names use the registry slot
 map instead of fixed slots. A removed light keeps its virtual light, unreachable
 and not driven, so a rejoin gets the same light and its scenes. The gateway
-checks the registry and the room index every two seconds and restarts (Docker
+checks the registry and the room index every two seconds and restarts (the supervisor
 starts it again) when the virtual lights, the rooms or the rooms of the lights
 change; an address update or a renamed room does not restart it.
 
@@ -547,14 +505,12 @@ adapter then gets the same targets and the same native profile as before.
 `--check` migrates in memory and never writes. After `lights.json` exists the old
 files are never read again, and a corrupt registry stops the start instead of
 falling back to them. The migration never edits or deletes the old files.
-Rollback restores the pre-migration state through the activation snapshot (see
-"Installation, upgrades and rollback"), which removes `lights.json` together with
-the newer release.
+To roll back, restore the backup that the core made before the update (see "Container
+image install"): it has no `lights.json`.
 
 ## Native Hue selection profile
 
-The initial `0.1.0.dev4` extraction introduced optional
-`adapter.native_profile_file`. The profile is now a migration input of the light
+The optional `adapter.native_profile_file` is a migration input of the light
 registry (see "Light registry"). The registry holds a list of native Hue lights,
 each keyed by its registry light ID (`hue-monitor`, `play-left`, `play-center`,
 `play-right` for the migrated lights), with its native light UUID and its
@@ -584,15 +540,9 @@ lights") has no capture sources: Sync projects one zone per channel from its
 layout row, spread 10 cm apart along its orientation around its position, and the
 relay sends each channel the zone at its place.
 
-The owner's same-selection profile replaced dev3 locally after read-only metadata
-parity. Live scene, PS5 Sync and Stop-to-scene checks passed on dev4; all six roles,
-calibration, HomeKit identities, pairing and geometry were retained. The NAS was
-not changed. The previous archive/configuration remain available for rollback.
-See `evidence/native-hue-profile.json` for tests, live frame samples and limits.
-
 ### Pairing the Hue bridge from Light Studio
 
-The Lamps panel has a Hue bridge section. Connect looks for bridges on the LAN
+The Bridge card has a Hue bridge row. Connect looks for bridges on the LAN
 (mDNS `_hue._tcp`) or takes a typed private IPv4 address, and Light Studio then
 asks the owner to press the bridge's link button within 60 seconds. Every
 request verifies the bridge certificate against the Signify root CA, and the
@@ -661,7 +611,7 @@ writer. This migration does not deploy the new artifact or change a running serv
 
 ## Stream recovery diagnostics
 
-`0.1.0.dev5` reuses the authenticated bridge-to-adapter HTTP connection for
+The gateway reuses the authenticated bridge-to-adapter HTTP connection for
 latest-frame delivery. Authentication is checked on every request; only fully
 consumed stream requests opt into reuse. Non-stream routes and rejected requests
 close their connections. Failed messages are not replayed; the next attempt uses
@@ -719,12 +669,12 @@ reproduces the vanished-client case with real OpenSSL DTLS (Linux only).
 
 ## Light Studio composition and projection
 
-`0.1.0.dev6` uses saved Light Studio placement and optional v3 `enabled:false`
-membership for the six enrolled fixtures. Exclusion retains inventory identity,
+The core uses the saved Light Studio placement and the optional `enabled: false`
+of the six migrated lamps. Exclusion retains inventory identity,
 position and calibration; picker rejoin restores that same row. The monitor anchor
 remains editable independently of strip membership. Raised floor fixtures can
-retain anchor heights up to 300 cm and fit the viewport. Other discovered bindings
-remain configuration-only until explicit physical enrollment is implemented.
+retain anchor heights up to 300 cm and fit the viewport. Other lamps
+are outputs only after their enrollment.
 
 Sync captures a stable screen-perimeter palette using the existing virtual
 resources/channels, then projects raw RGB16 samples locally onto the current
@@ -744,17 +694,9 @@ and directory sync complete before membership PUT. Cleanup can release an owned
 stream even if cache persistence fails. No accessory IDs, credentials or NAS
 installation are replaced.
 
-Local scene exclusion/rejoin and inactive native-area subset/restore have passed
-real API checks. The owner subsequently confirmed working output and a live
-capture stream was observed. Source/archive/Linux checks and capture acceptance
-are recorded in `evidence/layout-composition.json`. Rollback retains the prior artifact and
-the original layout/native-area snapshots; restore those baseline memberships
-before running a legacy artifact that does not understand composition selection.
-
 ## Soft desk visibility in Sync
 
-`0.1.0.dev7` replaces v6's hard tabletop cutoff and unconditional Play wall-wash
-lift. Light below the desk fades over 15 cm at the table edge. The band widens by
+Light below the desk fades over 15 cm at the table edge. The band widens by
 one centimeter for each centimeter of lateral distance outside the desk's sides;
 desk width and saved fixture position determine it. Monitor offset does not move
 the desk shadow. This is a front-wall approximation with a 1:1 spread, not a
@@ -768,14 +710,9 @@ shine through. Visibility attenuates raw RGB16 before existing calibration;
 composition, power, native membership and scene playback stay independent of it.
 The glow layer uses screen blending so dim emitted colors cannot darken the grid.
 
-Real streaming checks confirmed three black Play outputs and the expected graded
-Govee output, with owner power and layout preserved. See
-`evidence/sync-soft-visibility.json` for exact tests and acceptance limits.
-
 ## Editable Sync visibility and floor constraints
 
-`0.1.0.dev8` shares a validated six-point visibility polygon between Light Studio
-and the adapter. Optional v3 `syncZone` stores horizontal positions relative to
+Light Studio and the adapter share a validated six-point visibility polygon. Optional v3 `syncZone` stores horizontal positions relative to
 half the table width and vertical offsets from its top. Custom points therefore
 follow table resizing. Missing/null selects the automatic 15 cm band and lateral
 spread. A save from an older client that omits the field preserves a custom zone;

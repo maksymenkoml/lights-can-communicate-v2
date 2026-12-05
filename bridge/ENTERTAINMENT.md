@@ -1,5 +1,9 @@
 # Entertainment relay
 
+> **Historical record.** The first Sync relay of November 2026, when the adapter ran on a Mac.
+> For Sync today see [core/README.md](../core/README.md) and the
+> [feature status](../docs/status.md).
+
 This opt-in mode adds a video path to the existing six-light desk setup.
 It is not a packaged Homebridge plugin or a NAS deployment.
 

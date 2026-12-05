@@ -1,5 +1,9 @@
 # Local recovery checks
 
+> **Historical record.** The recovery checks of November 2026, when the adapter ran on a Mac.
+> "Automated faults" and "Lost diyHue files" still describe current tests. Restart the core
+> as a whole: the Docker commands below are for the old setup.
+
 These results distinguish actual transport
 tests, simulated native I/O, and owner/physical acceptance.
 
