@@ -1,5 +1,9 @@
 # Govee Signe gradient mode
 
+> **Historical record.** The gradient pilot of November 2026, when the adapter ran on a Mac.
+> "DreamView streaming during Sync" and "Per-lamp calibration" still describe how the core
+> drives an H6076. Models and limits are in [core/README.md](../core/README.md).
+
 This is an explicit extension of the six-light desk setup. It does not deploy
 to NAS or replace Apple Home/Homebridge accessories.
 

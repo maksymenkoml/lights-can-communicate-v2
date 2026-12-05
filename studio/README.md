@@ -1,13 +1,11 @@
-# Light Studio (local setup studio)
+# Light Studio
 
-Light Studio is the front wall of the desk drawn as a room: the desk, the
-monitor and the selected lamps at their real sizes. Edits save automatically to
-the desk layout that Sync uses. The design is described in
-`docs/design/2026-11-18-light-studio-redesign.md`.
+Light Studio is the page where the owner places, names and sets up the lamps. It draws the
+room with its furniture, display and lamps at their real sizes. Edits save automatically to
+the layout that Sync and scenes use.
 
-Light Studio runs as the `studio` container of the NAS Compose project (see
-`core/README.md`). It is published on `setup.port` (default 19881) of the NAS:
-open `http://<NAS address>:19881` yourself; the server never opens a browser.
+Light Studio runs inside the core container (see `core/README.md`). It is published on
+`setup.port` (default 19881) of the NAS: open `http://<NAS address>:19881`.
 For development only, `python3 -B studio/server.py` from the repository root
 serves the same pages on loopback.
 

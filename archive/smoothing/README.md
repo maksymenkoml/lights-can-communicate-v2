@@ -1,5 +1,8 @@
 # Animation pacing measurements
 
+> **Historical record.** Measurements of the [palette command line](../palette-cli/README.md),
+> November 2026.
+
 The same desk, Hue Vapor wave in dynamic Play, speed 0.881, and both Govee
 brightness multipliers at 0.5 were used for both runs. Each run requested a
 15-second window and finished at the next Hue read boundary.

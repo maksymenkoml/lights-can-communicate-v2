@@ -1,10 +1,10 @@
 # Homebridge power coordination overlay
 
-Superseded by `homebridge/` (platform `LightsCanCommunicateV2`), where the core
-executes power itself and no Govee plugin file is patched. This overlay stays
-in use until that migration is authorized and performed.
+> **Historical record.** The core's own HomeKit bridge replaced this overlay: see
+> [homebridge/README.md](../homebridge/README.md). An installation does not need it. The
+> code stays for installs with `power_authority` `owner`.
 
-Installed as an approved compatibility overlay on the NAS on 2026-11-14.
+It was installed as an approved compatibility overlay on the NAS on 2026-11-14.
 Existing HomeKit accessories, bridge identity, services and pairing are retained.
 Automatic Apple Home Off/On has live API coverage; the owner confirmed physical
 Right Lamp Off. Existing scene execution and visual On acceptance remain separate

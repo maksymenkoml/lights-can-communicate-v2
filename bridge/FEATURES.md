@@ -1,5 +1,8 @@
 # Features and Homebridge migration scope
 
+> **Historical record.** What was checked during the pilot in November 2026. The current list
+> is the [feature status](../docs/status.md).
+
 Status separates owner/physical acceptance, API observations, offline checks,
 and work that has not been implemented. Current physical video acceptance covers the PS5 menu and an owner-launched
 game. The owner reported that everything works great. The game title and
@@ -71,3 +74,80 @@ optical timing were not recorded.
 Package publication, full NAS runtime migration and a replacement setup UI are separate
 work. This document does not authorize a release or establish complete Hue API
 compatibility.
+
+## Pilot notes
+
+These notes were in `bridge/README.md` during the pilot.
+
+The virtual Hue bridge that the official Hue app and the Hue Sync Box pair with.
+The default mode uses a pinned diyHue runtime with two simulated color lamps.
+An explicit live mode can forward these two slots to our host adapter.
+This is not the final Homebridge plugin. Upstream physical `set_light`
+drivers remain blocked. Our separate adapter uses the pinned Govee allowlist.
+
+**Owner resume, 2026-11-13:** the owner explicitly resumed hardware testing.
+The sleep hold was released and the selected two-lamp live output was restarted.
+The hold mechanism remains available for later pauses. Do not remove a future
+`state/live-output-hold` without explicit owner permission.
+
+See [LIVE_ADAPTER.md](LIVE_ADAPTER.md) for scope, implementation, and evidence limits.
+
+**Desk expansion:** an opt-in six-light mode now adds the genuine monitor
+strip and the owner's three confirmed Hue Play lamps through a host-side,
+color-only proxy. The separate `Vapor wave DESK` scene aligns palette edges
+and center; Govee retain 0.65 brightness calibration. Static native readback
+is recorded in `evidence/live-desk-static.json`. The owner confirmed smooth
+six-light Play, intended colors, Stop, and Center calibration. A live Sync
+priority check observed paused writes during streaming and resumed commands
+after Sync stopped. The owner also confirmed visual return and continued
+animation. Sync Box reliability remains a separate investigation.
+
+See [ENTERTAINMENT.md](ENTERTAINMENT.md) for actual Sync Box video relay, PS5 menu/game/Stop acceptance, right-lamp pacing, and remaining hardware coverage limits. [FEATURES.md](FEATURES.md) separates verified features from Homebridge work.
+
+**Live desk layout:** the [setup studio](../studio/README.md) now saves
+the owner's six-role layout into the private shared state. Positions relative
+to the monitor update the eighteen-channel source area; each Govee retains
+three Signe anchors over seven physical zones. A controlled live Sync Box
+co-location/restore check confirmed changed zonal sampling without restarting
+Sync. Brightness corrections are consumed by both scene and video paths.
+Extra schematic drawings remain unbound; native area membership and physical
+device allowlists stay pinned. See `evidence/live-layout-hot-update.json`.
+
+See [RECOVERY.md](RECOVERY.md) for local fault coverage and the remaining cold
+Box connection limit. Established source connections survive idle input while
+the host video lease independently restores scenes. Start/Stop intent is fenced
+at the selected area's synchronous API state update, including delayed workers.
+
+The [power coordination overlay](../homebridge-power/README.md) is now installed
+on the NAS's existing Govee plugin. Its original Apple Home setter owns power
+intent; the scene/video renderer and virtual Hue bridge still run on the Mac.
+
+### Phase 1: simulated compatibility result
+
+Tested on 2026-11-13 with the owner's installed official Philips Hue app on
+iPhone. The exact application version was not recorded. The bridge recorded
+the client label `Hue#iPhone` and user agent `Dart/3.13 (dart:io)`.
+
+| Check | Result | Evidence boundary |
+| --- | --- | --- |
+| HTTP identity and HTTPS | PASS | Host API requests; separate test bridge ID |
+| Hue API v2 lights and room | PASS | Two `dummy` lights and one room |
+| iPhone pairing | PASS | Registered client and owner confirmation |
+| Room shown in official Hue app | PASS | Owner saw the TEST room |
+| Gallery Vapor wave creation | PASS | iPhone POSTed scene actions, metadata, palette, speed |
+| Static scene recall | PASS | Successful iPhone recall requests |
+| Play | PASS | Scene and both simulated lamps report `dynamic_palette` |
+| Physical Govee output/calibration | NOT CONNECTED | Existing Python controller remains separate |
+| Hue Sync / HDMI Sync Box | NOT TESTED | Not implied by room or scene compatibility |
+| NAS deployment / Homebridge plugin | PASS | The bridge runs in the NAS container profile; the own Homebridge plugin controls power (#9, #6) |
+
+The shipped metadata `1.67.0` / `1967054020` caused a mandatory firmware
+update screen without a skip button. The probe's public BSB002 metadata was
+changed to `1.78.0` / `1978545030`, matching the public values read from the
+working genuine bridge. After restarting the iPhone app, the owner reached
+the room and created/played Vapor wave. No actual firmware was installed and
+the genuine bridge was not modified. Bridge identity remains separate.
+
+This demonstrates the tested request paths, not complete Hue API parity.
+Declared version metadata must remain consistent with implemented features.
+Online version scraping is disabled to keep the bridge reproducible.
