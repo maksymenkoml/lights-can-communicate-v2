@@ -329,13 +329,9 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-tile:disabled{opacity:.4;cursor:default}
 .lp-row>span:nth-child(2){min-width:0}
 .lp-row .lp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lp-hue-address{display:flex;gap:6px;padding:4px 10px 8px}
-.lp-hue-error{padding:0 10px 8px}
 /* The Apple Home setup code: a QR code on white (scanners need the contrast) and its digits. */
 .ah-qr{width:112px;height:112px;flex:none;border-radius:4px}
-.ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.08em}
-.lp-row.hue-pairing{grid-template-columns:44px 1fr auto}
-.lp-row.hue-pairing .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
+.ah-code{font-size:var(--fs-title);font-weight:600;letter-spacing:.02em;white-space:nowrap}
 .lp-flash{animation:lp-flash 1.2s ease}
 @keyframes lp-flash{0%,40%{background:var(--soft)}}
 #stage .lamp.list-hover .outline{opacity:1!important;stroke:var(--accent)}
@@ -555,10 +551,15 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .bridge-row .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent);font-variant-numeric:tabular-nums}
 .bridge-hint{display:block;margin:0;padding:0 14px 6px 40px;color:var(--muted);font-size:var(--fs-small);line-height:1.35}
 .bridge-card .note{padding:2px 14px 6px 40px}
+.bridge-end{display:flex;align-items:center;gap:4px}
+.bridge-end .quiet{margin-right:-10px}
 .bridge-card .ah-actions{display:flex;justify-content:flex-end;gap:6px;padding:0 14px 8px 40px}
-.bridge-card .ah-setup{display:flex;align-items:center;gap:12px;padding:2px 14px 10px 40px}
-.bridge-card .ah-setup>div{display:grid;gap:2px;padding:0}
-.bridge-card .ah-setup .bridge-hint{padding:0}
+.bridge-card .card-back{display:flex;align-items:center;gap:6px;padding:8px 14px 8px 6px;border-bottom:1px solid var(--line)}
+.bridge-card .card-back b{font-weight:600}
+.bridge-view{display:grid;justify-items:start;gap:10px;padding:14px}
+.bridge-view>.find-list,.bridge-view>.find-address{width:100%}
+.bridge-card .bridge-view .note{padding:0}
+.bridge-card .ah-setup{display:flex;align-items:center;gap:12px}
 @media(max-width:850px){.bridge-control{right:116px}}
 @media(max-width:550px){
  .bridge-control{right:88px;bottom:20px}
@@ -578,7 +579,6 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .room-chevron{width:14px;height:14px;color:var(--muted);transition:transform .2s}
 .room-switch[aria-expanded=true] .room-chevron{transform:rotate(180deg)}
 .app.no-sync #sync-box,.app.room-pending #sync-box{display:none}
-.lp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:6px 0 0;border-top:1px solid var(--line);font-size:var(--fs-small);color:var(--muted)}
 .room-cards{position:absolute;z-index:9;width:max-content;max-width:calc(100% - 24px);padding:12px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font-size:var(--fs-ui)}
 .rc-grid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,150px));grid-auto-rows:1fr;gap:10px}
 .rc-grid>*{min-width:0}
@@ -610,3 +610,62 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .rc-card.confirm .confirm{background:none}
 .rc-hint{margin:8px 2px 0;font-size:var(--fs-small);color:var(--muted)}
 #object-menu .card-refusal{padding:2px 14px 10px}
+
+/* The first setup: one window over the room, the same size at every step. */
+.setup{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:12px;background:color-mix(in srgb,var(--canvas) 55%,transparent);color:var(--text);font-size:var(--fs-ui)}
+.setup[hidden],.setup:not([hidden])~.empty-room{display:none}
+.setup-window{display:flex;flex-direction:column;width:400px;min-height:392px;max-height:100%;padding:14px 22px 20px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);box-shadow:var(--shadow)}
+.setup header{display:flex;align-items:center;gap:4px;min-height:28px;margin-bottom:14px;color:var(--muted);font-size:var(--fs-small)}
+.setup header .icon-btn{margin-left:-8px}
+.setup h2{flex:1;margin:0;color:var(--text);font-size:var(--fs-title);font-weight:600}
+.setup h2:focus-visible{outline:none}
+.setup-body{display:grid;align-content:start;justify-items:start;gap:14px;flex:1;min-height:0}
+.setup-body>.note,.setup-body>.find-list,.setup-body>.find-address,.setup-list,.setup-pick{width:100%}
+.setup footer{display:flex;align-items:center;justify-content:flex-end;padding-top:16px}
+.setup-wait{display:flex;align-items:center;gap:8px;margin:0 auto 0 0;color:var(--muted)}
+.setup .setup-wait i{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:setup-wait 1s linear infinite}
+@keyframes setup-wait{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.setup .setup-wait i{animation:none}}
+.setup .note{font-size:var(--fs-ui)}
+.setup i{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid var(--line);border-radius:5px;font-style:normal}
+.setup i svg{width:13px;height:13px}
+.setup-pick{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:-8px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);font-size:var(--fs-ui);font-weight:500;text-align:left;transition:opacity .2s ease,transform .2s ease,visibility .2s,border-color .15s ease,background .15s ease}
+.setup-pick.away{visibility:hidden;opacity:0;transform:translateY(-10px)}
+@media (prefers-reduced-motion:reduce){.setup-pick{transition:none}}
+.setup-pick:hover{border-color:var(--accent)}
+.setup-pick[aria-checked=true]{border-color:var(--accent);background:var(--soft)}
+.setup-pick[aria-checked=true] i{border-color:var(--accent);background:var(--accent);color:#fff}
+.setup-lamps{max-height:min(330px,50dvh);margin:0 -10px;overflow:auto}
+.setup-body>.setup-lamps{width:calc(100% + 20px)}
+.setup-lamps h3{margin:0;padding:0 10px 2px;color:var(--muted);font-size:var(--fs-small);font-weight:500}
+.setup-lamps>:not(h3)+h3{margin-top:14px}
+.setup-lamps .note{padding:4px 10px 0}
+.setup-lamps>.btn{margin:8px 10px 0}
+.setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
+.setup .lp-status svg{width:15px;height:15px}
+.setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}
+.setup [data-bridge=press]{justify-self:center}
+.setup .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.setup-list{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.setup-list li{display:flex;align-items:center;gap:12px;font-weight:500}
+.setup-list i{border-radius:50%}
+.setup-list .ok i{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface));color:var(--ok)}
+.setup-list em{margin-left:auto;color:var(--muted);font-style:normal;font-weight:400}
+.setup .ah-setup{display:flex;align-items:center;gap:20px}
+.setup .ah-qr{width:168px;height:168px}
+.setup .ah-code{display:block;margin-bottom:4px}
+/* Choosing a device on the network, in the first setup and in the Bridge card. */
+.find-list{display:grid;gap:6px}
+.find-list .card-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-ctl);color:var(--text);font-size:var(--fs-ui);text-align:left}
+.find-list .card-row:hover{border-color:var(--accent);background:var(--soft)}
+.find-list .card-row svg{width:16px;height:16px;flex:none;color:var(--muted)}
+.find-list .card-row span{flex:1}
+.find-list .card-row em{color:var(--muted);font-style:normal}
+.find-list .card-row svg:last-child path,.setup .icon-btn path{fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+.find-address{display:flex;gap:6px}
+.find-list+.btn.quiet{margin:-6px 0 0 -11px}
+.find-ask{margin:0;line-height:1.45}
+.find-ask+.btn{justify-self:center}
+.find-press{display:flex;align-items:center;gap:14px;width:100%}
+.find-press p{flex:1;margin:0;line-height:1.45}
+.find-press .box-ring svg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}

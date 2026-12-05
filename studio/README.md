@@ -43,6 +43,27 @@ files and credentials are never served. The page makes no external requests.
   return through "Found".
 - The view is not stored: neither in the layout nor in the browser.
 
+## First setup
+
+A fresh install (no saved layout and no connected lamp) opens one window over the room.
+It asks **What do you have?** (Philips Hue lamps, Hue Sync Box, Govee lamps and, with
+Govee lamps, Apple Home) and then connects that, one step at a time: Hue bridge, Lamps,
+Hue app (for an owner of Hue lamps or a Sync Box), Sync Box, Apple Home. Every step
+happens in the window; the rest of the page waits. The lamps are listed by maker, so a
+missing one shows why (no Hue bridge, or no LAN Control). An added lamp gets a free place
+along the wall and is connected at once, one lamp after another, because the core
+restarts for each. A step moves on by itself from the real state; **Skip** leaves it and
+the back arrow returns to it. Apple Home is not a step without HomeKit power.
+`setup.json` in the state folder keeps the answers, the skipped steps and whether the
+owner closed the window (`bridge/first_run.py`).
+
+- `GET /api/setup`: `{"open": false}`, or `open`, `have` (`govee`, `hue`, `box`,
+  `home`; `null` before the owner answers), `skipped` (`hue`, `lamps`, `home`, `app`,
+  `box`) and whether a Hue app (`app`) and a Sync Box (`box`) are paired with the virtual
+  bridge. Both are `null` while the bridge does not answer.
+  The client names stay on the server.
+- `POST /api/setup`: `{"have": [...]}`, `{"skipped": [...]}` or `{"closed": true}`.
+
 ## Depth
 
 - The room is a 3D view from the front: the monitor wall faces you, the floor
@@ -281,8 +302,8 @@ is not reachable. Removing a row from the layout does not disconnect its light.
 ## Objects panel
 
 The Objects button opens one panel for everything in the room: Lamps, Furniture,
-Found lamps, the Sync Box and the Hue bridge. Apple Home is not here: it is a
-connection of our bridge and lives in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
+Found lamps and the Sync Box. Apple Home and the physical Hue bridge are not here: they
+are connections of our bridge and live in the Bridge card (see Bridge pairing). Pointing at a row marks its object in
 the room (a lamp's outline; a frame round the desk, a nightstand, the display or
 the Sync Box), and clicking the row selects it. Furniture lists the desk, the
 nightstands (cabinets) and the display with their sizes. The trash on a row, or
@@ -384,7 +405,7 @@ Sync Box".
 Without a box the block offers Connect Sync Box and opens two steps inside it:
 1 Choose your Sync Box (the boxes that answer an mDNS query for `_huesync._tcp`,
 or an IP address; a container without host networking cannot receive multicast)
-and 2 Hold the button on the box (a 30-second countdown while the server asks the
+and 2 Hold the button on the box (a 60-second countdown while the server asks the
 box for a registration once a second; the owner holds the button until the box's
 light blinks green). Errors appear at their step. Forget Sync Box asks first and
 removes the registration on the box when it answers.
@@ -460,10 +481,16 @@ server only, never returned or logged. Routes (local origin only):
 | `GET /api/bridge` | | `{"name", "ip", "pairing_until", "now"}`: `name` is the gateway's (`null` if unreadable), `ip` its LAN address, `pairing_until` the end of the open window in epoch seconds or `null`, `now` the server's clock; 503 `{"reason": "unavailable", "ip", "pairing_until", "now"}` when the gateway does not answer: the window Light Studio opened still counts down |
 | `POST /api/bridge/pairing` | `{}` | `{"pairing_until", "now"}` with the new window; the card keeps the name and address it read; 503 with `reason` `token` (no token, or the gateway refuses it) or `unavailable` |
 
-The second row is **Apple Home**, with its state on the right (Added, Not added,
-Through Homebridge, Moving, Off, Not running). Added is only that status. In the other
-states what the owner needs shows under the row: the setup code (QR and digits), the
-move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
+The second row is **Hue bridge**, the owner's physical bridge, which Light Studio pairs
+with to control the Hue lamps. **Connect** takes the whole card: it lists the bridges on
+the network, and **Another address** takes an IP address; then the owner presses the
+button on the bridge within 60 s, which start after the owner confirms. **Change** pairs another bridge or a new address. One
+from the service configuration is only shown.
+
+The last row is **Apple Home**, with its state on the right (Added, Through Homebridge,
+Moving, Off, Not running), or **Show code** while the lamps are not added: the
+setup code (QR and digits) then takes the whole card. Added is only that status. In the other
+states what the owner needs shows under the row: the move hint with Add as new and Move from Homebridge, a refusal, or the reason. While Apple Home
 needs the owner (any state but Added and Off), the Bridge button shows a small
 attention dot and its tooltip and screen-reader text say "Apple Home needs setup";
 the card never opens by itself. The state is read when the page loads and when the
@@ -474,7 +501,7 @@ needs nothing. A failed read keeps the last state; only a server without Apple H
 last name it read and the configured address from the 503 answer.
 
 The Apple Home row shows what the built-in HomeKit bridge reports. Before the lamps
-are in Apple Home, it shows the setup code as a QR code and digits to scan in the Home
+are in Apple Home, it offers the setup code as a QR code and digits to scan in the Home
 app; then its status is Added. When the bridge does not run, the status is Not
 running with the reason; with HomeKit power off in `core.json`, it is Off. An
 install whose Homebridge plugin was paired offers **Move from Homebridge**: the

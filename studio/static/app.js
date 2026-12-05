@@ -2009,7 +2009,17 @@ async function changeLink(l,kind){
  // The deadline holds even when /api/live stops answering.
  if(status===200&&body.accepted===true){tell((kind==='connect'?'Connecting ':'Disconnecting ')+l.name);setTimeout(settleLinks,LINK_TIMEOUT_MS+50);return}
  linking.delete(l.id);paintLink();
+ if(body.reason==='restarting'&&linkQueue.includes(l.id))return 'again';
  tell(status===409?LIGHT_REFUSED[body.reason]||'The lamp cannot be '+(kind==='connect'?'connected':'disconnected')+' now':verb+' failed: the adapter is not responding');
+}
+// The core restarts for each new lamp, so the lamps chosen in the first setup connect one
+// after another.
+let linkQueue=[];
+async function linkNext(){
+ const l=lamps.find(l=>l.id===linkQueue[0]);
+ if(linking.size||!linkQueue.length)return;
+ if(l?.unbound&&await changeLink(l,'connect')==='again'){setTimeout(linkNext,SETUP_POLL_MS);return}
+ linkQueue.shift();paintSetup();linkNext();
 }
 // A finished change says so; one the core never confirms gives up after a while.
 function settleLinks(){
@@ -2019,9 +2029,9 @@ function settleLinks(){
   if(done){linking.delete(id);changed=true;if(l)tell((link.kind==='connect'?'Connected ':'Disconnected ')+l.name)}
   else if(performance.now()-link.since>LINK_TIMEOUT_MS){linking.delete(id);changed=true;if(l)tell((link.kind==='connect'?'Connecting ':'Disconnecting ')+l.name+' did not finish')}
  }
- if(changed)paintLink();
+ if(changed){paintLink();linkNext()}
 }
-function paintLink(){if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
+function paintLink(){paintSetup();if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
 function setLamp(l,change,message){remember();change(l);render();if(message)tell(message);refreshCard()}
 // With the lamps in Apple Home a Govee lamp leaves it on Disconnect; a migrated Hue lamp's
 // HomeKit accessory and Hue app light stay, without a response.
@@ -2375,8 +2385,8 @@ function foundRows(){
 }
 // The physical Hue bridge: Light Studio pairs it after its link button is pressed.
 // The keys stay in the core's private state; the page only sees name and address.
-let hueBridge={state:'unknown'},hueFlow=false,hueFound=null,hueAddress='',hueError='',hueTimer=null,hueBusy=false;
-const HUE_PAIR_S=30;
+let setup=null,setupShown=null;
+let hueBridge={state:'unknown'},hueFlow=false,hueFound=null,hueTyped=false,hueAsk='',hueAddress='',hueError='',hueTimer=null,hueBusy=false;
 const hueGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="3.5" width="13" height="13" rx="3.5"/><circle cx="10" cy="10" r="2.6"/></svg>';
 const HUE_RESULTS={timeout:'The button was not pressed in time.',failed:'The bridge did not accept the connection.'};
 async function hueCall(path,body){
@@ -2384,67 +2394,74 @@ async function hueCall(path,body){
  catch{return {status:0,body:{}}}
 }
 async function refreshHueBridge(){
- const r=await hueCall('/api/hue-bridge');
- const before=hueBridge.state;
+ const r=await hueCall('/api/hue-bridge'),was=hueBridge.state;
  if(r.status===200&&typeof r.body.state==='string')hueBridge=r.body;
- // A new pairing restarts the core with the bridge: look for its lamps again.
- if(before==='pairing'&&hueBridge.state==='paired'){hueFlow=false;startDiscovery()}
- if(hueBridge.state!=='pairing'&&hueBridge.result&&HUE_RESULTS[hueBridge.result])hueError=HUE_RESULTS[hueBridge.result];
- clearTimeout(hueTimer);hueTimer=hueBridge.state==='pairing'&&panelKind==='list'?setTimeout(()=>refreshHueBridge().then(paintPanel),1000):null;
+ if(was==='pairing'&&hueBridge.state!=='pairing'){hueError=HUE_RESULTS[hueBridge.result]||'';if(hueBridge.state==='paired'){hueFlow=false;hueAsk=''}}
+ clearTimeout(hueTimer);hueTimer=hueBridge.state==='pairing'&&(bridgeOpen||setup)?setTimeout(refreshHueBridge,1000):null;
+ paintBridge();
 }
 async function findHueBridges(){
- hueFlow=true;hueFound=null;hueError='';paintPanel();
+ hueFlow=true;hueFound=null;hueTyped=ahCode=false;hueAsk=hueError='';paintBridge();
  const r=await hueCall('/api/hue-bridge/find',{});
- hueFound=r.status===200&&Array.isArray(r.body.bridges)?r.body.bridges:[];paintPanel();
- if(!hueFound.length)$('#lamp-panel [data-hue-input]')?.focus();
+ hueFound=r.status===200&&Array.isArray(r.body.bridges)?r.body.bridges:[];paintBridge();
+ if(!hueFound.length)$('[data-hue-input]')?.focus();
 }
+// The owner first says they go to the bridge; only then its time starts.
+function askHueBridge(ip){hueAsk=ip;hueError=ip?'':'Enter an address on this network.';paintBridge()}
 async function pairHueBridge(ip){
  if(hueBusy)return;hueBusy=true;hueError='';
  const r=await hueCall('/api/hue-bridge/pair',{ip});hueBusy=false;
- if(r.status===200){hueBridge=r.body;hueFlow=false;await refreshHueBridge()}
- else hueError=r.status===400?'Enter an address on this network.':r.status===409?'Another Hue bridge has connected lamps. Remove them first.':'No Hue bridge answers at this address.';
- paintPanel();
+ if(r.status===200){hueBridge=r.body;await refreshHueBridge()}
+ else{hueAsk='';hueError=r.status===400?'Enter an address on this network.':r.status===409?'Another Hue bridge has connected lamps. Remove them first.':'No Hue bridge answers at this address.'}
+ paintBridge();
 }
-function hueRows(){
+// Devices found on the network, to choose one. An address is typed only when the search does
+// not list it. Attributes: data-<kind>-ip on a device, data-<kind> on the actions.
+function finderHtml(kind,icon,found,typed,input){
+ const row=(a,text)=>'<button type="button" class="card-row"'+attrs(a)+'>'+icon+text+iconSvg('next')+'</button>';
+ const field='<div class="find-address">'+ipField({placeholder:'IP address',...input})+btn('Connect',{['data-'+kind]:'address'})+'</div>';
+ if(!found)return '<p class="note">Looking on this network…</p>';
+ if(!found.length)return '<p class="note">None found on this network. Enter its IP address.</p>'+field;
+ return '<div class="find-list">'+found.map(d=>row({['data-'+kind+'-ip']:d.ip},'<span>'+esc(d.name)+'</span><em>'+esc(d.ip)+'</em>')).join('')+'</div>'
+  +(typed?field:btn('Another address',{['data-'+kind]:'type'},'sm quiet'));
+}
+const badNote=text=>text?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(text)+'</span></p>':'';
+const pressHtml=(left,cancel)=>'<div class="find-press">'+boxRing(Math.max(0,Math.min(BOX_PAIR_S,left|0)))+'<p>Waiting for the button…</p>'+btn('Cancel',cancel,'sm')+'</div>';
+const askHtml=(text,go)=>'<p class="find-ask">'+text+' You have one minute.</p>'+btn('I’m on my way',go,'primary');
+// Connecting the physical Hue bridge, in the Bridge card and in the first setup.
+function hueConnect(){
+ if(hueBridge.state==='pairing')return pressHtml(hueBridge.left,{'data-hue':'cancel'});
+ if(hueAsk)return askHtml('Next, go to the Hue bridge and press its round button.',{'data-hue':'go'})+badNote(hueError);
+ return finderHtml('hue',hueGlyph,hueFound,hueTyped,{'data-hue-input':true,'aria-label':'Hue bridge IP address',value:hueAddress})+badNote(hueError);
+}
+// The physical Hue bridge is a connection of ours, so the Bridge card shows it like Apple Home.
+function hueRow(){
  const b=hueBridge;if(b.state==='unknown')return '';
- if(b.state==='configured')return '<div class="lp-row found"><span class="lp-glyph">'+hueGlyph+'</span><span><span class="lp-name">Hue bridge</span><span class="lp-sub">Set in the service configuration</span></span><span class="lp-status">Connected</span></div>';
- const error=hueError?'<p class="note bad lp-hue-error" role="alert">'+boxSvg('alert')+'<span>'+esc(hueError)+'</span></p>':'';
- if(b.state==='pairing'){
-  const left=Math.max(0,Math.min(HUE_PAIR_S,b.left|0)),share=left/HUE_PAIR_S;
-  return '<div class="lp-row hue-pairing"><div class="box-ring"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="box-track" cx="22" cy="22" r="19"/><circle class="box-arc" cx="22" cy="22" r="19" style="stroke-dashoffset:'+(BOX_RING*(1-share)).toFixed(1)+'"/></svg><b>'+left+'</b></div><span><span class="lp-name">Press the button on the bridge</span><span class="lp-sub">'+esc(b.name)+' · '+esc(b.ip)+'</span></span>'+btn('Cancel',{'data-hue':'cancel'},'sm')+'</div>';
- }
- // Another bridge, or the same one at a new address, is paired through the same steps;
- // the core refuses another bridge while its Hue lamps are connected.
- if(b.state==='paired'&&!hueFlow)return '<div class="lp-row found"><span class="lp-glyph">'+hueGlyph+'</span><span><span class="lp-name">'+esc(b.name)+'</span><span class="lp-sub">'+esc(b.ip)+'</span></span>'+btn('Change',{'data-hue':'find','data-tooltip':'Pair a bridge again'},'sm')+'</div>'+error;
- if(!hueFlow)return '<div class="lp-row found"><span class="lp-glyph">'+hueGlyph+'</span><span><span class="lp-name">Hue bridge</span><span class="lp-sub">Connect it to add Hue lamps</span></span>'+btn('Connect',{'data-hue':'find'},'sm')+'</div>'+error;
- const rows=(hueFound||[]).map(f=>'<button class="lp-row found" data-hue-ip="'+esc(f.ip)+'"><span class="lp-glyph">'+hueGlyph+'</span><span><span class="lp-name">'+esc(f.name)+'</span><span class="lp-sub">'+esc(f.ip)+'</span></span><span class="lp-status">Pair</span></button>').join('');
- const hint=hueFound===null?'Looking on this network…':hueFound.length?'Found on this network:':'None found. Enter its IP address:';
- return '<div class="lp-empty">'+hint+'</div>'+rows
-  +'<div class="lp-hue-address">'+ipField({'data-hue-input':true,placeholder:hueFound?.length?'Or an IP address':'IP address','aria-label':'Hue bridge IP address',value:hueAddress})+btn('Pair',{'data-hue':'address'},'primary')+btn('Cancel',{'data-hue':'close'})+'</div>'+error;
-}
-// The Hue bridge shows only while it needs the owner: not connected yet, or pairing.
-// A paired bridge keeps one quiet line to pair another one; one from the service
-// configuration cannot be changed here.
-function hueSection(){
- if(hueBridge.state==='unknown'||hueBridge.state==='configured')return '';
- if(hueBridge.state==='paired'&&!hueFlow)return '<div class="lp-foot"><span>Hue bridge connected</span>'+btn('Change',{'data-hue':'find','data-tooltip':'Pair another bridge or a new address'},'sm quiet')+'</div>';
- return '<div class="lp-section"><span>Hue bridge</span><span>'+(['paired','configured'].includes(hueBridge.state)?'Connected':hueBridge.state==='pairing'?'Pairing':'Not connected')+'</span></div>'+hueRows();
+ const connected='<span class="bridge-status">Connected</span>';
+ // One from the service configuration cannot be changed here. Another bridge, or the same one
+ // at a new address, is paired through the same steps; the core refuses another bridge while
+ // its Hue lamps are connected.
+ return bridgeRow(hueGlyph,'Hue bridge','<span class="bridge-end">'+(b.state==='configured'?connected
+  :b.state==='paired'?connected+btn('Change',{'data-hue':'find','data-tooltip':'Pair another bridge or a new address'},'sm quiet')
+  :btn('Connect',{'data-hue':'find'},'sm'))+'</span>');
 }
 function hueClick(e){
- const ip=e.target.closest('[data-hue-ip]');if(ip){e.stopPropagation();pairHueBridge(ip.dataset.hueIp);return true}
- const b=e.target.closest('[data-hue]');if(!b)return false;e.stopPropagation();
+ const ip=e.target.closest('[data-hue-ip]');if(ip){askHueBridge(ip.dataset.hueIp);return true}
+ const b=e.target.closest('[data-hue]');if(!b)return false;
  const action=b.dataset.hue;
  if(action==='find')findHueBridges();
- else if(action==='address')pairHueBridge(hueAddress.trim());
- else if(action==='close'){hueFlow=false;hueError='';paintPanel()}
- else if(action==='cancel')hueCall('/api/hue-bridge/cancel',{}).then(r=>{if(r.status===200)hueBridge=r.body;hueError='';paintPanel()});
+ else if(action==='type'){hueTyped=true;paintBridge();$('[data-hue-input]')?.focus()}
+ else if(action==='address')askHueBridge(hueAddress.trim());
+ else if(action==='go')pairHueBridge(hueAsk);
+ else if(action==='close'&&hueBridge.state!=='pairing'){if(hueAsk)hueAsk='';else hueFlow=false;hueError='';paintBridge()}
+ else hueCall('/api/hue-bridge/cancel',{}).then(r=>{if(r.status===200)hueBridge=r.body;hueAsk=hueError='';paintBridge()});
  return true;
 }
 // Apple Home: the built-in HomeKit bridge says itself whether the Govee lamps are in
 // Apple Home. It is a connection of our bridge, so the Bridge card shows it. Until they are
-// added, the card shows the setup code to scan in the Home app;
+// added, Show code opens the setup code to scan in the Home app;
 // an install with the external Homebridge plugin moves to it with a Homebridge backup.
-let appleHome=null,ahBusy=false,ahError='',ahTimer=null;
+let appleHome=null,ahCode=false,ahBusy=false,ahError='',ahTimer=null;
 const ahGlyph='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-13z"/><path d="M8 16.5v-4h4v4"/></svg>';
 const AH_ERRORS={'not-a-backup':'This file is not a Homebridge backup.','no-plugin':'This backup has no Lights Can Communicate bridge.','no-identity':'This backup lacks the bridge keys. Add the lamps as new instead.','paired':'Apple Home already uses the built-in bridge.','too-large':'This file is too large for a Homebridge backup.','off':'HomeKit power is off in core.json.'};
 const AH_STATES=['not-added','added','not-running','off','external','waiting'];
@@ -2502,12 +2519,17 @@ function appleHomeRows(){
   const actions='<div class="ah-actions">'+btn('Add as new',{'data-ah':'new'},'sm quiet')+btn(ahBusy?'Moving…':'Move from Homebridge',{'data-ah':'move',...(ahBusy?{disabled:true}:{})},'sm')+'</div>';
   return rowOf('Through Homebridge',hint('Homebridge, Settings, Backup: download a backup and choose it here')+actions+error);
  }
- return rowOf('Not added','<div class="ah-setup">'+qrSvg(h.qr||[],h.setupCode||'')+'<div><span class="ah-code">'+esc(h.setupCode||'')+'</span><span class="bridge-hint">Scan it in the Home app</span></div></div>'+error);
+ return bridgeRow(ahGlyph,'Apple Home',btn('Show code',{'data-ah':'code'},'sm'))+error;
+}
+function appleHomeCode(){
+ const code=appleHome.setupCode||'';
+ return '<div class="ah-setup">'+qrSvg(appleHome.qr||[],code)+'<div><span class="ah-code">'+esc(code)+'</span><p class="note">Scan it in the Home app</p></div></div>';
 }
 function appleHomeClick(e){
  const b=e.target.closest('[data-ah]');if(!b)return false;e.stopPropagation();
  if(b.dataset.ah==='move')$('#ah-file').click();
  else if(b.dataset.ah==='new')appleHomeNew();
+ else if(b.dataset.ah==='code'){ahCode=!ahCode;paintBridge()}
  return true;
 }
 // The Sync Box is a device of one room. Another room adds it, or moves it in after a
@@ -2556,6 +2578,7 @@ async function placeBoxHere(){
  const ok=await roomChange('sync-box',{room:currentRoom});
  boxRoomBusy=false;boxRoomAsk=false;
  if(!ok){paintPanel();return}
+ render();
  if(box.state==='none'||box.state==='unauthorized'){closePanel();openBoxCard('connect');return}
  paintPanel();tell(moved?'Sync Box moved here':'Sync Box added here');
 }
@@ -2568,7 +2591,7 @@ function boxRoomClick(e){
  else if(action==='connect'){closePanel();openBoxCard('connect')}
  return true;
 }
-const PANEL_FOCUS=['data-furniture-add','data-box-room','data-hue-input','data-hue','data-hue-ip','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+const PANEL_FOCUS=['data-furniture-add','data-box-room','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
  const active=p.contains(document.activeElement)?document.activeElement:null;
@@ -2578,7 +2601,7 @@ function paintPanel(){
   +'<div class="lp-section"><span>Lamps</span></div>'+roomRows()
   +'<div class="lp-section"><span>Furniture</span></div>'+furnitureRows()
   +(found?'<div class="lp-section" id="lp-found"><span>Found</span></div>'+found:'')
-  +boxSection()+hueSection();
+  +boxSection();
  p.scrollTop=top;
  const caret=active?.selectionStart;
  if(focusAttr){const next=p.querySelector('['+focusAttr+(focusValue?'="'+focusValue+'"':'')+']');next?.focus({preventScroll:true});if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret)}
@@ -2630,16 +2653,16 @@ function restoreLamp(id){const l=lamps.find(l=>l.id===id&&l.enabled===false);if(
 function askRemove(id){
  if(id in FURNITURE){const refusal=furnitureRefusal(id);if(refusal){tell(refusal);return}if(!furnitureHere(id))return}
  else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus()}
-function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession);refreshHueBridge().then(paintPanel)}
-function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null;clearTimeout(hueTimer);hueTimer=null}
+function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession)}
+function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null}
 async function refreshDiscovery(session){
- if(panelKind!=='list'||session!==discoverySession||discoveryLoading===session)return;
+ if(panelKind!=='list'&&setupShown!=='lamps'||session!==discoverySession||discoveryLoading===session)return;
  discoveryLoading=session;
  try{const response=await fetch('/api/discovery',{cache:'no-store'});if(!response.ok)throw new Error('discovery');const snapshot=await response.json();if(session===discoverySession)discovery=snapshot}
  catch{if(session===discoverySession)discovery={connected:false,devices:[],providers:{}}}
  finally{
   if(discoveryLoading===session)discoveryLoading=null;
-  if(panelKind==='list'&&session===discoverySession){paintPanel();clearTimeout(discoveryTimer);discoveryTimer=setTimeout(()=>refreshDiscovery(session),DISCOVERY_POLL_MS)}
+  if((panelKind==='list'||setupShown==='lamps')&&session===discoverySession){paintPanel();paintSetup();clearTimeout(discoveryTimer);discoveryTimer=setTimeout(()=>refreshDiscovery(session),DISCOVERY_POLL_MS)}
  }
 }
 
@@ -2687,11 +2710,12 @@ function placedDepth(shape,position,furniture=[deskPiece(),...(environment.cabin
  }
  return DEPTH_DEFAULTS.free;
 }
-function placeDevice(entry,position){
+// The first setup places and connects at once (link); the owner moves the lamp later.
+function placeDevice(entry,position,link=false){
  if(lamps.length>=MAX_ROWS||lamps.some(l=>l.id===entry.id))return;
  if(roomsInfo&&roomOf(entry.id)!==currentRoom){
   const room=currentRoom;
-  roomChange('move',{light:entry.id,room}).then(ok=>{if(ok&&room===currentRoom&&roomOf(entry.id)===room)placeDevice(entry,position);else cancelPlacement()});
+  roomChange('move',{light:entry.id,room}).then(ok=>{if(ok&&room===currentRoom&&roomOf(entry.id)===room)placeDevice(entry,position,link);else cancelPlacement()});
   return;
  }
  remember();
@@ -2701,8 +2725,9 @@ function placeDevice(entry,position){
  const listed=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights);
  const l=m?{...migratedLamp(m),...(m.id===MONITOR?{x:environment.screen.x,h:environment.screen.h,d:environment.screen.d}:{x:position.x,h:position.h,d:position.d??placedDepth(m.shape,position)}),unbound:listed&&!enrolled.has(m.id)}
   :{id:entry.id,name:entry.name,model:entry.model,shape:entry.shape,form:entry.form,zones:entry.zones,x:position.x,h:position.h,d:position.d??placedDepth(entry.shape,position),scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:'sync',unbound:!enrolled.has(entry.id)};
- clampFixture(l);lamps.push(l);selected=l.id;
+ clampFixture(l);lamps.push(l);selected=link?null:l.id;
  cancelPlacement();render();
+ if(link){linkQueue.push(l.id);paintSetup();linkNext();return}
  // A lamp the core already drives needs no prompt.
  if(!l.unbound){tell('Added to layout');return}
  // The prompt opens beside the new lamp; Not now leaves it in the layout, not connected.
@@ -2887,7 +2912,7 @@ async function connectLayout(retried=false){
   if(saved.layout){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
-  }
+  }else render();// the room list says now whether the Sync Box is in this room
   serverReady=true;offlineNotice=false;keepView();refreshNames();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
@@ -3001,8 +3026,8 @@ function tooltipLabelText(node){
  const native=node.getAttribute('title');if(native){node.dataset.originalTitle=native;node.removeAttribute('title')}
  if(node.classList.contains('lp-row'))return '';
  if(node.id==='sync-status')return cornerStatus().detail;
- // Every control in the box card says what it does in its own words.
- if(node.closest('#box-card'))return '';
+ // Every control in the box card and in the first setup says what it does in its own words.
+ if(node.closest('#box-card,#setup'))return '';
  if(node.classList.contains('health-badge'))return node.dataset.tooltip;
  if(node.id==='undo')return node.disabled?'Nothing to undo':'Undo · ⌘Z';
  if(node.id==='redo')return node.disabled?'Nothing to redo':'Redo · ⇧⌘Z';
@@ -3247,7 +3272,7 @@ const panel=$('#lamp-panel');
 $('#ah-file').addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';appleHomeMove(file)});
 panel.addEventListener('click',e=>{
  if(e.target.closest('[data-close]')){e.stopPropagation();closePanel();return}
- if(hueClick(e)||boxRoomClick(e))return;
+ if(boxRoomClick(e))return;
  const rm=e.target.closest('[data-remove]');if(rm){e.stopPropagation();askRemove(rm.dataset.remove);return}
  const furnish=e.target.closest('[data-furniture-add]');if(furnish){e.stopPropagation();addFurniture(furnish.dataset.furnitureAdd);return}
  if(e.target.closest('[data-remove-cancel]')){e.stopPropagation();const id=confirmRemove;confirmRemove=null;paintPanel();panel.querySelector('[data-list-lamp="'+id+'"]')?.focus();return}
@@ -3257,8 +3282,6 @@ panel.addEventListener('click',e=>{
  const link=e.target.closest('[data-connect]');if(link){e.stopPropagation();const l=lamps.find(l=>l.id===link.dataset.connect);if(l)changeLink(l,'connect');return}
  const row=e.target.closest('[data-list-lamp]');if(row){e.stopPropagation();select(row.dataset.listLamp);paintPanel()}
 });
-panel.addEventListener('input',e=>{if(e.target.matches('[data-hue-input]')){hueAddress=e.target.value;if(hueError){hueError='';e.target.closest('.lp-hue-address')?.nextElementSibling?.remove()}}});
-panel.addEventListener('keydown',e=>{if(e.target.matches('[data-hue-input]')&&e.key==='Enter'){e.preventDefault();e.stopPropagation();pairHueBridge(hueAddress.trim())}},true);
 panel.addEventListener('mouseover',e=>{const row=e.target.closest('[data-list-lamp]');markLamp(row?.dataset.listLamp)});
 panel.addEventListener('mouseleave',()=>markLamp(null));
 panel.addEventListener('keydown',e=>{const row=e.target.closest('[data-list-lamp]');if(row&&e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();select(row.dataset.listLamp);paintPanel()}if(row&&e.target===row&&['Delete','Backspace'].includes(e.key)){e.preventDefault();e.stopPropagation();askRemove(row.dataset.listLamp)}});
@@ -3284,7 +3307,7 @@ window.addEventListener('blur',hideTooltip);window.addEventListener('resize',hid
 // The server owns the box and its token. The page sees public states only:
 // none, connecting, timeout, failed, ready, offline, unauthorized (unknown until the first answer).
 // Everything about the box, messages included, happens inside the corner block.
-const BOX_POLL_MS=3000,BOX_FAST_MS=1000,BOX_PAIR_S=30,BOX_RING=119.4,BOX_SAY_MS=4000;
+const BOX_POLL_MS=3000,BOX_FAST_MS=1000,BOX_PAIR_S=60,BOX_RING=119.4,BOX_SAY_MS=4000;
 const boxIcons={
  box:'<rect x="3" y="7" width="14" height="6.5" rx="1.6"/><path d="M6 10.2h.01M14 10.2h2"/>',
  bridge:'<rect x="3" y="10.5" width="14" height="6" rx="2"/><path d="M6.5 13.5h.01M7 7.8a4.2 4.2 0 0 1 6 0M4.8 5.4a7.5 7.5 0 0 1 10.4 0"/>',
@@ -3294,7 +3317,7 @@ const boxIcons={
  check:'<path d="m5 10.5 3.2 3L15 6.5"/>',
  alert:'<circle cx="10" cy="10" r="7"/><path d="M10 6.5v4.2M10 13.4h.01"/>'};
 const boxSvg=id=>'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+boxIcons[id]+'</svg>';
-let box={state:'unknown'},boxTimer=null,boxGeneration=0,boxBusy=null,boxCard=null,boxFound=null,boxForget=false,boxHtml='',boxAddress='',boxError='',boxSaid=null,boxSayTimer=null;
+let box={state:'unknown'},boxTimer=null,boxGeneration=0,boxBusy=null,boxCard=null,boxFound=null,boxForget=false,boxHtml='',boxTyped=false,boxAsk='',boxAddress='',boxError='',boxSaid=null,boxSayTimer=null;
 const boxPairing=()=>box.state==='connecting'||box.state==='timeout'||box.state==='failed';
 async function boxPost(action,body={}){
  try{const r=await fetch('/api/sync-box/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,body:await r.json().catch(()=>({}))}}
@@ -3351,6 +3374,7 @@ function paintBox(){
  said.hidden=!text;said.dataset.kind=boxSaid?.kind||'';if(said.innerHTML!==text)said.innerHTML=text;
  paintBoxCard();
  followSync();
+ paintSetup();
 }
 function boxRing(left){const share=Math.max(0,Math.min(1,left/BOX_PAIR_S));return '<div class="box-ring"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="box-track" cx="22" cy="22" r="19"/><circle class="box-arc" cx="22" cy="22" r="19" style="stroke-dashoffset:'+(BOX_RING*(1-share)).toFixed(1)+'"/></svg><b>'+left+'</b></div>'}
 function boxStep(n,state,title,body=''){return '<li class="box-step '+state+'"><i>'+(state==='done'?boxSvg('check'):n)+'</i><div><b>'+title+'</b>'+body+'</div></li>'}
@@ -3398,17 +3422,21 @@ function closeBoxCard(cancelPairing=true){
  boxCard=null;boxForget=false;boxError='';paintBox();
 }
 async function findBoxes(){
- const r=await boxPost('find');if(boxCard!=='connect')return;
+ const r=await boxPost('find');if(boxCard!=='connect'&&!setup)return;
  boxFound=r.status===200&&Array.isArray(r.body.boxes)?r.body.boxes:[];paintBox();
 }
 async function pairBox(ip){
  boxError='';paintBox();
+ if(setup&&!await setupBoxRoom())return;
+ boxAsk='';
  const r=await boxPost('pair',{ip});
  if(r.status===200)return applyBox(r.body);
  boxError=r.status===400?'Enter an address on this network, like 192.168.1.20.':'No Sync Box answered at '+ip+'.';
  paintBox();
 }
-function submitAddress(){boxAddress=$('#box-ip').value.trim();if(boxAddress)pairBox(boxAddress)}
+// In the first setup the owner first says they go to the box, as with the Hue bridge.
+function chooseBox(ip){if(setup){boxAsk=ip;paintSetup()}else pairBox(ip)}
+function submitAddress(){boxAddress=$('#box-ip').value.trim();if(boxAddress)chooseBox(boxAddress)}
 async function toggleSync(){
  if(box.state!=='ready'||boxBusy!==null)return;
  const active=!box.syncing;boxBusy=active;if(active)markSyncStart();paintBox();
@@ -3418,21 +3446,26 @@ async function toggleSync(){
 }
 function boxClick(e){
  if(roomPending())return;
- const ip=e.target.closest('[data-box-ip]');if(ip){pairBox(ip.dataset.boxIp);return}
+ const ip=e.target.closest('[data-box-ip]');if(ip){chooseBox(ip.dataset.boxIp);return}
  const b=e.target.closest('[data-box]');if(!b||b.disabled)return;
  const id=b.dataset.box;
  if(id==='connect')boxCard==='connect'?closeBoxCard():openBoxCard('connect');
  else if(id==='toggle')toggleSync();
  else if(id==='close')closeBoxCard();
  else if(id==='retry')pairBox(box.ip);
+ else if(id==='go')pairBox(boxAsk);
  else if(id==='address')submitAddress();
+ else if(id==='type'){boxTyped=true;paintBox();$('#box-ip')?.focus()}
+ else if(id==='cancel')boxPost('cancel').then(r=>applyBox(r.body));
  else if(id==='forget'){boxForget=true;paintBox();$('#box-card [data-box="forget-yes"]')?.focus()}
  else if(id==='forget-cancel'){boxForget=false;paintBox()}
  else if(id==='forget-yes'){closeBoxCard(false);boxPost('forget').then(r=>{applyBox(r.body);if(r.status===200)boxSay('Sync Box forgotten','ok')})}
 }
 $('#sync-box').addEventListener('click',boxClick);
-$('#sync-box').addEventListener('input',e=>{if(e.target.id==='box-ip'){boxAddress=e.target.value;if(boxError){boxError='';$('#box-card .note.bad')?.remove()}}});
-$('#sync-box').addEventListener('keydown',e=>{if(e.target.id==='box-ip'&&e.key==='Enter'){e.preventDefault();submitAddress()}});
+for(const id of ['#sync-box','#setup']){
+ $(id).addEventListener('input',e=>{if(e.target.id==='box-ip'){boxAddress=e.target.value;if(boxError){boxError='';$(id+' .note.bad')?.remove()}}});
+ $(id).addEventListener('keydown',e=>{if(e.target.id==='box-ip'&&e.key==='Enter'){e.preventDefault();submitAddress()}});
+}
 // The connect card stays open while the owner pairs the box; Cancel or Esc closes it.
 document.addEventListener('pointerdown',e=>{if(boxCard==='info'&&!e.target.closest('#sync-box,#stage [data-select="box"]'))closeBoxCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&boxCard){e.preventDefault();e.stopImmediatePropagation();closeBoxCard();$('#sync-box .box-bar button')?.focus()}},true);
@@ -3483,6 +3516,18 @@ async function pressLinkButton(){
  else bridgeError=bridgeErrors[r.body?.reason]||bridgeErrors.unavailable;
  paintBridge();
 }
+const linkLabel=()=>bridgeLeft()?'Pressed · '+bridgeClock(bridgeLeft()):'Link button';
+// Replaces the content and keeps the focus, with its caret, on the control the owner is on.
+function repaint(el,html){
+ const active=el.contains(document.activeElement)?document.activeElement:null,caret=active?.selectionStart;
+ const focusVisible=!!active?.matches(':focus-visible');
+ const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp'].find(a=>active.hasAttribute(a));
+ const had=attr&&'['+attr+'="'+active.getAttribute(attr)+'"]';
+ el.innerHTML=html;
+ const next=had?el.querySelector(had):null;next?.focus({preventScroll:true,focusVisible});
+ if(next&&Number.isInteger(caret))next.setSelectionRange(caret,caret);
+ return !active||!!next;
+}
 function paintBridge(){
  clearTimeout(bridgeTimer);bridgeTimer=null;
  const left=bridgeLeft();if(left===0)bridgeEnd=null;
@@ -3496,33 +3541,37 @@ function paintBridge(){
  card.hidden=!bridgeOpen;
  if(!bridgeOpen){if(card.innerHTML)card.innerHTML='';bridgeKeyHtml='';}
  else{
-  const html='<div class="bridge-head"><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div>'
+  // Connecting the Hue bridge and the Apple Home code each take the whole card.
+  const view=(name,back,body)=>'<div class="card-back">'+iconBtn(iconSvg('back'),'Back',back)+'<b>'+name+'</b></div><div class="bridge-view">'+body+'</div>';
+  const html=hueFlow||hueBridge.state==='pairing'?view('Hue bridge',{'data-hue':'close'},hueConnect())
+   :ahCode&&appleHome?.state==='not-added'?view('Apple Home',{'data-ah':'code'},appleHomeCode())
+   :'<div class="bridge-head"><b>'+esc(bridge?.name||'Hue bridge')+'</b><span>'+esc(bridge?.ip||'')+'</span></div>'
    +bridgeRow(boxSvg('bridge'),'Hue app, Sync Box','<button type="button" class="btn sm" data-bridge="press" aria-description="'+esc(BRIDGE_HINT)+'"></button>')
-   +(bridgeError?'<p class="note bad" role="alert">'+boxSvg('alert')+'<span>'+esc(bridgeError)+'</span></p>':'')
-   +appleHomeRows();
-  // The words change every second; the rest of the card is replaced only when it changes,
-  // and the focus stays on the Link button or the Apple Home action the owner is on.
-  if(html!==bridgeKeyHtml){
-   const active=card.contains(document.activeElement)?document.activeElement:null;
-   const had=active?.hasAttribute('data-ah')?'[data-ah="'+active.getAttribute('data-ah')+'"]':active?.hasAttribute('data-bridge')?'[data-bridge="'+active.getAttribute('data-bridge')+'"]':null;
-   bridgeKeyHtml=html;card.innerHTML=html;
-   if(had)card.querySelector(had)?.focus({preventScroll:true});
-  }
+   +badNote(bridgeError)+hueRow()+badNote(hueError)+appleHomeRows();
+  // The words change every second; the rest of the card is replaced only when it changes.
+  if(html!==bridgeKeyHtml){bridgeKeyHtml=html;repaint(card,html)}
   const press=card.querySelector('[data-bridge="press"]');
-  press.textContent=left?'Pressed · '+bridgeClock(left):'Link button';
-  press.classList.toggle('on',left>0);
-  press.disabled=bridgeBusy;
+  if(press){
+   press.textContent=linkLabel();
+   press.classList.toggle('on',left>0);
+   press.disabled=bridgeBusy;
+  }
  }
+ paintSetup();
  if(left>0)bridgeTimer=setTimeout(paintBridge,BRIDGE_TICK_MS);
 }
 function openBridgeCard(){
- bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();refreshAppleHome();
+ bridgeOpen=true;bridgeError='';paintBridge();refreshBridge();refreshAppleHome();refreshHueBridge();
  const card=$('#bridge-card');card.classList.remove('opening');void card.offsetWidth;card.classList.add('opening');
  card.querySelector('[data-bridge="press"]')?.focus();
 }
-function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=false;paintBridge()}
+function closeBridgeCard(){if(!bridgeOpen)return;bridgeOpen=hueFlow=ahCode=false;hueAsk=hueError='';paintBridge()}
 $('#bridge-toggle').addEventListener('click',()=>bridgeOpen?closeBridgeCard():openBridgeCard());
-$('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
+$('#bridge-card').addEventListener('click',e=>{if(appleHomeClick(e)||hueClick(e))return;if(e.target.closest('[data-bridge="press"]'))pressLinkButton()});
+for(const id of ['#bridge-card','#setup']){
+ $(id).addEventListener('input',e=>{if(e.target.matches('[data-hue-input]')){hueAddress=e.target.value;if(hueError){hueError='';paintBridge()}}});
+ $(id).addEventListener('keydown',e=>{if(e.target.matches('[data-hue-input]')&&e.key==='Enter'){e.preventDefault();askHueBridge(hueAddress.trim())}});
+}
 document.addEventListener('pointerdown',e=>{if(bridgeOpen&&!e.target.closest('#bridge'))closeBridgeCard()},true);
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&bridgeOpen){e.preventDefault();e.stopImmediatePropagation();closeBridgeCard();$('#bridge-toggle').focus()}},true);
 $('#bridge-toggle').insertAdjacentHTML('afterbegin',boxSvg('bridge'));
@@ -3766,6 +3815,189 @@ async function moveLamp(l,target){
  connectLayout();
 }
 
+// ------------------------------------------------------------- first setup --
+// A fresh install opens one window until the owner finishes it: it asks what the owner has,
+// then connects that, one step at a time. Everything happens in the window. A step moves on
+// by itself from the real state; Skip and Continue leave it. The server keeps the answers.
+const SETUP_POLL_MS=3000;
+let setupHave=null,setupPressed=false,setupTimer=null,setupAsks=false,setupHtml='',setupChange=0,setupSaves=Promise.resolve();
+const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
+const SETUP_STEPS=[
+ {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueAsk=hueError=''}},
+ {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
+ {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
+ {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;boxAsk='';findBoxes()}},
+ {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
+// Our HomeKit bridge has the Govee lamps only, so Apple Home is asked about after them.
+const SETUP_DEVICES=[['hue','Philips Hue lamps'],['box','Hue Sync Box'],['govee','Govee lamps'],['home','Apple Home']];
+// Without HomeKit power there is nothing to add to Apple Home.
+const setupHomeKit=()=>!!appleHome&&appleHome.state!=='off';
+// The Hue app belongs to an owner of Hue devices, the lamps to an owner of Hue or Govee ones.
+const setupSteps=()=>SETUP_STEPS.filter(s=>({lamps:['hue','govee'],app:['hue','box']}[s.id]||[s.id]).some(d=>setup.have.includes(d))&&(s.id!=='home'||setupHomeKit()));
+const setupStep=()=>setupSteps().find(s=>!s.done()&&!setup.skipped.includes(s.id));
+// Pairing with our bridge from an app, which asks to press the button on the bridge. A press
+// for the step before does not count as one for this step.
+function setupLink(where){
+ const left=setupPressed?bridgeLeft():0;
+ return '<ol class="setup-do"><li>'+where+' and choose <b>'+esc(bridge?.name||'Hue bridge')+'</b>'+(bridge?.ip?' ('+esc(bridge.ip)+')':'')+'.</li><li>When it asks for the bridge button, press it here:</li></ol>'
+  +btn(left?linkLabel():'Press the bridge button',{'data-bridge':'press'},left?'on':'primary')+badNote(bridgeError);
+}
+function setupBoxConnect(){
+ const ask=go=>askHtml('Next, go to the Sync Box and hold its button for about 3 seconds, until its light blinks green.',{'data-box':go});
+ if(boxConnected())return setupLink('In the app of the Sync Box, change the bridge');
+ if(box.state==='connecting')return pressHtml(box.remaining??BOX_PAIR_S,{'data-box':'cancel'});
+ if(boxPairing())return badNote(box.state==='failed'?'Light Studio could not save the connection.':'The button was not held in time.')+ask('retry');
+ if(boxAsk)return ask('go');
+ return finderHtml('box',boxSvg('box'),boxFound,boxTyped,{id:'box-ip','aria-label':'Sync Box IP address',value:boxAddress})+badNote(boxError);
+}
+// The Sync Box samples a display, so the saved room needs one before the box joins it.
+async function setupBoxRoom(){
+ if(roomsInfo?.sync)return true;
+ if(!environment.display){addFurniture('monitor');selected=null}
+ await settleSave();const ok=await roomChange('sync-box',{room:currentRoom});
+ render();return ok;
+}
+// Found lamps and the ones already in the room, in one order that does not change as they connect.
+const lampMakers=new Map();
+function setupLamps(){
+ for(const d of catalogRows())lampMakers.set(d.id,d.provider);
+ const here=activeLamps().filter(l=>linkable(l.id)).map(l=>({id:l.id,name:l.name,shape:l.shape,sub:lampInfo(l),added:!l.unbound||linking.has(l.id)||linkQueue.includes(l.id),connected:!l.unbound}));
+ const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:e.model,reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
+ return [...here,...found].map(l=>({...l,maker:lampMakers.get(l.id)??(goveeLight(l.id)?'govee':'hue')})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+}
+// The lamps by maker, so a missing one shows why: its bridge or its setting.
+function setupLampRows(lamps){
+ const group=(maker,name,hint)=>{
+  const rows=lamps.filter(l=>l.maker===maker);
+  return rows.length||setup.have.includes(maker)?'<h3>'+name+'</h3>'+rows.map(setupLampRow).join('')+(setup.have.includes(maker)?hint(rows.length):''):'';
+ };
+ const looking='<p class="note">Looking for lamps on this network…</p>',hue=['paired','configured'].includes(hueBridge.state);
+ const html=group('hue','Philips Hue',n=>n?'':hue?looking:btn('Connect the Hue bridge',{'data-setup':'hue'},'sm'))
+  +group('govee','Govee',n=>'<p class="note">'+(n?'A lamp is missing? ':'No lamps found yet. ')+'Turn on LAN Control for it in the Govee Home app.</p>');
+ return '<div class="setup-lamps">'+(html||looking)+'</div>';
+}
+function setupLampRow(l){
+ return '<div class="lp-row found"><span class="lp-glyph">'+(glyph[l.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
+  +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>';
+}
+// A free place along the wall; the owner drags the lamp to its own place later.
+function addSetupLamp(id){
+ const l=lamps.find(l=>l.id===id);if(l){linkQueue.push(id);paintSetup();linkNext();return}
+ const e=catalogEntries().find(e=>e.id===id);if(!e||catalogReason(e))return;
+ const form=formOf(e.id,e.shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
+ placeDevice({...e,form},{x,h:form==='table'?surfaceNear(x,DEPTH_DEFAULTS.free,0):form==='floor'?0:STEP},true);
+}
+async function refreshSetup(){
+ // A choice made from here on is newer than what this reads.
+ const change=setupChange;clearTimeout(setupTimer);await setupSaves;
+ const r=await hueCall('/api/setup');
+ // The first step depends on what is connected already.
+ if(r.status===200&&r.body.open===true)await Promise.all([refreshHueBridge(),refreshAppleHome()]);
+ takeSetup(r,change);
+ // A failed read is asked again, also the first one.
+ setupAsks=!!setup||![200,404].includes(r.status);
+ clearTimeout(setupTimer);if(setupAsks&&!document.hidden)setupTimer=setTimeout(refreshSetup,SETUP_POLL_MS);
+ paintSetup();
+}
+// An answer older than the last choice changes nothing. While the bridge does not answer, the
+// server does not know whether the Hue app and the Sync Box are linked: the last answer stays.
+function takeSetup(r,change){
+ if(r.status!==200||change!==setupChange)return;
+ const known=setup||{};setup=r.body.open===true?{...r.body,app:r.body.app??known.app,box:r.body.box??known.box}:null;
+}
+// Each save holds the whole list, so the saves go out one after another.
+function saveSetup(body){
+ const change=++setupChange;Object.assign(setup,body);paintSetup();
+ return setupSaves=setupSaves.then(async()=>{
+  const r=await hueCall('/api/setup',body);takeSetup(r,change);
+  if(r.status!==200)tell('Light Studio server is unavailable');
+  paintSetup();
+ });
+}
+function enterSetup(step){
+ const id=step?.id??null;if(id===setupShown)return;
+ const was=SETUP_STEPS.find(s=>s.id===setupShown);setupShown=id;setupPressed=false;was?.leave?.();step?.enter?.();
+}
+function paintSetup(){
+ const el=$('#setup');
+ if(!setup&&el.hidden)return;
+ // The rest of the page waits while the window is open.
+ if(el.hidden===!!setup){el.hidden=!setup;for(const n of el.parentNode.children)if(n!==el&&n.id!=='toast')n.inert=!!setup}
+ if(!setup){enterSetup(null);el.innerHTML=setupHtml='';return}
+ if(!setup.have&&!setupHave)setupHave=[];
+ const now=setupHave?null:setupStep();enterSetup(now);
+ const html='<div class="setup-window" role="dialog" aria-modal="true" aria-labelledby="setup-title">'+(setupHave?setupQuestion():now?setupStepHtml(now):setupReady())+'</div>';
+ if(html===setupHtml)return;
+ if(setupHave&&patchQuestion(el,html)){setupHtml=html;return}
+ const scroll=el.querySelector('.setup-lamps')?.scrollTop;setupHtml=html;
+ // A new step starts at its title; within a step the focus stays where it is.
+ const page=setupHave?'have':now?.id??'ready',moved=el.dataset.page!==page;el.dataset.page=page;
+ if(!repaint(el,html)||moved)el.querySelector('#setup-title').focus({preventScroll:true});
+ const list=el.querySelector('.setup-lamps');if(list&&scroll)list.scrollTop=scroll;
+}
+// The rows of the question stay in place and change, so Apple Home can fade in and out.
+function patchQuestion(el,html){
+ const next=document.createElement('div');next.innerHTML=html;
+ const rows=[...el.querySelectorAll('.setup-pick')],fresh=[...next.querySelectorAll('.setup-pick')];
+ if(!rows.length||rows.length!==fresh.length)return false;
+ rows.forEach((row,i)=>{row.className=fresh[i].className;row.setAttribute('aria-checked',fresh[i].getAttribute('aria-checked'));row.firstElementChild.innerHTML=fresh[i].firstElementChild.innerHTML});
+ return true;
+}
+const setupPage=(back,title,count,body,foot)=>'<header>'+back+'<h2 id="setup-title" tabindex="-1">'+title+'</h2><span>'+count+'</span></header><div class="setup-body">'+body+'</div><footer>'+foot+'</footer>';
+const setupBack=()=>iconBtn(iconSvg('back'),'Back',{'data-setup':'back'});
+function setupQuestion(){
+ const row=([id,name])=>{
+  const on=setupHave.includes(id),away=id==='home'&&!setupHave.includes('govee');
+  return '<button type="button" class="setup-pick'+(away?' away':'')+'" role="checkbox" aria-checked="'+on+'" data-setup-have="'+id+'"><i>'+(on?boxSvg('check'):'')+'</i>'+name+'</button>';
+ };
+ return setupPage('','What do you have?','',SETUP_DEVICES.filter(([id])=>id!=='home'||setupHomeKit()).map(row).join(''),btn('Continue',{'data-setup':'have'},'primary'));
+}
+function setupStepHtml(now){
+ const steps=setupSteps(),lamps=now.id==='lamps'?setupLamps():[],next=lamps.some(l=>l.added);
+ return setupPage(setupBack(),now.title(),steps.length>1?steps.indexOf(now)+1+' of '+steps.length:'',now.body(lamps),(now.waits?'<p class="setup-wait"><i></i>Continues by itself once connected</p>':'')+btn(next?'Continue':'Skip',{'data-setup':'skip'},next?'primary':'quiet'));
+}
+function setupReady(){
+ const rows=setupSteps().map(s=>{
+  let ok=false,said='Skipped';
+  if(s.id==='lamps'){
+   // A lamp counts once the core has it; one that is still connecting may fail.
+   const lamps=setupLamps(),added=lamps.filter(l=>l.connected).length,waiting=lamps.filter(l=>l.added&&!l.connected).length;
+   if(waiting)said='Connecting '+waiting+'…';else if(added){ok=true;said=added+' added'}
+  }else if(s.done()){ok=true;said=s.said()}
+  return '<li class="'+(ok?'ok':'')+'"><i>'+(ok?boxSvg('check'):'')+'</i>'+s.name+'<em>'+said+'</em></li>';
+ }).join('');
+ return setupPage(setupBack(),'Ready','','<ul class="setup-list">'+rows+'</ul>'+(!rows||rows.includes('Skipped')?'<p class="note">You can connect more later in Objects and Bridge.</p>':''),btn('Done',{'data-setup':'close'},'primary'));
+}
+// Once the window is gone, the room says what to do with the new lamps, until the next press.
+function setupArrange(){
+ if(setup||!activeLamps().length)return;
+ const hint=$('#placement-hint');hint.textContent='Drag each lamp to where it stands in your room';hint.hidden=false;
+ const hide=()=>{hint.hidden=true;document.removeEventListener('pointerdown',hide,true)};
+ document.addEventListener('pointerdown',hide,true);
+}
+$('#setup').addEventListener('click',e=>{
+ e.stopPropagation();
+ if(hueClick(e))return;
+ if(e.target.closest('[data-bridge="press"]')){setupPressed=true;pressLinkButton();return}
+ if(e.target.closest('[data-box],[data-box-ip]')){boxClick(e);return}
+ const lamp=e.target.closest('[data-setup-lamp]');if(lamp){addSetupLamp(lamp.dataset.setupLamp);return}
+ const pick=e.target.closest('[data-setup-have]')?.dataset.setupHave;
+ if(pick){setupHave=setupHave.includes(pick)?setupHave.filter(d=>d!==pick&&(pick!=='govee'||d!=='home')):[...setupHave,pick];paintSetup();return}
+ const id=e.target.closest('[data-setup]')?.dataset.setup,now=id&&!setupHave?setupStep():null;
+ if(id==='close')saveSetup({closed:true}).then(setupArrange);
+ else if(id==='have'){const have=setupHave;setupHave=null;saveSetup({have})}
+ else if(id==='hue')saveSetup({skipped:setup.skipped.filter(s=>s!=='hue')});
+ else if(id==='skip')saveSetup({skipped:[...setup.skipped,now.id]});
+ else if(id==='back'){
+  // Back to the devices, to the last step that was left unfinished, or to the question.
+  if(now&&(hueAsk||boxAsk)&&hueBridge.state!=='pairing'){hueAsk=boxAsk=hueError='';paintSetup();return}
+  const steps=setupSteps(),prev=steps.slice(0,now?steps.indexOf(now):steps.length).filter(s=>!s.done()).pop();
+  if(prev)saveSetup({skipped:setup.skipped.filter(s=>s!==prev.id)});
+  else{setupHave=setup.have;paintSetup()}
+ }
+});
+document.addEventListener('visibilitychange',()=>{if(setupAsks&&!document.hidden)refreshSetup()});
+
 // ----------------------------------------------------------------- start --
 $('#room-switch').addEventListener('click',e=>{e.stopPropagation();roomsOpen?closeRooms():openRooms()});
 store.remove('light-studio-view-v1');store.remove('light-studio-dark-scene-v1');
@@ -3773,4 +4005,5 @@ applyMode(mode);render();annotateTooltips();
 connectLayout();layoutTimer=setTimeout(followLayout,LAYOUT_POLL_MS);
 // The Disconnect warning names Apple Home when the lamps are there.
 refreshAppleHome();
+refreshSetup();
 if(!document.hidden){watchLive();refreshLive();refreshBox();}

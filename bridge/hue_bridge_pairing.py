@@ -23,7 +23,7 @@ from sync_box import box_address, mdns_search
 
 SERVICE = "_hue._tcp.local"
 DEVICE_TYPE = "lights_can_communicate#light_studio"
-PAIR_SECONDS = 30
+PAIR_SECONDS = 60
 READ_TIMEOUT = 3.0
 # The bridge answers a registration with this error until its link button is pressed.
 LINK_BUTTON_NOT_PRESSED = 101

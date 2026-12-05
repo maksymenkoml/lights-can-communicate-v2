@@ -31,6 +31,7 @@ RUNTIME_MODULES = (
     "govee_transport",
     "homekit_power",
     "lamp_names",
+    "first_run",
     "power_history",
     "power_owner",
     "power_requests",

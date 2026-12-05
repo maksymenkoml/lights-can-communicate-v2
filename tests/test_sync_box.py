@@ -156,7 +156,7 @@ class SyncBoxTests(unittest.TestCase):
         status = self.control.pair(self.box.ip)
         self.assertEqual(status["state"], "connecting")
         # The first request may already have waited a second.
-        self.assertIn(status["remaining"], (29, 30))
+        self.assertIn(status["remaining"], (59, 60))
         self.wait_for(lambda: len(self.box.calls) >= 3)
         self.assertFalse(self.path.exists())
         self.box.button = True
