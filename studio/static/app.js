@@ -3097,10 +3097,11 @@ function frontLamp(id,{x,y}){
  return top;
 }
 function pressedLamp(e){const n=e.target?.closest?.(LAMP_NODES);return !n?undefined:n.dataset.lamp||frontLamp(n.dataset.ghost,point(e))}
-document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:pressedLamp(e)}},true);
+document.addEventListener('pointerdown',e=>{skipClick=false;press={empty:false,lamp:pressedLamp(e),before:press.lamp}},true);
 // The release of a pressed light redraws it, and Chromium then sends no click and no double
-// click. The mousedown before the release still carries the click count.
-stage.addEventListener('mousedown',e=>{press.double=!e.button&&e.detail===2});
+// click. The mousedown before the release still carries the click count, which also counts a
+// press beside the light: both presses must be on the same one.
+stage.addEventListener('mousedown',e=>{press.double=!e.button&&e.detail===2&&press.before===press.lamp});
 stage.addEventListener('click',e=>{
  const mark=e.target.closest('.health-badge.switch-on');
  if(!mark||(e.button??0)!==0)return;
@@ -3221,9 +3222,10 @@ stage.addEventListener('pointermove',e=>{
 });
 stage.addEventListener('pointerup',e=>{
  if(pan&&e.pointerId===pan.id){endPan(true);return}
- if(!drag)return;const before=drag.before,clicked=!drag.moved&&selected==='box',card=drag.card,double=press.double&&!drag.moved&&!drag.handle;drag=null;
+ if(!drag)return;const {before,card,moved,handle}=drag,clicked=!moved&&selected==='box',double=press.double&&!moved&&!handle;drag=null;
  if(clicked){if(card)closeBoxCard();else openBoxCard(['ready','offline'].includes(box.state)?'info':'connect')}recordChange(before);endDragView();render();stage.querySelector(selectionFocus())?.focus({preventScroll:true});
  if(double)openLampCard(press.lamp);
+ if(moved)press.lamp=undefined;
 });
 stage.addEventListener('pointercancel',e=>{if(pan&&e.pointerId===pan.id)endPan(false);if(drag){const before=drag.before;drag=null;restore(before)}endDragView()});
 stage.addEventListener('keydown',e=>{

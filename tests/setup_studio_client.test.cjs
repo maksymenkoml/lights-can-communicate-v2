@@ -4667,6 +4667,12 @@ test('a double press on a light opens its card when the browser sends no click',
  await pressOn(2,{x:p.x+60,y:p.y});
  assert.equal(app.$('#object-menu').hidden,true,'a drag is not a double press');
  app.run('undo()');
+ await pressOn(2);
+ assert.equal(app.$('#object-menu').hidden,true,'the press after a drag is the first one');
+ const near={clientX:p.x+3,clientY:p.y};
+ app.dispatch(app.stage,'pointerdown',near);app.dispatch(app.stage,'mousedown',{...near,detail:1});app.dispatch(app.stage,'pointerup',near);await app.settle();
+ await pressOn(2);
+ assert.equal(app.$('#object-menu').hidden,true,'a press beside the light does not count');
  await pressOn(1);await pressOn(2);
  assert.equal(app.run('selected'),'play-left');
  assert.equal(app.$('#object-menu').hidden,false,'the light opens its card');
