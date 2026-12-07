@@ -1,6 +1,6 @@
 services:
   bridge:
-    image: diyhue/core@sha256:392c1c39a5b46168d1d6d8582abd266586bdd45d61fb3459fa95821c710ffcba
+    image: diyhue/core@sha256:452a187f708faaeefa62de6bf3be020ea64126d4d7121b12dfa7ed46f52bc31e
     container_name: tmp_lights_can_communicate_v2_hue_probe
     restart: "no"
     entrypoint: ["python3", "-u", "/probe/bootstrap.py", "--docker"]
