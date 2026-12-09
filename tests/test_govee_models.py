@@ -3,10 +3,13 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import govee_models  # noqa: E402
 from govee_models import (  # noqa: E402
     MODELS,
+    WHITE_LIMITS,
     capabilities,
     clamp_kelvin,
     mired_range,
@@ -67,6 +70,27 @@ class WhiteRangeTests(unittest.TestCase):
         ):
             with self.subTest(target=target):
                 self.assertEqual(white_range(target), expected)
+
+    def test_every_dictionary_model_gets_a_usable_range_inside_the_limits(self):
+        catalog = govee_models._catalog()
+        self.assertGreater(len(catalog._MODELS), 100)
+        for model in catalog._MODELS:
+            with self.subTest(model=model):
+                low, high = white_range({"light": "a", "model": model})
+                self.assertLessEqual(WHITE_LIMITS[0], low)
+                self.assertLess(low, high)
+                self.assertLessEqual(high, WHITE_LIMITS[1])
+                mired = mired_range((low, high))
+                self.assertLess(mired[0], mired[1])
+
+    def test_a_range_outside_the_limits_falls_back_to_the_safe_range(self):
+        catalog = govee_models._catalog()
+        for kelvin in ((9500, 12000), (1000, 1800), (9000, 9500), (5000, 5000)):
+            with self.subTest(kelvin=kelvin), patch.object(
+                    catalog, "profile",
+                    return_value={"type": None, "kelvin": kelvin, "rgb": True}):
+                self.assertEqual(white_range({"light": "a", "model": "HX"}),
+                                 catalog.SAFE_KELVIN)
 
     def test_mired_range_is_inside_the_homekit_limits(self):
         self.assertEqual(mired_range((2700, 6500)), (154, 370))

@@ -3,14 +3,16 @@
 The table below was generated once from two public sources, retrieved
 2026-12-09, and is committed as plain data (nothing is downloaded at run time):
 
-* govee2mqtt (https://github.com/wez/govee2mqtt, MIT License), ``src/undoc_api``
-  quirks table ``quirks.rs``: the icon of each light SKU, mapped to a type
+* govee2mqtt (https://github.com/wez/govee2mqtt, MIT License, Copyright (c)
+  2024-Present Wez Furlong), commit 6f5a8449ca63da8bdc7cc696288a993681ff2a69,
+  ``src/undoc_api`` quirks table ``quirks.rs``: the icon of each light SKU, mapped to a type
   (FLOOR_LAMP -> floor; DESK, NIGHTLIGHT -> table; STRIP, STRIP_ALT, TV_BACK ->
   strip; BULB -> bulb; FLOOD, SPOTLIGHT -> spot; CEILING -> ceiling;
   WALL_SCONCE -> wall; HEX, TRIANGLE -> panels; STRING -> string;
   OUTDOOR_LAMP -> other).
-* govee-local-api (https://github.com/Galorhallen/govee-local-api, Apache-2.0
-  License), ``light_capabilities.py``: the explicit white range and whether the
+* govee-local-api (https://github.com/Galorhallen/govee-local-api by Galorhallen,
+  Apache-2.0 License), commit 18aa5338fe3ae0071d227885816265edd2072b5d (branch
+  ``develop``), ``light_capabilities.py``: the explicit white range and whether the
   model has RGB. The library's own 2000-9000 K fallback is not copied: a model
   without an explicit range gets the safe 2700-6500 K.
 

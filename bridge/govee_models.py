@@ -95,14 +95,17 @@ def white_range(target):
     """Return the ``(min, max)`` kelvin of an adapter target's white.
 
     The range comes from the model in the core's Govee dictionary, inside
-    ``WHITE_LIMITS``; an unknown or missing model gets the safe range there. The
-    two migrated lamps without a model are H6076 lamps.
+    ``WHITE_LIMITS``; an unknown or missing model gets the safe range there, and so
+    does a model whose range lies outside those limits. The two migrated lamps
+    without a model are H6076 lamps.
     """
     model = target.get("sku") or target.get("model")
     if model is None and target.get("light") in LEGACY_LIGHTS:
         model = LEGACY_MODEL
-    low, high = _catalog().profile(model)["kelvin"]
-    return max(low, WHITE_LIMITS[0]), min(high, WHITE_LIMITS[1])
+    catalog = _catalog()
+    low, high = catalog.profile(model)["kelvin"]
+    low, high = max(low, WHITE_LIMITS[0]), min(high, WHITE_LIMITS[1])
+    return (low, high) if low < high else catalog.SAFE_KELVIN
 
 
 def clamp_kelvin(kelvin, bounds):

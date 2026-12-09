@@ -16,8 +16,9 @@ negative lens would hang below the anchor; every type here uses zero or more.
 * Every other mount places the anchor at the light itself (lens 0).
 
 The Hue archetype list is the ``DeviceArchetypes`` enum of aiohue
-(https://github.com/home-assistant-libs/aiohue, Apache-2.0 License); see
-``THIRD_PARTY_NOTICES.md``.
+(https://github.com/home-assistant-libs/aiohue by Paulus Schoutsen and Marcel van
+der Veldt, Apache-2.0 License), commit 24cf4ce2eec6dddb9fa6936be4693041bdf9db20,
+retrieved 2026-12-09; see ``THIRD_PARTY_NOTICES.md``.
 """
 
 MOUNTS = ("floor", "surface", "wall", "ceiling", "free")
@@ -42,7 +43,8 @@ TYPES = {
 }
 
 # Every archetype of aiohue DeviceArchetypes, one line per Light Studio type.
-# ``plug`` is not a light and is listed on its own.
+# ``plug`` is not a light and ``unknown_archetype`` is no type; both are listed on
+# their own.
 _ARCHETYPES = {
     "floor": ("hue_signe", "vertical_tube"),
     "floor-shade": ("floor_shade", "floor_lantern", "flexible_lamp"),
@@ -63,10 +65,12 @@ _ARCHETYPES = {
              "up_and_down_up", "up_and_down_down", "hue_play_wallwasher"),
     "string": ("string_light", "string_globe", "string_permanent", "string_icicle",
                "string_grid", "string_net", "christmas_tree"),
-    "other": ("unknown_archetype", "bridge_v2", "bridge_v3", "hue_chime", "hue_switch_module",
+    "other": ("bridge_v2", "bridge_v3", "hue_chime", "hue_switch_module",
               "bollard", "twilight", "twilight_front", "twilight_back"),
 }
 PLUG = "plug"
+# What Hue reports when no icon is set: the owner chooses the type in Light Studio.
+UNKNOWN_ARCHETYPE = "unknown_archetype"
 
 _BY_ARCHETYPE = {name: lamp_type for lamp_type, names in _ARCHETYPES.items() for name in names}
 _BY_ARCHETYPE[PLUG] = PLUG
@@ -76,8 +80,12 @@ def hue_type(archetype):
     """Return the Light Studio type of a Hue archetype.
 
     ``"plug"`` for a plug (not a light), ``"other"`` for a non-empty archetype this
-    table does not know (Hue adds new ones), ``None`` when there is no archetype.
+    table does not know (Hue adds new ones), ``None`` when there is no archetype or
+    it is ``unknown_archetype`` (Light Studio asks for the type).
     """
     if not isinstance(archetype, str) or not archetype.strip():
         return None
-    return _BY_ARCHETYPE.get(archetype.strip().lower(), "other")
+    name = archetype.strip().lower()
+    if name == UNKNOWN_ARCHETYPE:
+        return None
+    return _BY_ARCHETYPE.get(name, "other")

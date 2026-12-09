@@ -90,8 +90,9 @@ def hue_plan(data):
     Each is ``{slot, light, seed, model, channels, gradient}``. Like its native
     light, a light is a gradient light when it streams several channels, and a
     color bulb otherwise. A light outside the Entertainment area (no channels, for
-    scenes only) is a gradient light when the core's known-model table gives its
-    model several zones; the registry keeps no zones to count.
+    scenes only) is a gradient light when its registry record keeps several zones
+    (its catalog row at enrollment). A record without zones counts as the core's
+    known-model table gives its model, else as one zone.
     """
     if data is None:
         return []
@@ -103,9 +104,12 @@ def hue_plan(data):
         if item["provider"] != "hue" or item["id"] in MIGRATED_HUE:
             continue
         model, channels = item["hue"].get("model", "unknown"), len(item["hue"]["channels"])
+        zones = item["hue"].get("zones")
+        if type(zones) is not int:
+            zones = known_zones("hue", model) or 1
         lights.append({"slot": item["virtual"]["id_v1"], "light": item["id"],
                        "seed": item["virtual"]["seed"], "model": model, "channels": channels,
-                       "gradient": channels > 1 or (known_zones("hue", model) or 1) > 1})
+                       "gradient": channels > 1 or zones > 1})
     return sorted(lights, key=lambda item: int(item["slot"]))
 
 

@@ -60,7 +60,8 @@ class HueTypeTests(unittest.TestCase):
         self.assertEqual(len(HUE_ARCHETYPES), 78)
         for archetype in HUE_ARCHETYPES:
             with self.subTest(archetype):
-                self.assertIn(lamp_types.hue_type(archetype), SPEC_TYPES | {"plug"})
+                expected = {None} if archetype == "unknown_archetype" else SPEC_TYPES | {"plug"}
+                self.assertIn(lamp_types.hue_type(archetype), expected)
 
     def test_one_sample_per_row_of_the_table(self):
         samples = {
@@ -79,7 +80,7 @@ class HueTypeTests(unittest.TestCase):
             "hue_centris": "ceiling", "panels": "ceiling",
             "wall_lantern": "wall", "up_and_down": "wall", "hue_play_wallwasher": "wall",
             "string_light": "string", "christmas_tree": "string",
-            "unknown_archetype": "other", "bridge_v2": "other", "hue_chime": "other",
+            "unknown_archetype": None, "bridge_v2": "other", "hue_chime": "other",
             "hue_switch_module": "other", "bollard": "other", "twilight": "other",
             "twilight_front": "other", "twilight_back": "other",
         }
@@ -91,7 +92,7 @@ class HueTypeTests(unittest.TestCase):
         self.assertEqual(lamp_types.hue_type("plug"), "plug")
         self.assertEqual(lamp_types.hue_type("brand_new_archetype"), "other")
         self.assertEqual(lamp_types.hue_type(" Hue_Play "), "bar")
-        for missing in (None, "", "  ", 7, {}):
+        for missing in (None, "", "  ", 7, {}, "unknown_archetype", " Unknown_Archetype "):
             with self.subTest(missing):
                 self.assertIsNone(lamp_types.hue_type(missing))
 

@@ -112,6 +112,15 @@ class HuePlanTests(unittest.TestCase):
                     HUE, HUE_LIGHT, model, "room").to_dict()
                 (light,) = virtual_lights.hue_plan(data)
                 self.assertEqual((light["channels"], light["gradient"]), (0, gradient))
+        # Stored catalog zones decide for any model; a record without them follows
+        # the known-model table.
+        for model, zones, gradient in (("LCX004", 5, True), ("unknown", 7, True),
+                                       ("LCX005", 1, False), ("unknown", 1, False)):
+            with self.subTest(model=model, zones=zones):
+                data = LightRegistry.from_dict(base).with_scene_hue_light(
+                    HUE, HUE_LIGHT, model, "room", zones).to_dict()
+                (light,) = virtual_lights.hue_plan(data)
+                self.assertEqual((light["channels"], light["gradient"]), (0, gradient))
         # Several streamed channels make a gradient light whatever the model says.
         data = LightRegistry.from_dict(base).with_hue_light(
             HUE, sample()["hue"]["area_id"], HUE_LIGHT, HUE_SERVICE, 3, "unknown").to_dict()

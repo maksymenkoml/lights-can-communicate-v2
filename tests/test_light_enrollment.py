@@ -230,7 +230,29 @@ class HueEnrollmentTests(unittest.TestCase):
         light = stored.to_dict()["lights"][-1]
         self.assertEqual((light["id"], light["provider"], light["hue"]["model"]),
                          (self.new, "hue", "LCX005"))
+        self.assertEqual(light["hue"]["zones"], 9)
         self.assertEqual(stored.native_profile().channels[self.new], tuple(range(12, 19)))
+
+    def test_a_gradient_light_for_scenes_only_keeps_its_catalog_zones(self):
+        # A gradient light outside the known-model table, in a room without the
+        # Sync Box: the registry keeps the zones its gradient reports.
+        catalog = DeviceCatalog(clock=self.clock, ttl=20)
+        catalog.observe_hue(BRIDGE_ID, [
+            {"id": HUE_LIGHT, "type": "light", "metadata": {"name": "Gradient lamp"},
+             "owner": {"rid": HUE_SERVICE, "rtype": "device"},
+             "color": {"xy": {"x": 0.3, "y": 0.3}},
+             "gradient": {"points_capable": 5, "points": []}}],
+            [{"id": HUE_SERVICE, "product_data": {}}])
+        row = catalog.snapshot()["devices"][0]
+        self.assertEqual((row["model"], row["zones"]), ("", 5))
+        area = Area({"service": HUE_SERVICE, "segments": 1})
+        LightEnrollment(self.path, self.registry, catalog, busy=lambda: False,
+                        restart=lambda: None, area=area,
+                        rooms=Rooms(other={row["id"]})).enroll(row["id"])
+        self.assertEqual(area.calls, [])
+        light = LightRegistry.load(self.path).to_dict()["lights"][-1]["hue"]
+        self.assertEqual((light["model"], light["zones"], light["channels"]),
+                         ("unknown", 5, []))
 
     def test_hue_refusals_leave_the_registry_and_the_area_unchanged(self):
         before = self.path.read_bytes()
@@ -276,7 +298,7 @@ class HueEnrollmentTests(unittest.TestCase):
                 self.assertEqual(area.calls, calls)
                 self.assertEqual(self.scene_light(), (self.new, {
                     "light": HUE_LIGHT, "channels": [], "model": "LCX005",
-                    "outside": reason}))
+                    "outside": reason, "zones": 9}))
                 stored = LightRegistry.load(self.path)
                 self.assertNotIn(self.new, stored.native_profile().ids)
                 self.assertEqual(stored.hue_lights().light_ids[self.new], HUE_LIGHT)

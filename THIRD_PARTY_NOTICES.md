@@ -2,11 +2,13 @@
 
 This repository includes data derived from the projects below. The data is
 committed as plain Python literals in `lights_can_communicate_v2_core/`; nothing
-is downloaded at run time. Sources were retrieved on 2026-12-09.
+is downloaded at run time. Sources were retrieved on 2026-12-09 at the commits
+named below.
 
 ## govee2mqtt (MIT License)
 
-- Project: https://github.com/wez/govee2mqtt
+- Project: https://github.com/wez/govee2mqtt, by Wez Furlong.
+- Source commit: `6f5a8449ca63da8bdc7cc696288a993681ff2a69`.
 - Used for: the icon of each Govee light SKU (`src/undoc_api` quirks table,
   `quirks.rs`), mapped to a lamp type in
   `lights_can_communicate_v2_core/govee_catalog.py`.
@@ -14,7 +16,7 @@ is downloaded at run time. Sources were retrieved on 2026-12-09.
 ```
 MIT License
 
-Copyright (c) Wez Furlong
+Copyright (c) 2024-Present Wez Furlong
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -37,8 +39,8 @@ SOFTWARE.
 
 ## govee-local-api (Apache License 2.0)
 
-- Project: https://github.com/Galorhallen/govee-local-api, by Galorhallen and
-  contributors.
+- Project: https://github.com/Galorhallen/govee-local-api, by Galorhallen.
+- Source commit: `18aa5338fe3ae0071d227885816265edd2072b5d` (branch `develop`).
 - Used for: the explicit white (color temperature) range and the RGB flag of each
   Govee light SKU (`light_capabilities.py`), in
   `lights_can_communicate_v2_core/govee_catalog.py`.
@@ -49,7 +51,12 @@ included.
 
 ## aiohue (Apache License 2.0)
 
-- Project: https://github.com/home-assistant-libs/aiohue
+- Project: https://github.com/home-assistant-libs/aiohue (Home Assistant
+  Libraries), by Paulus Schoutsen and Marcel van der Veldt.
+- Source commit: `24cf4ce2eec6dddb9fa6936be4693041bdf9db20`.
 - Used for: the list of Hue device archetype names (`DeviceArchetypes`), mapped to
   lamp types in `lights_can_communicate_v2_core/lamp_types.py`.
 - License text: https://www.apache.org/licenses/LICENSE-2.0
+
+The archetype names were copied into a table; the library's code is not
+included.

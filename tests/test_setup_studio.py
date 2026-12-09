@@ -209,6 +209,28 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):
                 request("/api/layout", data, **{"If-Match": saved["revision"]})
 
+    def test_a_hue_light_without_a_model_is_listed_and_placed(self):
+        hue = catalog_device(provider="hue", name="Hue light", model="", shape="bulb",
+                             zones=1, height_cm=12, width_cm=7)
+        state = {"connected": True, "devices": [hue],
+                 "providers": {"govee": "ready", "hue": "ready"}}
+        self.assertEqual(studio.public_catalog(state)["devices"], [hue])
+        # A Govee light is driven by its model; a model is still required, and no
+        # model is ever longer than 64 characters or anything but text.
+        for changes in ({"model": ""}, {"model": None}, {"model": "H" * 65},
+                        {"provider": "hue", "model": None}):
+            with self.subTest(changes=changes):
+                rows = studio.public_catalog({"devices": [catalog_device(**changes)]})
+                self.assertEqual(rows["devices"], [])
+        with discovery_server(lambda: state) as request:
+            initial = request("/api/layout", layout())
+            data = layout()
+            data["devices"].append(placement(hue))
+            saved = request("/api/layout", data, **{"If-Match": initial["revision"]})
+            row = saved["layout"]["devices"][-1]
+            self.assertEqual((row["model"], row["shape"]), ("", "bulb"))
+            self.assertEqual(request("/api/layout")["layout"]["devices"][-1]["model"], "")
+
     def test_discovery_projection_keeps_a_table_lamp(self):
         table = catalog_device(model="H6022", shape="table", zones=1, height_cm=26,
                                width_cm=16)

@@ -85,7 +85,7 @@ class CatalogTests(unittest.TestCase):
         self.catalog.observe_hue(BRIDGE, *hue())
         identifier = self.one()["id"]
         self.assertEqual(self.catalog.hue_enrollment(identifier),
-                         {"light": LIGHT, "model": "LCX005"})
+                         {"light": LIGHT, "model": "LCX005", "zones": 9})
         self.assertIsNone(self.catalog.govee_enrollment(identifier))
         self.now = 121  # stale: offline
         self.assertIsNone(self.catalog.hue_enrollment(identifier))
@@ -262,8 +262,15 @@ class CatalogTests(unittest.TestCase):
             ({"archetype": "unknown_archetype", "product_archetype": "hue_go"}, "table"),
             ({"archetype": " Unknown_Archetype ", "product_archetype": "pendant_round"},
              "pendant"),
-            ({"archetype": "unknown_archetype"}, "other"),
+            # Without any archetype the owner chooses the type in Light Studio.
+            ({"archetype": "unknown_archetype"}, None),
             ({"archetype": "unknown_archetype", "product_archetype": "unknown_archetype"},
+             None),
+            ({"product_archetype": "unknown_archetype"}, None),
+            ({"archetype": "unknown_archetype", "product_archetype": ""}, None),
+            ({"archetype": "hue_something_new", "product_archetype": "unknown_archetype"},
+             "other"),
+            ({"archetype": "unknown_archetype", "product_archetype": "hue_brand_new"},
              "other"),
             ({"archetype": ["not", "text"]}, None),
             ({}, None),
@@ -277,6 +284,27 @@ class CatalogTests(unittest.TestCase):
                 size = (None, None) if expected is None else (
                     TYPES[expected]["height_cm"], TYPES[expected]["width_cm"])
                 self.assertEqual((item["height_cm"], item["width_cm"]), size)
+
+    def test_hue_enrollment_carries_the_zones_of_the_catalog_row(self):
+        for model, points, zones in (("LCX004", 7, 7), ("LCA001", None, 1),
+                                     ("LCX006", 5, 9)):
+            with self.subTest(model=model):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_hue(BRIDGE, *hue(model, archetype="hue_lightstrip",
+                                                 points=points))
+                row = catalog.snapshot()["devices"][0]
+                self.assertEqual(row["zones"], zones)
+                self.assertEqual(catalog.hue_enrollment(row["id"])["zones"], zones)
+
+    def test_a_hue_device_without_a_model_lists_its_light(self):
+        lights, devices = hue("LCA001", product_archetype="classic_bulb")
+        del devices[0]["product_data"]["model_id"]
+        self.catalog.observe_hue(BRIDGE, lights, devices)
+        row = self.one()
+        self.assertEqual((row["model"], row["shape"], row["zones"]), ("", "bulb", 1))
+        self.assertTrue(row["selectable"])
+        self.assertEqual(self.catalog.hue_enrollment(row["id"]),
+                         {"light": LIGHT, "model": "unknown", "zones": 1})
 
     def test_hue_zones_come_from_the_gradient(self):
         for points, zones in ((5, 5), (2, 2), (1, 1), (0, 1), (True, 1), ("7", 1), (None, 1),

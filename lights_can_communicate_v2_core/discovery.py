@@ -56,10 +56,6 @@ def _label(value, limit, fallback=""):
     return "".join(char for char in value[:limit] if char.isprintable()).strip() or fallback
 
 
-# The archetype Hue reports for a light whose own icon is not set.
-UNKNOWN_ARCHETYPE = "unknown_archetype"
-
-
 def _archetype(value):
     """Return the lamp type of a Hue archetype (see lamp_types.hue_type), or None."""
     return hue_type(_label(value, 64) or None)
@@ -289,15 +285,12 @@ class DeviceCatalog:
                     if isinstance(metadata, dict) else "Hue light"
                 entry["model"] = models.get(owner_id, "")
                 # The owner's choice in the Hue app, else the product's own archetype.
-                # A light's ``unknown_archetype`` is no choice: the product decides,
-                # and only without a product archetype is the light ``other``.
-                # A plug stays a plug whatever lamp the owner says is plugged into it.
+                # ``unknown_archetype`` is no choice (hue_type gives None), so the
+                # product decides; without either the type is None and Light Studio
+                # asks. A plug stays a plug whatever lamp is said to be plugged into it.
                 device_type = archetypes.get(owner_id)
                 light_type = _archetype(metadata.get("archetype")) \
                     if isinstance(metadata, dict) else None
-                if device_type is not None and isinstance(metadata, dict) and _label(
-                        metadata.get("archetype"), 64).lower() == UNKNOWN_ARCHETYPE:
-                    light_type = None
                 entry["type"] = PLUG if PLUG in (light_type, device_type) \
                     else light_type or device_type
                 entry["zones"] = _hue_zones(light)
@@ -341,7 +334,11 @@ class DeviceCatalog:
             return {"device": entry["physical_id"], "ip": address, "model": entry["model"]}
 
     def hue_enrollment(self, identifier):
-        """Return the native light UUID and model of an enrollable Hue light, or None.
+        """Return the native light UUID, model and zones of an enrollable Hue light,
+        or None.
+
+        The zones are those of its catalog row; the registry keeps them, so a light
+        for scenes only (no channels to count) is still known as a gradient light.
 
         The light is discovered, online, unambiguous, a color light (not a plug)
         and not one of the migrated lamps. Whether it can stream is checked against
@@ -355,7 +352,8 @@ class DeviceCatalog:
                     or entry["ambiguous"] or entry["type"] == PLUG or not entry["color"]
                     or (entry["provider"], entry["physical_id"]) in self._legacy_roles):
                 return None
-            return {"light": entry["physical_id"], "model": entry["model"] or "unknown"}
+            return {"light": entry["physical_id"], "model": entry["model"] or "unknown",
+                    "zones": _describe(entry)[1]}
 
     def snapshot(self):
         now = self._now()

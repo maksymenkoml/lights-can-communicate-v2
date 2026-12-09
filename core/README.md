@@ -397,7 +397,9 @@ A Hue light that the area cannot take is not refused: when the area would exceed
 ten lights or twenty channels, or the bridge gives the light shared channels, it
 is connected for scenes only. The registry keeps such a light with no channels
 and the reason (`"outside"`: `room`, `channels_shared` or `area_full`), and the
-adapter lists the reason with the light. A
+adapter lists the reason with the light. Every Hue light enrolled from discovery
+also keeps the zones of its catalog row (`"zones"`), so the gateway shows a
+gradient light for scenes only as a gradient light. A
 native cleanup that is still pending does not block a change: it can wait on an
 area that only the change repairs, and the area itself is not changed while it
 streams. A changed registry is saved atomically,

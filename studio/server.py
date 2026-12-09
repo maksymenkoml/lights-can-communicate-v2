@@ -128,8 +128,12 @@ def public_catalog(data):
             continue
         if row.get("provider") not in ("govee", "hue"):
             continue
-        if any(not isinstance(row.get(key), str) or not 1 <= len(row[key]) <= bound
-               for key, bound in (("name", 80), ("model", 64))):
+        if not isinstance(row.get("name"), str) or not 1 <= len(row["name"]) <= 80:
+            continue
+        # A Hue device can report no model id; its light is listed with an empty
+        # model. A Govee light is driven by its model, so it still needs one.
+        if (not isinstance(row.get("model"), str) or len(row["model"]) > 64
+                or (row["provider"] == "govee" and not row["model"])):
             continue
         if row.get("shape") is not None and row["shape"] not in SHAPES:
             continue

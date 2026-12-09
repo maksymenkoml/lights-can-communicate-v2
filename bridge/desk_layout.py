@@ -428,7 +428,8 @@ def validate_layout(value):
             name, model, shape, zones = (row.get(field) for field in
                                         ("name", "model", "shape", "zones"))
             if (not isinstance(name, str) or not 1 <= len(name) <= 80
-                    or not isinstance(model, str) or not 1 <= len(model) <= 64
+                    # A light whose device reports no model keeps an empty one.
+                    or not isinstance(model, str) or len(model) > 64
                     or shape not in SHAPES
                     or type(zones) is not int or not 1 <= zones <= 32):
                 raise ValueError("Invalid identity-bound layout metadata")

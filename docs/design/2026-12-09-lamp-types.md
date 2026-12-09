@@ -58,13 +58,14 @@ existing ids stay.
 | `strip` | wall / screen | hue_lightstrip*, flexible_tube, hue_neon | STRIP, STRIP_ALT, TV_BACK |
 | `bar` | free | hue_play, hue_tube, rigid_tube, hue_omniglow*, hue_flux_arc | - |
 | `bulb` | free | *_bulb | BULB |
-| `spot` | free | spot_bulb, flood_bulb, *_spot, hue_floodlight_camera | FLOOD, SPOTLIGHT |
+| `spot` | free | spot_bulb, flood_bulb, *_spot (incl. wall_spot), recessed_floor, hue_floodlight_camera | FLOOD, SPOTLIGHT |
 | `pendant` | ceiling | pendant_* | - |
-| `ceiling` | ceiling | ceiling_*, recessed_*, hue_centris, panels | CEILING |
-| `wall` | wall | wall_*, up_and_down*, hue_play_wallwasher | WALL_SCONCE |
+| `ceiling` | ceiling | ceiling_*, recessed_ceiling*, hue_centris, panels | CEILING |
+| `wall` | wall | wall_* (not wall_spot), up_and_down*, hue_play_wallwasher | WALL_SCONCE |
 | `panels` | wall | - | HEX, TRIANGLE |
 | `string` | wall | string_*, christmas_tree | STRING |
-| `other` | free | unknown_archetype, outdoor archetypes | OUTDOOR_LAMP |
+| `other` | free | outdoor archetypes, any archetype not listed here | OUTDOOR_LAMP |
+| None (Light Studio asks) | - | unknown_archetype, no archetype | unknown SKU, SKU without an icon |
 
 Each type carries its mount, default size and the height of its light above
 its anchor. Sync samples the screen at that height (today only `table` has it:
@@ -73,9 +74,13 @@ its anchor. Sync samples the screen at that height (today only `table` has it:
 ### Hue
 
 The core reads `light.metadata.archetype` (the owner's choice in the Hue app),
-else the device's `product_archetype`. Zones come from
-`light.gradient.points_capable`, else 1. `plug` is hidden. A light without color
-is shown as not addable ("white only") until white-only lights are supported.
+else the device's `product_archetype`. `unknown_archetype` counts as no
+archetype; with neither, the type is None and Light Studio asks. Zones come from
+`light.gradient.points_capable`, else 1, and the light registry keeps them at
+enrollment, so a light for scenes only is still a gradient light. `plug` is
+hidden. A light without color is shown as not addable ("white only") until
+white-only lights are supported. A device without a model id lists its light
+with an empty model.
 
 ### Govee
 
