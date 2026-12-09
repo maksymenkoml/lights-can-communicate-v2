@@ -15,9 +15,6 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY homebridge/package.json /opt/homekit/plugins/homebridge-lights-can-communicate-v2/
 COPY homebridge/index.js /opt/homekit/plugins/homebridge-lights-can-communicate-v2/
 COPY homebridge/lib/ /opt/homekit/plugins/homebridge-lights-can-communicate-v2/lib/
-# The Node image carries no license text for the node binary: fetch the LICENSE of
-# the exact release tag (the same version on every platform of the pinned image).
-RUN node -e 'fetch(`https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`).then(async (r) => { const t = await r.text(); if (!r.ok || !t.startsWith("Node.js is licensed for use as follows")) throw new Error(`Node.js LICENSE ${r.status}`); require("fs").writeFileSync("/node-LICENSE", t); })'
 
 FROM ${NODE} AS node
 
@@ -34,9 +31,11 @@ COPY --from=build /release/lights-can-communicate-v2.pyz /probe/lights-can-commu
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=homekit /opt/homekit/ /opt/homekit/
 # The project license, the third-party notice and the Node.js license travel with
-# the image.
+# the image. The Node image carries no license text for the node binary, so the
+# repository keeps the one of the pinned release: update third_party/node/LICENSE
+# when the Node pin changes.
 COPY LICENSE NOTICE /usr/share/doc/lights-can-communicate-v2/
-COPY --from=homekit /node-LICENSE /usr/share/doc/lights-can-communicate-v2/node-LICENSE
+COPY third_party/node/LICENSE /usr/share/doc/lights-can-communicate-v2/node-LICENSE
 WORKDIR /data
 VOLUME /data
 STOPSIGNAL SIGTERM

@@ -1,0 +1,2 @@
+# Verbatim upstream license text: keep it byte-identical to the Node.js release.
+third_party/node/LICENSE -whitespace
