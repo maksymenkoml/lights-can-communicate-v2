@@ -24,6 +24,10 @@ from lights_can_communicate_v2_core.light_registry import LightRegistry  # noqa:
 
 NEW = "device-" + "c" * 32
 SHAPE = SHAPES[0]
+# A connected lamp's row as the page saves it.
+DEVICE_ROW = {"id": NEW, "scale": 100, "positionCm": {"x": 40, "height": 60, "depth": 30},
+              "orientation": "horizontal", "name": "Desk lamp", "model": "H6046",
+              "shape": SHAPE, "zones": 1}
 FAST = {"quiet": 0.05, "poll": 0.01, "stop_wait": 2.0, "ready_wait": 5.0}
 # One change may take about 0.6 s before its request gives up.
 SHORT = {**FAST, "stop_wait": 0.1, "ready_wait": 0.3, "post_wait": 0.1, "margin": 0.1}
@@ -525,55 +529,189 @@ class StudioLightChangeTests(unittest.TestCase):
         self.assertIs(self.room_rows(room)["govee-left"]["enabled"], False)
         self.assertEqual(self.save_room_layout(room), 200)
 
-    def kept_row_enroll(self, room, row):
-        """An enroll into ``room`` whose request times out; the page keeps ``row`` saved
-        in the room meanwhile; then the adapter refuses it."""
-        thread, result, gate = self.held_enroll(
-            {"id": NEW, "room": room}, (409, {"accepted": False, "reason": "unavailable"}))
-        thread.join(5)
-        self.assertEqual(result, [(503, {"error": "light change timed out"})])
-        if row is not None:
-            data = self.request("/api/layout?room=" + room)[1]["layout"]
-            data["devices"].append(row)
-            Rooms(self.state).save(room, data)
+    def save_rows(self, room, change):
+        """Save ``room``'s layout after ``change(devices)``, as an open page does."""
+        data = self.request("/api/layout?room=" + room)[1]["layout"]
+        change(data["devices"])
+        Rooms(self.state).save(room, data)
+
+    def page_saves_row(self, room):
+        self.save_rows(room, lambda devices: devices.append(dict(DEVICE_ROW)))
+
+    def enroll_while_page_saves(self, room, answer, change=None, late=False, placed=True):
+        """An enroll into ``room`` (the owner just ``placed`` the lamp there) that the
+        adapter holds while the page saves its row (``change`` edits the saved rows; by
+        default the page adds NEW's row), past its request's deadline when ``late``;
+        return the request's answer and the room's revision before the change ended."""
+        body = {"id": NEW, "room": room, **({"placed": True} if placed else {})}
+        thread, result, gate = self.held_enroll(body, answer)
+        if late:
+            thread.join(5)
+        if change is None:
+            self.page_saves_row(room)
+        else:
+            self.save_rows(room, change)
         revision = self.request("/api/layout?room=" + room)[1]["revision"]
         gate.set()
-        self.wait_until(lambda: NEW not in self.rooms_index())
-        return revision
+        thread.join(5)
+        # The change ends (its room records follow) before the worker takes another.
+        self.assertEqual(self.request("/api/lights/remove", {"id": "device-" + "f" * 32})[0],
+                         200)
+        return result[0], revision
 
-    def test_an_enroll_refused_after_its_request_timed_out_takes_out_the_kept_row(self):
-        self.serve(SHORT)
+    def connected_in(self, room):
+        """NEW connected in ``room`` with its saved row."""
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.page_saves_row(room)
+
+    def test_a_new_placement_refused_after_the_page_closed_takes_out_its_row(self):
         room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
-        revision = self.kept_row_enroll(room, {
-            "id": NEW, "scale": 100, "positionCm": {"x": 40, "height": 60, "depth": 30},
-            "orientation": "horizontal", "name": "Desk lamp", "model": "H6046",
-            "shape": SHAPE, "zones": 1})
+        answer, revision = self.enroll_while_page_saves(
+            room, (409, {"accepted": False, "reason": "unavailable"}))
+        self.assertEqual(answer, (409, {"accepted": False, "reason": "unavailable"}))
         self.assertNotIn(NEW, self.room_rows(room))
+        self.assertNotIn(NEW, self.rooms_index())
         self.assertNotEqual(self.request("/api/layout?room=" + room)[1]["revision"], revision,
                             "the page sees a foreign layout write")
         self.assertEqual(self.save_room_layout(room), 200)
 
-    def test_a_migrated_enroll_refused_after_its_request_timed_out_keeps_its_row_removed(self):
+    def test_a_new_placement_refused_after_its_request_timed_out_takes_out_its_row(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        answer, _ = self.enroll_while_page_saves(
+            room, (409, {"accepted": False, "reason": "unavailable"}), late=True)
+        self.assertEqual(answer, (503, {"error": "light change timed out"}))
+        self.wait_until(lambda: NEW not in self.room_rows(room))
+        self.assertNotIn(NEW, self.rooms_index())
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def test_a_refused_retry_of_a_saved_placement_keeps_its_row(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.connected_in(room)
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 409)
+        self.assertIn(NEW, self.room_rows(room))
+        self.assertEqual(self.rooms_index().get(NEW), room)
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def migrated(self):
         self.catalog = {"connected": True, "providers": {"hue": "ready"}, "devices": [{
             "id": NEW, "provider": "hue", "name": "Hue Play", "model": "LCT024",
             "shape": SHAPE, "zones": 1, "supported": True, "online": True,
             "selectable": True, "ambiguous": False, "blocked": None,
             "layout_id": "play-left"}]}
-        self.serve(SHORT)
+        self.serve(FAST)
         room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
         self.assertEqual(self.request("/api/rooms/move",
                                       {"light": "play-left", "room": room})[0], 200)
-        self.kept_row_enroll(room, None)
-        self.wait_until(lambda: self.room_rows(room)["play-left"].get("enabled") is False)
+        return room
+
+    def set_enabled(self, light, enabled):
+        def change(devices):
+            for row in devices:
+                if row["id"] == light:
+                    row.pop("enabled", None)
+                    if not enabled:
+                        row["enabled"] = False
+        return change
+
+    def test_a_migrated_lamp_returned_and_refused_is_removed_again(self):
+        room = self.migrated()
+        self.save_rows(room, self.set_enabled("play-left", False))
+        # The page returns it to its place while the enroll waits.
+        answer, _ = self.enroll_while_page_saves(
+            room, (409, {"accepted": False, "reason": "unavailable"}),
+            self.set_enabled("play-left", True))
+        self.assertEqual(answer[0], 409)
+        self.assertIs(self.room_rows(room)["play-left"].get("enabled"), False)
         self.assertEqual(self.rooms_index().get("play-left"), room)
         self.assertEqual(self.save_room_layout(room), 200)
 
-    def test_an_enroll_refused_in_time_leaves_the_saved_layout_to_the_page(self):
+    def test_a_refused_retry_of_a_placed_migrated_lamp_keeps_its_row(self):
+        room = self.migrated()
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 409)
+        self.assertNotIn("enabled", self.room_rows(room)["play-left"])
+
+    def test_a_late_already_enrolled_answer_keeps_a_saved_placement(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.connected_in(room)
+        answer, _ = self.enroll_while_page_saves(
+            room, (409, {"accepted": False, "reason": "enrolled"}), lambda devices: None,
+            late=True, placed=False)
+        self.assertEqual(answer, (503, {"error": "light change timed out"}))
+        self.assertIn(NEW, self.room_rows(room))
+        self.assertEqual(self.rooms_index().get(NEW), room)
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def test_an_already_enrolled_answer_keeps_a_new_placement(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        answer, _ = self.enroll_while_page_saves(
+            room, (409, {"accepted": False, "reason": "enrolled"}), late=True)
+        self.assertEqual(answer, (503, {"error": "light change timed out"}))
+        self.assertIn(NEW, self.room_rows(room))
+        self.assertEqual(self.rooms_index().get(NEW), room)
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def test_an_already_enrolled_answer_takes_back_a_room_no_row_needs(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "enrolled"})
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 409)
+        self.assertNotIn(NEW, self.rooms_index())
+
+    def test_a_late_not_enrolled_answer_is_a_removal(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.connected_in(room)
+        self.answers["/lights/remove"] = (409, {"accepted": False, "reason": "not_enrolled"})
+        self.gate = threading.Event()
+        self.addCleanup(self.gate.set)
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW}),
+                         (503, {"error": "light change timed out"}))
+        self.gate.set()
+        self.wait_until(lambda: NEW not in self.rooms_index())
+        self.assertNotIn(NEW, self.room_rows(room))
+
+    def test_a_refused_placement_without_a_saved_row_leaves_the_layout(self):
         room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
         before = self.request("/api/layout?room=" + room)[1]
         self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
-        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 409)
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": room, "placed": True})[0], 409)
         self.assertEqual(self.request("/api/layout?room=" + room)[1], before)
+
+    def first_room_with_row(self):
+        """The first room, whose layout the page saved with NEW's row before the
+        enroll reached the worker."""
+        room = self.request("/api/rooms")[1]["rooms"][0]["id"]
+        self.page_saves_row(room)
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
+        return room
+
+    def test_a_placement_whose_row_was_saved_first_loses_it_on_a_refusal(self):
+        room = self.first_room_with_row()
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": room, "placed": True})[0], 409)
+        self.assertNotIn(NEW, self.room_rows(room))
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def test_a_refused_retry_without_placed_keeps_a_row_saved_first(self):
+        room = self.first_room_with_row()
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 409)
+        self.assertIn(NEW, self.room_rows(room))
+        self.assertEqual(self.save_room_layout(room), 200)
+
+    def test_placed_must_be_a_boolean(self):
+        room = self.request("/api/rooms")[1]["rooms"][0]["id"]
+        for placed in ("yes", 1, None):
+            self.assertEqual(self.request("/api/lights/enroll",
+                                          {"id": NEW, "room": room, "placed": placed}),
+                             (400, {"error": "invalid light request"}))
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW, "placed": True}),
+                         (400, {"error": "invalid light request"}))
+        self.assertEqual(self.calls, [])
 
     def test_a_staged_room_that_cannot_be_read_back_is_taken_back(self):
         room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]

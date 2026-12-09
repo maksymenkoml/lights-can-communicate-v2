@@ -11,7 +11,9 @@ them) is waited out, never started.
 
 A change is never sent while the Sync Box keeps syncing: when Sync does not stop in
 time, the change is refused ("sync_active"). An automatic Start and the owner's Stop
-are sent one after the other, so the owner's Stop always wins.
+are sent one after the other, so the owner's Stop always wins. Owner Stops that
+arrive together share one Stop; only a few requests wait for it, each until a
+deadline, and the others are told to try again ("sync command busy").
 
 The queue holds a bounded number of waiting changes; one more is refused at once
 ("queue full"). Each change has a deadline from its submission: a change still queued
@@ -29,22 +31,29 @@ TIMED_OUT = (503, {"error": "light change timed out"})
 NOT_SENT = (503, {"error": "light change not sent"})
 QUEUE_FULL = (503, {"error": "light change queue full"})
 SYNC_ACTIVE = (409, {"accepted": False, "reason": "sync_active"})
+COMMAND_BUSY = (503, {"error": "sync command busy"})
+
+
+class _Stop:
+    """One owner Stop that every owner Stop arriving before it ends shares."""
+
+    def __init__(self):
+        self.result = None
+        self.error = None
+        self.done = threading.Event()
 
 
 class _Job:
-    def __init__(self, route, light_id, on_start, on_end, on_timeout, deadline):
+    def __init__(self, route, light_id, on_start, on_end, deadline):
         self.route = route
         self.light_id = light_id
         self.on_start = on_start
         self.on_end = on_end
-        self.on_timeout = on_timeout
-        # Set under the condition lock: the change is ending, so its request waits for
-        # the real answer instead of timing out.
-        self.ending = False
         # Real time (time.monotonic) by which the request stops waiting for it.
         self.deadline = deadline
         self.answer = None
-        self.started = None
+        # Set under the condition lock when the worker takes it.
+        self.started = False
         self.done = threading.Event()
 
     def finish(self, answer):
@@ -56,7 +65,7 @@ class LightChanges:
     def __init__(self, post, sync_active, set_sync, lights, *, box_syncing,
                  clock=time.monotonic, sleep=time.sleep, quiet=3.0, stop_wait=20.0,
                  ready_wait=90.0, poll=1.0, post_wait=10.0, margin=30.0, queue_limit=16,
-                 log=print):
+                 stop_waiters=4, command_wait=30.0, log=print):
         self._post = post
         self._sync_active = sync_active
         self._box_syncing = box_syncing
@@ -76,6 +85,11 @@ class LightChanges:
         # Held while the worker decides on and sends an automatic Start, and while the
         # owner's Stop is sent: the Stop never lands before a Start still on its way.
         self._command = threading.Lock()
+        # The owner Stop on its way, the requests waiting for it and their limits.
+        self._stop = None
+        self._stop_waiting = 0
+        self._stop_waiters = stop_waiters
+        self._command_wait = command_wait
         self._queue = []
         self._thread = None
         self._stopping = False
@@ -131,19 +145,62 @@ class LightChanges:
             self._resume_intent = False
 
     def owner_stop(self, stop):
-        """Send the owner's Stop through ``stop()`` and return its answer: Sync stays
-        stopped after the changes. It waits for an automatic Start on its way, so the
-        box ends stopped. The resume is cancelled again once the box answered, so a
-        worker stop that looked at the box before this Stop reached it resumes
-        nothing."""
-        with self._command:
-            self.cancel_resume()
-            try:
-                return stop()
-            finally:
-                self.cancel_resume()
+        """Send the owner's Stop through ``stop()`` and return its answer (or raise its
+        error): Sync stays stopped after the changes. It waits for an automatic Start
+        on its way, so the box ends stopped. The resume is cancelled again once the box
+        answered, so a worker stop that looked at the box before this Stop reached it
+        resumes nothing.
 
-    def submit(self, route, light_id, on_start=None, on_end=None, on_timeout=None):
+        Stops that arrive before one ends share it: one Stop reaches the box. At most
+        ``stop_waiters`` requests wait for it, each for ``command_wait`` seconds;
+        COMMAND_BUSY answers the others at once, and a request whose wait ran out. Its
+        resume is cancelled even then, and a Stop that waited too long is not sent."""
+        deadline = time.monotonic() + self._command_wait
+        with self._cond:
+            self._cancels += 1
+            self._resume_intent = False
+            if self._stop_waiting >= self._stop_waiters:
+                return COMMAND_BUSY
+            self._stop_waiting += 1
+            command, send = self._stop, self._stop is None
+            if send:
+                command = self._stop = _Stop()
+        try:
+            if send:
+                self._send_stop(command, stop, deadline)
+            elif not command.done.wait(max(0.0, deadline - time.monotonic())):
+                return COMMAND_BUSY
+            if command.error is not None:
+                raise command.error
+            return command.result
+        finally:
+            with self._cond:
+                self._stop_waiting -= 1
+
+    def _send_stop(self, command, stop, deadline):
+        """Send the shared Stop once no automatic Start is on its way."""
+        try:
+            if not self._command.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                command.result = COMMAND_BUSY
+                return
+            try:
+                with self._cond:
+                    # Stops that arrive from now on send their own: this one may have
+                    # reached the box before them.
+                    self._stop = None
+                command.result = stop()
+            except Exception as error:
+                command.error = error
+            finally:
+                self._command.release()
+                self.cancel_resume()
+        finally:
+            with self._cond:
+                if self._stop is command:
+                    self._stop = None
+            command.done.set()
+
+    def submit(self, route, light_id, on_start=None, on_end=None):
         """Queue a change and wait for its answer: what `post` returned for it,
         QUEUE_FULL at once when the queue is full, or 503 when its deadline (the time
         one change may take, from now) passes: NOT_SENT when the change is still
@@ -153,12 +210,8 @@ class LightChanges:
         before it ended; it returns None to go on or an answer that ends the change
         unsent. ``on_end(status, answer)`` runs once when the change ends, with its real
         final answer: before this call returns when it ends in time, later from the
-        worker when it ran past its deadline. In that last case ``on_timeout()`` runs
-        first, before this call answers TIMED_OUT and before ``on_end``: the request
-        did not get the real answer. It runs under the worker's lock, so it only
-        records that."""
-        job = _Job(route, light_id, on_start, on_end, on_timeout,
-                   time.monotonic() + self._limit)
+        worker when it ran past its deadline."""
+        job = _Job(route, light_id, on_start, on_end, time.monotonic() + self._limit)
         with self._cond:
             running = self._thread is not None and not self._stopping
             full = running and len(self._queue) >= self._queue_limit
@@ -176,8 +229,8 @@ class LightChanges:
             with self._cond:
                 if job.done.is_set():
                     break
-                # A job is either queued (started is None) or taken by the worker.
-                queued = job.started is None
+                # A job is either queued or taken by the worker.
+                queued = not job.started
                 thread = self._thread
                 stuck = (time.monotonic() > job.deadline
                          or queued and (thread is None or not thread.is_alive()))
@@ -186,12 +239,6 @@ class LightChanges:
                         # The worker (or stop) took it to end it: wait for that answer.
                         continue
                     self._queue.remove(job)
-                elif stuck:
-                    if job.ending:
-                        # Its answer is on its way: take it rather than time out.
-                        continue
-                    if job.on_timeout is not None:
-                        self._call(job.on_timeout, None)
             if stuck and queued:
                 self._say(f"light change {route} not sent")
                 self._end(job, NOT_SENT)
@@ -203,8 +250,6 @@ class LightChanges:
 
     def _end(self, job, answer):
         """The change ended: run its callback, then answer a request still waiting."""
-        with self._cond:
-            job.ending = True
         if job.on_end is not None:
             self._call(job.on_end, None, *answer)
         job.finish(answer)
@@ -250,7 +295,7 @@ class LightChanges:
                     # Taken under the same lock that a timed-out request checks.
                     job = self._queue.pop(0)
                     if time.monotonic() <= job.deadline:
-                        job.started = time.monotonic()
+                        job.started = True
                         return job
                     expired = job
                 elif not self._paused:

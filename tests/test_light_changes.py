@@ -398,6 +398,74 @@ class LightChangesTest(unittest.TestCase):
         self.assertEqual(core.sync_calls, [False, True, False])
         self.assertFalse(core.sync, "the owner's Stop wins")
 
+    def held_start(self, core):
+        """The automatic Start waits at the box until the returned event is set; the
+        other returned event says it is on its way."""
+        sending, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        box = core.set_sync
+
+        def set_sync(active):
+            if active:
+                sending.set()
+                release.wait(10)
+            return box(active)
+
+        core.set_sync = set_sync
+        return sending, release
+
+    def test_owner_stops_during_a_start_share_one_stop_and_extra_ones_are_busy(self):
+        core = Core(sync=True)
+        sending, release = self.held_start(core)
+        changes = self.make(core)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A)[0], 200)
+        self.assertTrue(sending.wait(5))
+        answers, threads = [], []
+        for _ in range(6):
+            thread = threading.Thread(target=lambda: answers.append(
+                changes.owner_stop(lambda: core.set_sync(False))))
+            thread.start()
+            threads.append(thread)
+        for _ in range(500):
+            if len(answers) == 2:
+                break
+            threading.Event().wait(0.01)
+        # Four handlers may wait; the others answer at once and may retry.
+        self.assertEqual(answers, [(503, {"error": "sync command busy"})] * 2)
+        release.set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(sorted(answer[0] for answer in answers), [200] * 4 + [503] * 2)
+        # One Stop for them all, sent after the Start that was on its way.
+        self.assertEqual(core.sync_calls, [False, True, False])
+        self.assertFalse(core.sync)
+
+    def test_an_owner_stop_waits_for_a_start_only_until_its_deadline(self):
+        core = Core(sync=True)
+        sending, release = self.held_start(core)
+        changes = self.make(core, command_wait=0.2)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A)[0], 200)
+        self.assertTrue(sending.wait(5))
+        self.assertEqual(changes.owner_stop(lambda: core.set_sync(False)),
+                         (503, {"error": "sync command busy"}))
+        release.set()
+        self.settle(changes)
+        # The Stop was not sent; the owner may send it again, and it is taken then.
+        self.assertEqual(core.sync_calls, [False, True])
+        self.assertEqual(changes.owner_stop(lambda: core.set_sync(False)), (200, {}))
+        self.assertFalse(core.sync)
+
+    def test_an_owner_stop_that_fails_answers_every_caller_with_its_error(self):
+        core = Core(sync=False)
+        changes = self.make(core)
+
+        def stop():
+            raise OSError("box")
+
+        with self.assertRaises(OSError):
+            changes.owner_stop(stop)
+        self.assertEqual(changes.owner_stop(lambda: (200, {})), (200, {}))
+
     def test_an_owner_stop_before_the_resume_decision_starts_nothing(self):
         core = Core(sync=True)
         holder = []
@@ -584,11 +652,9 @@ class LightChangesTest(unittest.TestCase):
     def test_a_finished_change_ends_before_its_request_answers(self):
         core = Core(sync=False)
         changes = self.make(core)
-        ended, late = [], []
-        answer = changes.submit(ENROLL, LAMP_A, on_end=lambda *end: ended.append(end),
-                                on_timeout=lambda: late.append(LAMP_A))
+        ended = []
+        answer = changes.submit(ENROLL, LAMP_A, on_end=lambda *end: ended.append(end))
         self.assertEqual(ended, [answer])
-        self.assertEqual(late, [], "its request had the real answer")
 
     def test_a_hung_change_ends_with_its_real_answer_and_the_dropped_one_as_not_sent(self):
         core = Core(sync=False)
@@ -605,21 +671,17 @@ class LightChangesTest(unittest.TestCase):
         changes = self.make(core, stop_wait=0.01, ready_wait=0.01, post_wait=0.01,
                             margin=0.1)
         ended = {LAMP_A: [], LAMP_B: []}
-        answers, late = [], []
+        answers = []
         first = threading.Thread(target=lambda: answers.append(changes.submit(
-            ENROLL, LAMP_A, on_end=lambda *end: ended[LAMP_A].append(end),
-            on_timeout=lambda: late.append((LAMP_A, list(ended[LAMP_A]))))))
+            ENROLL, LAMP_A, on_end=lambda *end: ended[LAMP_A].append(end))))
         first.start()
         self.assertTrue(posting.wait(5))
-        second = changes.submit(ENROLL, LAMP_B, on_end=lambda *end: ended[LAMP_B].append(end),
-                                on_timeout=lambda: late.append((LAMP_B, [])))
+        second = changes.submit(ENROLL, LAMP_B, on_end=lambda *end: ended[LAMP_B].append(end))
         first.join(5)
         self.assertEqual(answers, [(503, {"error": "light change timed out"})])
         self.assertEqual(second, (503, {"error": "light change not sent"}))
         self.assertEqual(ended, {LAMP_A: [], LAMP_B: [second]},
                          "the running change has not ended yet")
-        # Only the running change's request gave up, before that change ended.
-        self.assertEqual(late, [(LAMP_A, [])])
         release.set()
         for _ in range(100):
             if ended[LAMP_A]:
