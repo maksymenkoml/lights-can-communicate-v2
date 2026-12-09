@@ -26,6 +26,12 @@ class LicenseFilesTest(unittest.TestCase):
         self.assertIn(f"COPY third_party/node/LICENSE {DOC_DIR}node-LICENSE\n", dockerfile)
         self.assertNotIn("third_party", (ROOT / ".dockerignore").read_text())
 
+    def test_checkouts_keep_the_vendored_node_files_byte_for_byte(self):
+        # With core.autocrlf a text file could get CRLF: the build's version check and
+        # the license digest both read these bytes.
+        attributes = (ROOT / ".gitattributes").read_text().splitlines()
+        self.assertIn("third_party/node/** -text", attributes)
+
     def test_the_vendored_node_license_matches_the_pinned_node_release(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         version = (ROOT / "third_party/node/VERSION").read_text().strip()
