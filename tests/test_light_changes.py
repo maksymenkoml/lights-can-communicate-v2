@@ -1,0 +1,239 @@
+"""Light Studio runs light changes one by one and pauses Sync around them."""
+
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "studio"))
+from light_changes import LightChanges  # noqa: E402
+
+ENROLL = "/lights/enroll"
+REMOVE = "/lights/remove"
+LAMP_A = "device-" + "a" * 32
+LAMP_B = "device-" + "b" * 32
+
+
+class Clock:
+    """A clock whose sleep advances it, so waits cost no real time."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.lock = threading.Lock()
+
+    def __call__(self):
+        with self.lock:
+            return self.now
+
+    def sleep(self, seconds):
+        with self.lock:
+            self.now += seconds
+
+
+class Core:
+    """The adapter and the Sync Box as Light Studio sees them."""
+
+    def __init__(self, sync=False):
+        self.sync = sync
+        self.enrolled = set()
+        self.posts = []
+        self.sync_calls = []
+        self.answers = []
+        self.lights_answers = []
+        self.resume_answer = (200, {})
+        self.on_post = None
+        self.lock = threading.Lock()
+
+    def post(self, route, light_id):
+        with self.lock:
+            self.posts.append((route, light_id))
+            if self.on_post:
+                self.on_post(route, light_id)
+            if self.answers:
+                return self.answers.pop(0)
+            if route == ENROLL:
+                self.enrolled.add(light_id)
+            else:
+                self.enrolled.discard(light_id)
+            return 200, {"accepted": True, "restarting": True, "id": light_id}
+
+    def sync_active(self):
+        with self.lock:
+            return self.sync
+
+    def set_sync(self, active):
+        with self.lock:
+            self.sync_calls.append(active)
+            if not active:
+                self.sync = False
+                return 200, {}
+            if self.resume_answer[0] == 200:
+                self.sync = True
+            return self.resume_answer
+
+    def lights(self):
+        with self.lock:
+            if self.lights_answers:
+                return self.lights_answers.pop(0)
+            return set(self.enrolled)
+
+
+class LightChangesTest(unittest.TestCase):
+    def make(self, core, **options):
+        clock = Clock()
+        options.setdefault("log", lambda *_: None)
+        changes = LightChanges(core.post, core.sync_active, core.set_sync, core.lights,
+                               clock=clock, sleep=clock.sleep, **options)
+        changes.start()
+        self.addCleanup(changes.stop)
+        return changes
+
+    def settle(self, changes):
+        """Wait, in real time, until the worker is done with a Sync pause."""
+        for _ in range(500):
+            if not changes.status()["sync_paused"]:
+                return
+            threading.Event().wait(0.01)
+        self.fail("The worker never finished its Sync pause")
+
+    def test_a_change_without_sync_posts_once_and_never_touches_sync(self):
+        core = Core(sync=False)
+        changes = self.make(core)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A),
+                         (200, {"accepted": True, "restarting": True, "id": LAMP_A}))
+        self.assertEqual(core.posts, [(ENROLL, LAMP_A)])
+        self.assertEqual(core.sync_calls, [])
+        self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_a_change_during_sync_pauses_and_resumes_once(self):
+        core = Core(sync=True)
+        changes = self.make(core)
+        status, _ = changes.submit(ENROLL, LAMP_A)
+        self.assertEqual(status, 200)
+        self.settle(changes)
+        self.assertEqual(core.sync_calls, [False, True])
+        self.assertEqual(core.posts, [(ENROLL, LAMP_A)])
+        self.assertTrue(core.sync)
+        self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_sync_is_stopped_before_the_change_is_sent(self):
+        core = Core(sync=True)
+        order = []
+        core.on_post = lambda *_: order.append(("post", list(core.sync_calls)))
+        changes = self.make(core)
+        changes.submit(REMOVE, LAMP_A)
+        self.settle(changes)
+        self.assertEqual(order, [("post", [False])])
+
+    def test_sync_resumes_only_after_the_core_shows_the_change(self):
+        core = Core(sync=True)
+        core.lights_answers = [set(), set(), None, None]
+        seen = []
+        original = core.set_sync
+
+        def set_sync(active):
+            if active:
+                seen.append(len(core.lights_answers))
+            return original(active)
+
+        core.set_sync = set_sync
+        changes = self.make(core)
+        changes.submit(ENROLL, LAMP_A)
+        self.settle(changes)
+        self.assertEqual(seen, [0])
+        self.assertEqual(core.sync_calls, [False, True])
+
+    def test_two_changes_close_together_share_one_pause(self):
+        core = Core(sync=True)
+        first_posting = threading.Event()
+        holder = []
+
+        def hold_first_post(route, light_id):
+            # The second change arrives while the first is still being sent.
+            if light_id == LAMP_A:
+                first_posting.set()
+                for _ in range(500):
+                    with holder[0]._cond:
+                        if holder[0]._queue:
+                            return
+                    threading.Event().wait(0.01)
+
+        core.on_post = hold_first_post
+        changes = self.make(core)
+        holder.append(changes)
+        answers = {}
+
+        def submit(route, light_id):
+            answers[light_id] = changes.submit(route, light_id)
+
+        first = threading.Thread(target=submit, args=(ENROLL, LAMP_A))
+        first.start()
+        self.assertTrue(first_posting.wait(5))
+        second = threading.Thread(target=submit, args=(REMOVE, LAMP_B))
+        second.start()
+        first.join(5)
+        second.join(5)
+        self.settle(changes)
+        self.assertEqual([status for status, _ in answers.values()], [200, 200])
+        self.assertEqual(core.posts, [(ENROLL, LAMP_A), (REMOVE, LAMP_B)])
+        self.assertEqual(core.sync_calls, [False, True])
+
+    def test_restarting_is_retried_after_the_core_returns(self):
+        core = Core(sync=False)
+        core.answers = [(409, {"accepted": False, "reason": "restarting"})]
+        core.lights_answers = [set(), None, None, set()]
+        changes = self.make(core)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A),
+                         (200, {"accepted": True, "restarting": True, "id": LAMP_A}))
+        self.assertEqual(core.posts, [(ENROLL, LAMP_A)] * 2)
+
+    def test_other_refusals_are_answered_without_a_retry(self):
+        core = Core(sync=False)
+        core.answers = [(409, {"accepted": False, "reason": "enrolled"})]
+        changes = self.make(core)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A),
+                         (409, {"accepted": False, "reason": "enrolled"}))
+        self.assertEqual(len(core.posts), 1)
+
+    def test_a_failed_resume_is_reported(self):
+        core = Core(sync=True)
+        core.resume_answer = (503, {})
+        changes = self.make(core)
+        changes.submit(ENROLL, LAMP_A)
+        self.settle(changes)
+        self.assertEqual(core.sync_calls, [False, True])
+        self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": True})
+
+    def test_a_new_pause_clears_a_failed_resume(self):
+        core = Core(sync=True)
+        core.resume_answer = (503, {})
+        changes = self.make(core)
+        changes.submit(ENROLL, LAMP_A)
+        self.settle(changes)
+        self.assertTrue(changes.status()["sync_resume_failed"])
+        core.resume_answer = (200, {})
+        core.sync = True
+        changes.submit(ENROLL, LAMP_B)
+        self.settle(changes)
+        self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_the_core_never_ready_answers_unavailable(self):
+        core = Core(sync=False)
+        core.lights = lambda: None
+        changes = self.make(core, ready_wait=30.0)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A),
+                         (503, {"error": "adapter unavailable"}))
+        self.assertEqual(core.posts, [])
+
+    def test_a_removal_resumes_once_the_light_is_gone(self):
+        core = Core(sync=True)
+        core.enrolled = {LAMP_A}
+        changes = self.make(core)
+        status, _ = changes.submit(REMOVE, LAMP_A)
+        self.assertEqual(status, 200)
+        self.settle(changes)
+        self.assertEqual(core.sync_calls, [False, True])
+
+
+if __name__ == "__main__":
+    unittest.main()

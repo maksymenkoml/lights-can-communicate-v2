@@ -55,6 +55,7 @@ CORE_MODULES = (
 )
 SETUP_FILES = {
     "setup_studio.py": "server.py",
+    "light_changes.py": "light_changes.py",
     "static/index.html": "static/index.html",
     "static/app.js": "static/app.js",
     "static/style.css": "static/style.css",
