@@ -52,12 +52,16 @@ class StudioLightChangeTests(unittest.TestCase):
         self.box = FakeSyncBox(False)
         self.enrolled, self.calls = [], []
         self.sync_frames = False
+        self.reached, self.gate = threading.Event(), None
         self.answers = {"/lights/rooms": (200, {"accepted": True, "restarting": False,
                                                 "changes": {}}),
                         "/lights/enroll": (200, {"accepted": True, "restarting": True})}
 
         def post(route, body):
             self.calls.append((route, body, self.box.syncing))
+            if self.gate is not None:
+                self.reached.set()
+                self.gate.wait(10)
             if route == "/lights/enroll" and self.answers[route][0] == 200:
                 self.enrolled.append(body["id"])
             return self.answers[route]
@@ -144,6 +148,64 @@ class StudioLightChangeTests(unittest.TestCase):
         self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
         self.assertEqual(json.loads((self.state / "rooms.json").read_text())["lights"][NEW],
                          room)
+
+    def held_enroll(self, body, answer):
+        """Send an enroll that waits in the adapter; return the thread, its result list
+        and the event that releases it with ``answer``."""
+        self.answers["/lights/enroll"] = answer
+        self.gate = threading.Event()
+        result = []
+        thread = threading.Thread(target=lambda: result.append(
+            self.request("/api/lights/enroll", body)))
+        thread.start()
+        self.assertTrue(self.reached.wait(5))
+        return thread, result, self.gate
+
+    def test_edits_made_during_a_refused_enroll_survive(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        other = "device-" + "d" * 32
+        thread, result, gate = self.held_enroll(
+            {"id": NEW, "room": room}, (409, {"accepted": False, "reason": "unavailable"}))
+        # While the enroll waits: another room, another light's room, a layout save.
+        kitchen = self.request("/api/rooms/create", {"name": "Kitchen"})[1]["rooms"][2]["id"]
+        self.state.joinpath("rooms.json").write_text(json.dumps({
+            **json.loads((self.state / "rooms.json").read_text()),
+            "lights": {**json.loads((self.state / "rooms.json").read_text())["lights"],
+                       other: kitchen}}))
+        gate.set()
+        thread.join(5)
+        self.assertEqual(result, [(409, {"accepted": False, "reason": "unavailable"})])
+        index = json.loads((self.state / "rooms.json").read_text())
+        self.assertIn(kitchen, [item["id"] if isinstance(item, dict) else item
+                                for item in index["rooms"]])
+        self.assertEqual(index["lights"][other], kitchen)
+        self.assertNotIn(NEW, index["lights"])
+
+    def test_a_refused_enroll_puts_its_light_back_where_it_was(self):
+        first = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        second = self.request("/api/rooms/create", {"name": "Kitchen"})[1]["rooms"][2]["id"]
+        self.assertEqual(self.request("/api/rooms/move",
+                                      {"light": "govee-left", "room": first})[0], 200)
+        thread, result, gate = self.held_enroll(
+            {"id": NEW, "room": second}, (409, {"accepted": False, "reason": "unavailable"}))
+        self.request("/api/rooms/create", {"name": "Garage"})
+        gate.set()
+        thread.join(5)
+        index = json.loads((self.state / "rooms.json").read_text())
+        self.assertNotIn(NEW, index["lights"])
+        self.assertEqual(index["lights"]["govee-left"], first)
+        self.assertEqual(len(index["rooms"]), 4)
+
+    def test_a_room_deleted_during_a_migrated_enroll_does_not_fail_the_answer(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        thread, result, gate = self.held_enroll(
+            {"id": NEW, "room": room},
+            (200, {"accepted": True, "restarting": True, "id": "play-left"}))
+        self.assertEqual(self.request("/api/rooms/delete", {"room": room})[0], 200)
+        gate.set()
+        thread.join(5)
+        self.assertEqual(result, [(200, {"accepted": True, "restarting": True,
+                                         "id": "play-left"})])
 
 
 if __name__ == "__main__":

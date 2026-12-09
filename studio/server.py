@@ -1350,14 +1350,24 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     return self.respond(409, {"accepted": False, "reason": refused.reason})
                 except NamesUnavailable:
                     return self.respond(503, {"error": "names unavailable"})
-            # The change may wait for Sync to stop: the room edit lock is not held then.
+                after = rooms.state()
+            # The change may wait for Sync to stop: the room edit lock is not held then,
+            # so other edits can land meanwhile and must survive a refusal.
             status, answer = changes.submit(route, data["id"])
             with rooms.editing:
                 if status != 200:
-                    rooms.restore(before)
+                    if rooms.state() == after:
+                        rooms.restore(before)
+                    else:
+                        rooms.unplace(data["id"], data["room"],
+                                      before["index"]["lights"].get(data["id"]))
                 elif answer.get("id", data["id"]) != data["id"]:
                     # A migrated lamp that rejoins keeps its migrated id.
-                    rooms.place(answer["id"], data["room"])
+                    try:
+                        rooms.place(answer["id"], data["room"])
+                    except (RoomRefused, NamesUnavailable) as error:
+                        print(f"light change: room of {answer['id']} not recorded: "
+                              f"{type(error).__name__}", flush=True)
             return self.respond(status, answer)
 
         def calibrate(self, route):
