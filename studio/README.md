@@ -353,9 +353,13 @@ when it lists a lamp or the search fails.
 The type vocabulary (`lights_can_communicate_v2_core/lamp_types.py`) comes with
 `/api/discovery` as `types`; the page keeps a copy for the time before it
 answers, and a saved type it does not know reads as Other. The lamp card's
-"Type ›" row opens the same list as adding a lamp; a new type places the lamp
-again by its mount (floor: on the floor; surface: on the top under it; ceiling:
-under the ceiling; wall and free: where it is) and is one undo step. The six
+"Type ›" row opens the same list as adding a lamp (in Objects and in the first
+setup, which asks before it places and connects the lamp). If the asked lamp goes
+offline, becomes blocked or the search fails, the list closes and says why. A new
+type keeps the light at its height where the new mount allows (floor: on the floor;
+surface: on the top under it; ceiling: under the ceiling; wall and free: the new
+lens at the old light's height) and is one undo step. The H6076's seven segments
+belong to a floor column: given another type it samples like that type. The six
 migrated lamps keep their type. The floor column, table lamp, light strip and
 light bar have their own drawing; every other type is a neutral placeholder of
 its default size. A floor column draws one segment per zone: the H6076 seven,

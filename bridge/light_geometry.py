@@ -31,11 +31,18 @@ SCREEN_ANCHORS = (
 
 
 def geometry_for(row):
-    """Return the geometry entry of a layout row: its role, else its model, else a point."""
+    """Return the geometry entry of a layout row: its role, else its model, else a point.
+
+    A model's segmented floor geometry (the H6076) belongs to a floor column: a row the
+    owner gave another type samples like that type (Light Studio's ``segmentedFloor``).
+    """
     identifier = row["id"]
     if identifier in _ROLE_GEOMETRY:
         return _ROLE_GEOMETRY[identifier]
-    return GEOMETRIES.get(row.get("model"), POINT)
+    geometry = GEOMETRIES.get(row.get("model"), POINT)
+    if geometry["kind"] == "segmented-floor" and row.get("shape", "floor") != "floor":
+        return POINT
+    return geometry
 
 
 def segment_spans(row):

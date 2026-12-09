@@ -792,6 +792,42 @@ test('the Type row changes a lamp type, places it by its mount and saves with un
  assert.deepEqual(lamp(),{shape:'table',form:'table',h:85});
 });
 
+test('the type list closes and says why when its lamp can no longer be added',async()=>{
+ const lamp=discovered({id:'device-'+'7'.repeat(32),name:'Corner',model:'H60B9',shape:null,zones:1});
+ let answer={connected:true,devices:[lamp],providers:{}};
+ const app=await harness({discovery:()=>answer});
+ await app.click(app.$('#list-toggle'));const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-place="'+lamp.id+'"]'));assert.ok(panel.querySelector('[data-type-pick]'));
+ answer={...answer,devices:[{...lamp,blocked:'ambiguous',ambiguous:true,selectable:false}]};await app.advance(3000);
+ assert.equal(panel.querySelector('[data-type-pick]'),null);
+ assert.match(app.$('#toast').textContent,/Corner cannot be added now · Address is ambiguous/);
+ answer={...answer,devices:[lamp]};await app.advance(3000);
+ await app.click(panel.querySelector('[data-place="'+lamp.id+'"]'));
+ answer=new Error('down');await app.advance(3000);
+ assert.equal(panel.querySelector('[data-type-pick]'),null);
+ assert.match(app.$('#toast').textContent,/Corner cannot be added now · Lamp search is unavailable/);
+});
+
+test('a new type keeps the light where it was when its mount allows',async()=>{
+ const id='device-'+'6'.repeat(32);
+ const remote=saved();remote.devices.push({id,name:'Tall light',model:'X3',shape:'uplighter',zones:1,scale:80,positionCm:{x:250,height:60,depth:30}});
+ const app=await harness({layout:remote});await app.advance(100);
+ const lamp=()=>json(app,"(l=>({shape:l.shape,h:l.h,light:sampleHeight(l)}))(lamps.find(l=>l.id==='"+id+"'))");
+ const type=shape=>app.run("setLampType(lamps.find(l=>l.id==='"+id+"'),'"+shape+"')");
+ assert.deepEqual(lamp(),{shape:'uplighter',h:0,light:120});
+ // A bulb hangs where the uplighter's light was.
+ type('bulb');assert.deepEqual(lamp(),{shape:'bulb',h:120,light:120});
+ // A floor column stays on the floor: its light is at its own lens.
+ type('floor');assert.deepEqual(lamp(),{shape:'floor',h:0,light:70});
+ // A wall light takes the column's light height; a table lamp snaps to the floor under it here.
+ type('wall');assert.deepEqual(lamp(),{shape:'wall',h:70,light:70});
+ type('table');assert.deepEqual(lamp(),{shape:'table',h:0,light:17});
+ // Back from a table lamp the light is 17 cm above the floor, within the clamps.
+ type('spot');assert.deepEqual(lamp(),{shape:'spot',h:15,light:15});
+ await app.advance(300);const row=app.posts.at(-1).body.devices.find(d=>d.id===id);
+ assert.deepEqual([row.shape,row.positionCm.height],['spot',15]);
+});
+
 test('a floor column with one zone draws and samples one colour; the H6076 keeps seven',async()=>{
  const one='device-'+'9'.repeat(32),seven=discovered().id;
  const remote=saved();
@@ -5286,7 +5322,7 @@ test('the setup window places the chosen lamps and connects them one after anoth
   lights:(url,body)=>{sent.push(body.id);return busy?{status:409,body:{accepted:false,reason:'restarting'}}:{status:200,body:{accepted:true}}}});
  state.card.have=['govee'];
  const app=await start(),card=app.$('#setup'),add=()=>app.click(card.querySelector('[data-setup-lamp]'));
- assert.match(card.textContent,/AH6076Add/);
+ assert.match(card.textContent,/AH6076 · 7 zonesAdd/);
  await add();await add();await app.advance(500);
  assert.deepEqual(sent,[id('a')],'the core restarts for each lamp');
  const places=json(app,'lamps.map(l=>l.x)');assert.equal(new Set(places).size,2,'each has its own place');
@@ -5301,6 +5337,34 @@ test('the setup window places the chosen lamps and connects them one after anoth
  const hint=app.$('#placement-hint');assert.equal(hint.hidden,true);
  await setupAction(app,'close');assert.match(hint.textContent,/^Drag each lamp/);assert.equal(hint.hidden,false);
  app.dispatch(app.stage,'pointerdown',{clientX:20,clientY:20});assert.equal(hint.hidden,true);
+});
+
+test('the setup window asks the type of a lamp without one before it places and connects it',async()=>{
+ const lamp=discovered({id:'device-'+'c'.repeat(32),name:'Hallway',provider:'hue',model:'',shape:null,zones:1});
+ let devices=[lamp];const sent=[];
+ const {state,start}=freshInstall({discovery:()=>({connected:true,providers:{},devices}),live:()=>liveOk({lights:[]}),
+  lights:(url,body)=>{sent.push(body.id);return {status:200,body:{accepted:true}}}});
+ state.card.have=['govee'];
+ const app=await start(),card=app.$('#setup');
+ assert.match(card.textContent,/Hallway1 zoneAdd/,'no model: the zones alone');
+ await app.click(card.querySelector('[data-setup-lamp]'));await app.advance(100);
+ assert.match(card.textContent,/What kind of lamp is this\?Hallway/);
+ assert.equal(card.querySelectorAll('[data-setup-type]').length,14);
+ assert.deepEqual([json(app,'lamps.length'),sent],[0,[]],'nothing placed or connected before the answer');
+ // Back returns to the lamps; the next Add asks again.
+ await setupAction(app,'back');assert.ok(card.querySelector('[data-setup-lamp]'));assert.match(card.textContent,/Add your lamps/);
+ await app.click(card.querySelector('[data-setup-lamp]'));
+ await app.click(card.querySelector('[data-setup-type="wall"]'));await app.advance(500);
+ assert.deepEqual(json(app,"lamps.map(l=>[l.id,l.shape,l.form])"),[[lamp.id,'wall','lamp']]);
+ assert.deepEqual(sent,[lamp.id],'connected after the answer');
+ assert.equal(card.querySelector('[data-setup-type]'),null);
+ // An asked lamp that is gone closes the list and says so.
+ const other=discovered({id:'device-'+'d'.repeat(32),name:'Porch',model:'H60ZZ',shape:null,zones:1});devices=[other];
+ await app.advance(3000);
+ await app.click(card.querySelector('[data-setup-lamp="'+other.id+'"]'));assert.ok(card.querySelector('[data-setup-type]'));
+ devices=[{...other,online:false,selectable:false}];await app.advance(3000);
+ assert.equal(card.querySelector('[data-setup-type]'),null);
+ assert.match(app.$('#toast').textContent,/Porch cannot be added now · Offline/);
 });
 
 test('the Sync Box step adds a display, saves it and puts the box in the room first',async()=>{

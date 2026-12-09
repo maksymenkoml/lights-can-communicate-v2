@@ -119,9 +119,21 @@ class LightGeometryTests(unittest.TestCase):
         self.assertEqual(geometry_for(column), {"kind": "point"})
         self.assertEqual(segment_spans(column), [])
         self.assertEqual(zone_points(column, SCREEN), [(40, LAMP_TYPES["floor"]["lens_cm"])])
-        # The H6076 keeps its seven segments whatever its shape says.
+        # The H6076 keeps its seven segments as a floor column.
         h6076 = row("device-" + "e" * 32, model="H6076", x=40, height=60, shape="floor")
         self.assertEqual(len(zone_points(h6076, SCREEN)), 7)
+
+    def test_an_h6076_given_another_type_samples_like_that_type(self):
+        for shape in ("uplighter", "bar", "table"):
+            with self.subTest(shape=shape):
+                light = row("device-" + "e" * 32, model="H6076", x=40, height=60, shape=shape)
+                self.assertEqual(geometry_for(light), {"kind": "point"})
+                self.assertEqual(segment_spans(light), [])
+                self.assertEqual(zone_points(light, SCREEN), [(40, sample_height(light))])
+        self.assertEqual(zone_points(row("device-" + "e" * 32, model="H6076", height=60,
+                                         shape="uplighter"), SCREEN), [(100, 120)])
+        # The role lamps keep their segments whatever a row says.
+        self.assertEqual(len(zone_points(row("govee-left", shape="bar"), SCREEN)), 7)
 
     @unittest.skipUnless(shutil.which("node"), "parity requires the local Node runtime")
     def test_light_studio_samples_every_type_where_the_bridge_does(self):
@@ -130,6 +142,9 @@ class LightGeometryTests(unittest.TestCase):
                 for index, shape in enumerate(LAMP_TYPES)]
         rows.append(row("device-" + "f" * 32, model="H6076", x=20, height=60, shape="floor",
                         zones=7))
+        # An H6076 the owner gave another type samples like that type on both sides.
+        rows += [row("device-" + "f" * 32, model="H6076", x=20, height=60, shape=shape,
+                     zones=7) for shape in ("uplighter", "bar")]
         script = """
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const tests=fs.readFileSync('tests/setup_studio_client.test.cjs','utf8');

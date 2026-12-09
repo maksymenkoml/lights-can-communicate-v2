@@ -2692,16 +2692,25 @@ function boxRoomClick(e){
 }
 const PANEL_FOCUS=['data-furniture-add','data-box-room','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
 // A found lamp without a type: the panel asks for it, one row per type, then placement starts.
-function askType(id){typeAsk=id;const p=$('#lamp-panel');paintPanel();if(p){p.scrollTop=0;p.querySelector('[data-type-pick]')?.focus({preventScroll:true})}}
+function askType(id){const e=catalogEntries().find(e=>e.id===id);typeAsk=e?{id,name:e.name}:null;const p=$('#lamp-panel');paintPanel();if(p){p.scrollTop=0;p.querySelector('[data-type-pick]')?.focus({preventScroll:true})}}
+// The type list, one row per type; the Objects panel and the first setup ask with it.
+const TYPE_QUESTION='What kind of lamp is this?';
+function typeRows(attr){return SHAPES.map(id=>'<button type="button" class="lp-row type-row" '+attr+'="'+esc(id)+'"><span class="lp-glyph">'+glyphOf(id)+'</span><span class="lp-name">'+esc(typeLabel(id))+'</span><span></span></button>').join('')}
 function typeAskHtml(entry){
- return '<div class="lp-head lp-ask">'+iconBtn(iconSvg('back'),'Back',{'data-type-back':true,'data-tooltip':'Back · Esc'})+'<h2>What kind of lamp is this?</h2></div>'
-  +'<div class="lp-section"><span>'+esc(entry.name)+'</span></div>'
-  +SHAPES.map(id=>'<button type="button" class="lp-row type-row" data-type-pick="'+esc(id)+'"><span class="lp-glyph">'+glyphOf(id)+'</span><span class="lp-name">'+esc(typeLabel(id))+'</span><span></span></button>').join('');
+ return '<div class="lp-head lp-ask">'+iconBtn(iconSvg('back'),'Back',{'data-type-back':true,'data-tooltip':'Back · Esc'})+'<h2>'+TYPE_QUESTION+'</h2></div>'
+  +'<div class="lp-section"><span>'+esc(entry.name)+'</span></div>'+typeRows('data-type-pick');
+}
+// A lamp whose type was being asked can no longer be added: the list closes and says why.
+// The asked entry: the lamp that is being asked about, while it can still be added.
+function askedEntry(ask){return ask?catalogEntries().find(e=>e.id===ask.id&&!catalogReason(e))??null:null}
+function typeAskGone(ask){
+ const e=catalogRows().find(d=>d.id===ask.id),why=discovery?.connected!==true?'Lamp search is unavailable':e?catalogReason(e)||'':'It is no longer found';
+ tell(ask.name+' cannot be added now'+(why?' · '+why:''));
 }
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
- const asked=typeAsk&&catalogEntries().find(e=>e.id===typeAsk&&!catalogReason(e));
- if(typeAsk&&!asked)typeAsk=null;
+ const asked=askedEntry(typeAsk);
+ if(typeAsk&&!asked){const gone=typeAsk;typeAsk=null;typeAskGone(gone)}
  if(asked){const focus=p.contains(document.activeElement)&&document.activeElement.getAttribute('data-type-pick');p.innerHTML=typeAskHtml(asked);p.scrollTop=top;if(focus)p.querySelector('[data-type-pick="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});return}
  const active=p.contains(document.activeElement)?document.activeElement:null;
  const focusAttr=active&&PANEL_FOCUS.find(a=>active.hasAttribute(a)),focusValue=focusAttr&&active.getAttribute(focusAttr);
@@ -3409,8 +3418,8 @@ panel.addEventListener('click',e=>{
  const ok=e.target.closest('[data-remove-ok]');if(ok){e.stopPropagation();confirmRemove=null;removeLampById(ok.dataset.removeOk);return}
  const back=e.target.closest('[data-restore]');if(back){e.stopPropagation();restoreLamp(back.dataset.restore);return}
  const add=e.target.closest('[data-place]');if(add){e.stopPropagation();beginPlacement(add.dataset.place);return}
- if(e.target.closest('[data-type-back]')){e.stopPropagation();const id=typeAsk;typeAsk=null;paintPanel();panel.querySelector('[data-place="'+CSS.escape(id??'')+'"]')?.focus({preventScroll:true});return}
- const pick=e.target.closest('[data-type-pick]');if(pick){e.stopPropagation();if(typeAsk)beginPlacement(typeAsk,pick.dataset.typePick);return}
+ if(e.target.closest('[data-type-back]')){e.stopPropagation();const id=typeAsk?.id;typeAsk=null;paintPanel();panel.querySelector('[data-place="'+CSS.escape(id??'')+'"]')?.focus({preventScroll:true});return}
+ const pick=e.target.closest('[data-type-pick]');if(pick){e.stopPropagation();if(typeAsk)beginPlacement(typeAsk.id,pick.dataset.typePick);return}
  const link=e.target.closest('[data-connect]');if(link){e.stopPropagation();const l=lamps.find(l=>l.id===link.dataset.connect);if(l)changeLink(l,'connect');return}
  const row=e.target.closest('[data-list-lamp]');if(row){e.stopPropagation();select(row.dataset.listLamp);paintPanel()}
 });
@@ -3653,7 +3662,7 @@ const linkLabel=()=>bridgeLeft()?'Pressed · '+bridgeClock(bridgeLeft()):'Link b
 function repaint(el,html){
  const active=el.contains(document.activeElement)?document.activeElement:null,caret=active?.selectionStart;
  const focusVisible=!!active?.matches(':focus-visible');
- const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp'].find(a=>active.hasAttribute(a));
+ const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp','data-setup-type'].find(a=>active.hasAttribute(a));
  const had=attr&&'['+attr+'="'+active.getAttribute(attr)+'"]';
  el.innerHTML=html;
  const next=had?el.querySelector(had):null;next?.focus({preventScroll:true,focusVisible});
@@ -3945,14 +3954,18 @@ function closeTypePage(){
  setTimeout(()=>{if(!moveOpen&&!typeOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
 }
 // A new type places the lamp again by its mount: on the floor, on the top under it, under the
-// ceiling, or (wall and free lights) where it is, within the clamps. It is one undo step.
+// ceiling, or (wall and free lights) with its light where it was, within the clamps. It is
+// one undo step.
 function setLampType(l,shape){
  if(isRole(l.id)||!SHAPES.includes(shape)||shape===l.shape)return;
  setLamp(l,l=>{
   // A strip that wrapped the monitor takes its own place back.
   if(l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
+  // Its light stays where it was when the new mount allows: the new anchor puts the new
+  // type's lens at the old one's height (sampleHeight), then the mount places it.
+  const light=sampleHeight(l);
   l.shape=shape;l.form=formOf(l.id,shape);if(shape!=='bar')l.vertical=false;
-  l.h=mountHeight(l,l.x,l.d??DEPTH_DEFAULTS.free,l.h);clampFixture(l);
+  l.h=mountHeight(l,l.x,l.d??DEPTH_DEFAULTS.free,light-typeOf(shape).lens_cm);clampFixture(l);
   if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h);
  },'Type: '+typeLabel(shape));
 }
@@ -3985,7 +3998,7 @@ let setupHave=null,setupPressed=false,setupTimer=null,setupAsks=false,setupHtml=
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
  {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueAsk=hueError=''}},
- {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
+ {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:()=>{setupTypeAsk=null;stopDiscovery()}},
  {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
  {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;boxAsk='';findBoxes()}},
  {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
@@ -4023,11 +4036,16 @@ const lampMakers=new Map();
 function setupLamps(){
  for(const d of catalogRows())lampMakers.set(d.id,d.provider);
  const here=activeLamps().filter(l=>linkable(l.id)).map(l=>({id:l.id,name:l.name,shape:l.shape,sub:lampInfo(l),added:!l.unbound||linking.has(l.id)||linkQueue.includes(l.id),connected:!l.unbound}));
- const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:e.model,reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
+ const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:lampSub(e.model,e.zones),reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
  return [...here,...found].map(l=>({...l,maker:lampMakers.get(l.id)??(goveeLight(l.id)?'govee':'hue')})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
 // The lamps by maker, so a missing one shows why: its bridge or its setting.
+// A found lamp without a type asks for it here too (setupTypeAsk), with the same list.
+let setupTypeAsk=null;
 function setupLampRows(lamps){
+ const asked=askedEntry(setupTypeAsk);
+ if(setupTypeAsk&&!asked){const gone=setupTypeAsk;setupTypeAsk=null;typeAskGone(gone)}
+ if(asked)return '<div class="setup-lamps setup-types"><h3>'+TYPE_QUESTION+'</h3><p class="note">'+esc(asked.name)+'</p>'+typeRows('data-setup-type')+'</div>';
  const group=(maker,name,hint)=>{
   const rows=lamps.filter(l=>l.maker===maker);
   return rows.length||setup.have.includes(maker)?'<h3>'+name+'</h3>'+rows.map(setupLampRow).join('')+(setup.have.includes(maker)?hint(rows.length):''):'';
@@ -4041,12 +4059,15 @@ function setupLampRow(l){
  return '<div class="lp-row found"><span class="lp-glyph">'+glyphOf(l.shape)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
   +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>';
 }
-// A free place along the wall; the owner drags the lamp to its own place later.
-function addSetupLamp(id){
+// A free place along the wall; the owner drags the lamp to its own place later. A lamp
+// without a type asks for it first; nothing is placed or connected before the answer.
+function addSetupLamp(id,chosen){
  const l=lamps.find(l=>l.id===id);if(l){linkQueue.push(id);paintSetup();linkNext();return}
  const e=catalogEntries().find(e=>e.id===id);if(!e||catalogReason(e))return;
- // A lamp without a type starts as Other; its card changes the type.
- const shape=SHAPES.includes(e.shape)?e.shape:'other',form=formOf(e.id,shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
+ const shape=SHAPES.includes(chosen)?chosen:SHAPES.includes(e.shape)?e.shape:null;
+ if(!shape){setupTypeAsk={id,name:e.name};paintSetup();$('#setup').querySelector('[data-setup-type]')?.focus({preventScroll:true});return}
+ setupTypeAsk=null;
+ const form=formOf(e.id,shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
  const lamp={...e,shape,form};
  placeDevice(lamp,{x,h:mountHeight(lamp,x,DEPTH_DEFAULTS.free,onSurface(lamp)?0:STEP)},true);
 }
@@ -4144,6 +4165,7 @@ $('#setup').addEventListener('click',e=>{
  if(e.target.closest('[data-bridge="press"]')){setupPressed=true;pressLinkButton();return}
  if(e.target.closest('[data-box],[data-box-ip]')){boxClick(e);return}
  const lamp=e.target.closest('[data-setup-lamp]');if(lamp){addSetupLamp(lamp.dataset.setupLamp);return}
+ const typed=e.target.closest('[data-setup-type]');if(typed){if(setupTypeAsk)addSetupLamp(setupTypeAsk.id,typed.dataset.setupType);return}
  const pick=e.target.closest('[data-setup-have]')?.dataset.setupHave;
  if(pick){setupHave=setupHave.includes(pick)?setupHave.filter(d=>d!==pick&&(pick!=='govee'||d!=='home')):[...setupHave,pick];paintSetup();return}
  const id=e.target.closest('[data-setup]')?.dataset.setup,now=id&&!setupHave?setupStep():null;
@@ -4152,6 +4174,8 @@ $('#setup').addEventListener('click',e=>{
  else if(id==='hue')saveSetup({skipped:setup.skipped.filter(s=>s!=='hue')});
  else if(id==='skip')saveSetup({skipped:[...setup.skipped,now.id]});
  else if(id==='back'){
+  // Back from the type list to the lamps.
+  if(setupTypeAsk){setupTypeAsk=null;paintSetup();return}
   // Back to the devices, to the last step that was left unfinished, or to the question.
   if(now&&(hueAsk||boxAsk)&&hueBridge.state!=='pairing'){hueAsk=boxAsk=hueError='';paintSetup();return}
   const steps=setupSteps(),prev=steps.slice(0,now?steps.indexOf(now):steps.length).filter(s=>!s.done()).pop();

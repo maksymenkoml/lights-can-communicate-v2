@@ -650,6 +650,9 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup-lamps>:not(h3)+h3{margin-top:14px}
 .setup-lamps .note{padding:4px 10px 0}
 .setup-lamps>.btn{margin:8px 10px 0}
+/* The type list a found lamp without a type asks with. */
+.setup-lamps.setup-types h3{color:var(--text);font-size:var(--fs-ui);font-weight:600}
+.setup-lamps.setup-types .note{padding:2px 10px 6px}
 .setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
 .setup .lp-status svg{width:15px;height:15px}
 .setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}
