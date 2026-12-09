@@ -278,15 +278,18 @@ not in that list shows "Not connected".
   core does not drive and no other room draws joins this room with its
   enrollment, without a room move, so placing works while Sync is on.
 - **Remove** a lamp: it is disconnected first. It stays drawn, "Disconnecting…",
-  but leaves the saved layout at once (a migrated lamp's row is saved excluded), so
-  a reload or another browser never connects it again; a refusal saves it again.
-  A migrated lamp keeps its row, excluded, and Apple Home shows it as not
-  responding. While the lamps are in Apple Home, a Govee lamp leaves it with its
-  rooms and scenes. The confirmation says so.
+  and stays saved in its room while the change runs, so a reload before a refusal
+  keeps it. When the adapter takes the removal, the server takes the row out of the
+  saved layout (see Light change API); the page treats that layout write as its own
+  change, so no later save brings the row back placed, and Undo still brings the
+  lamp back. A migrated lamp keeps its row, excluded (the server saves it so), and
+  Apple Home shows it as not responding. While the lamps are in Apple Home, a
+  Govee lamp leaves it with its rooms and scenes. The confirmation says so.
 - **Return** a removed lamp: it is connected again. **Move** a lamp to another
   room: it stays connected.
 - **Undo** a placement: the lamp is disconnected. Undo a removal: it is connected
-  again. Redo works the same way.
+  again. Redo works the same way. A lamp that undo or redo disconnects stays drawn
+  and saved in its room until the answer, as with Remove.
 - **Open** Light Studio or enter a room: a row that is in the room but not
   connected (left by an earlier version) is connected, when the core lists its
   lights and discovery offers the lamp. If the adapter does not answer, the row
@@ -299,18 +302,26 @@ lists it), then "Added <name>" or "Removed <name>".
 When a change fails, the toast says why: "<name> could not be added · <reason>"
 or "<name> could not be removed · <reason>".
 
-- A lamp that cannot be connected leaves the room again, with no undo step.
+- A lamp that cannot be connected leaves the room again, with no undo step. It also
+  leaves the undo steps of edits made while it was connecting, so Undo does not
+  bring it back and connect it again.
 - A lamp that cannot be disconnected stays in the room.
 - After undo or redo, a failed change is taken back the same way, with no new
-  history step.
+  history step. A lamp that undo or redo could not connect also leaves the undo steps
+  of edits made while it was connecting.
 - At open, only a definite refusal takes the row out of the room. A `restarting`
-  or `sync_active` answer, or no answer, keeps the row for the next try.
+  or `sync_active` answer, a full queue (503 "light change queue full"), or no
+  answer keeps the row for the next try. Elsewhere a full queue is a refusal:
+  "too many light changes at once; try again in a moment".
 - A change that the adapter took but that the core does not list within 90 s says
   "Connecting <name> did not finish" (the lamp stays in the room) or
-  "Disconnecting <name> did not finish" (the row goes). A request that times out
-  while its change runs (the server's 503 "light change timed out", or no answer
-  within 160 s) ends the same way: the core may still finish it, so it is not
-  treated as a refusal. A change the server never sent (503 "light change not
+  "Disconnecting <name> did not finish" (the row goes: the server already took it
+  out of the saved layout). A request that times out while its change runs (the
+  server's 503 "light change timed out", or no answer within 160 s) is not treated
+  as a refusal: the core may still finish it. A placement then keeps its row. A
+  removal keeps its row too, without an undo step, unless the core lets the lamp go:
+  the server may still refuse it, and takes the row out of the saved layout itself
+  when it accepts it. A change the server never sent (503 "light change not
   sent") is a refusal: a placed lamp leaves the room, a removed one stays.
 
 The page sends one change at a time, the next one as soon as the last is answered.
@@ -338,16 +349,25 @@ One worker thread runs every change, one at a time. A request answers only after
 its change ran, and waits meanwhile for the core to be ready. When the Sync Box says
 it is syncing, the worker stops it first and starts it again after the core lists
 every change. Changes made close together share one pause, so the owner need not
-stop Sync by hand. Sync is started again only when the box took the stop and the
-owner did not stop Sync during the pause. Sync output that still holds the lamps
-without the box (the adapter releasing them) is waited out; the worker never
-starts Sync for it.
+stop Sync by hand. A change is never sent while Sync still runs: when Sync does not
+stop in time, the change is refused with `sync_active`. Sync is started again only
+when the box took the stop and the owner did not stop Sync during the pause. Sync
+output that still holds the lamps without the box (the adapter releasing them) is
+waited out; the worker never starts Sync for it.
+
+At most 16 changes wait behind the running one; one more answers 503
+`{"error": "light change queue full"}` at once and changes nothing. Each change has
+a deadline from the moment its request arrived (the time one change may take,
+about 150 s).
 
 While the worker holds Sync stopped, `POST /api/sync-box/sync` with
 `{"active": true}` answers 409 `{"accepted": false, "reason": "light_change"}`;
 `{"active": false}` is taken, and Sync then stays stopped after the change. The
 server cancels the planned restart both before and after it passes the owner's Stop
-to the box, so a Stop that races the worker's own stop also keeps Sync stopped.
+to the box, so a Stop that races the worker's own stop also keeps Sync stopped. The
+worker's decision to restart Sync and its Start go to the box as one step with the
+owner's Stop: a Stop either cancels a restart not yet sent, or is sent after a Start
+already on its way, so the box ends stopped.
 
 - 200 `{"accepted": true, "restarting": true}`; an enrollment adds the registry `"id"`.
 - 409 `{"accepted": false, "reason"}`: `sync_active` (Sync could not be stopped),
@@ -356,16 +376,31 @@ to the box, so a Stop that races the worker's own stop also keeps Sync stopped.
   channels as another lamp). The server already waits for a restarting core, so
   the page treats `restarting` as a refusal; `enrolled` for a connect and
   `not_enrolled` for a disconnect count as done.
-- 400 for a malformed body; 503 when the adapter is not reachable. When the worker
-  is stuck longer than one change may take, 503 `{"error": "light change not
-  sent"}` for a change still queued (it is dropped and never runs), or
-  `{"error": "light change timed out"}` for the change that is running (it may
-  still finish).
+- 400 for a malformed body; 503 when the adapter is not reachable, and 503
+  `{"error": "light change queue full"}` when the queue is full. When a change's
+  deadline passes, 503 `{"error": "light change not sent"}` for a change still
+  queued (it is dropped and never runs), or `{"error": "light change timed out"}`
+  for a change that is running (it may still finish).
 
-The room records follow each change when it ends, with its real final answer, also
-when its request already timed out. A refused or unsent enrollment takes back the
-room it recorded; an accepted removal (200, or `not_enrolled`) drops the light's
-room record, so every room offers it again under Found lamps.
+An enrollment records its room only when the worker takes it, after the change
+before it ended, so a removal of the same light that ends first cannot clear the
+new room. An enrollment refused for its room answers 409 with the room reason
+(`unknown_room`, for example) and is not sent. The room records follow each change
+when it ends, with its real final answer, also when its request already timed out.
+A refused enrollment takes back the room it recorded; one refused at once or never
+sent recorded none. An accepted removal (200, or `not_enrolled`) takes the light's
+row out of its room's saved layout under the layout edit lock, as a layout save
+does: an open page sees a newer revision. A plain device row is deleted, and the
+light's room record goes with it, so every room offers it again under Found lamps.
+A migrated lamp's role row stays with `"enabled": false` and keeps its room record,
+so its place and the option to return it survive a reload and the room still
+saves. A refused removal leaves the saved layout as it was.
+
+An enrollment refused after its request timed out also takes the lamp's row out of
+the room's saved layout the same way (the page kept and may have saved it): the
+lamp's own row is deleted, and the role row of a migrated lamp that discovery names
+stays with `"enabled": false`. An enrollment refused in time leaves the layout to
+the page.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
 every answer, the unavailable one included. `sync_paused` is true while the worker
