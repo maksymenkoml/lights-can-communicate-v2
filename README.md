@@ -61,6 +61,21 @@ identities of the virtual Hue bridge and the HomeKit bridge in the `data` folder
 next to the project file. Keep that folder: it holds the pairings and all
 settings.
 
+## Install on another Linux host
+
+Any always-on Linux computer with Docker Compose works, amd64 or arm64.
+
+1. Create a folder and save [deploy/synology/compose.yaml](deploy/synology/compose.yaml)
+   in it as `compose.yaml`.
+2. Change the values marked `CHANGE`. `parent` is the host's network interface, for
+   example `eth0` (`ip route` shows it after `dev`). `STUDIO_HOSTS` is the address you
+   open Light Studio with.
+3. Run `docker compose up -d` in that folder.
+4. Open Light Studio at `http://<host address>:19881` and follow the setup.
+
+To update or roll back, change the version in the `image:` line and run
+`docker compose up -d` again.
+
 ## Update, roll back and back up
 
 **Update:** open the project and select **Stop** (the YAML is read-only while
@@ -119,6 +134,16 @@ remove the code before you share the log.
   [Homebridge power overlay](homebridge-power/README.md) and the pilot records
   [LIVE_ADAPTER](bridge/LIVE_ADAPTER.md), [ENTERTAINMENT](bridge/ENTERTAINMENT.md) and
   [FEATURES](bridge/FEATURES.md).
+
+## License
+
+Lights Can Communicate v2 is licensed under the [Apache License 2.0](LICENSE).
+The container image also carries third-party software under its own licenses,
+listed in [NOTICE](NOTICE).
+
+Philips Hue and Hue Sync are trademarks of Signify. Govee is a trademark of its
+owner. This project is not affiliated with, endorsed by or sponsored by Signify,
+Philips or Govee.
 
 ## Development
 

@@ -2,7 +2,7 @@
   "name": "lights-can-communicate-v2-homekit",
   "private": true,
   "description": "The Homebridge runtime of the built-in HomeKit bridge in the core image.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "dependencies": {
     "homebridge": "2.5.1"
   }

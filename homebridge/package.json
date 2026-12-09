@@ -5,7 +5,7 @@
   "description": "Homebridge accessories for the desk lamps owned by the Lights Can Communicate v2 core",
   "type": "module",
   "main": "index.js",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "private": true,
   "keywords": [
     "homebridge-plugin"
