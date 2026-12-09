@@ -422,8 +422,11 @@ function present(id){
  if(isCabinet(id))return true;
  return lamps.some(l=>l.id===id&&l.enabled!==false);
 }
-function undo(){if(!past.length)return;future.push(snapshot());restore(past.pop());tell('Undone')}
-function redo(){if(!future.length)return;past.push(snapshot());restore(future.pop())}
+// A restored step connects the lamps it brings into the room and disconnects the ones it
+// takes out. A light change in progress finishes first, so the history stays as the core has it.
+function undo(){if(!past.length||historyBusy('undo'))return;const before=lamps;future.push(snapshot());restore(past.pop());tell('Undone');reconcileAfterRestore(before,lamps)}
+function redo(){if(!future.length||historyBusy('redo'))return;const before=lamps;past.push(snapshot());restore(future.pop());reconcileAfterRestore(before,lamps)}
+function historyBusy(word){const busy=changingLamp();if(busy)tell('Finishing '+busy.name+'… '+word+' after it');return !!busy}
 function tell(text){$('#toast').textContent=text;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),1800)}
 
 // ------------------------------------------------------------ live data --
@@ -2165,7 +2168,7 @@ async function linkNext(){
  linking.delete(q.id);
  // The server already waits for a restarting core up to its deadline, so "restarting" is
  // a refusal like any other.
- linkQueue.shift();
+ linkQueue.shift();if(status===409)q.ticket.refused=body.reason||'refused';
  q.finish(false,status===409?LIGHT_REFUSED[body.reason]||'the adapter refused it':'the adapter is not responding');
  paintLink();linkNext();
 }
@@ -2180,6 +2183,60 @@ function settleLinks(){
   else if(performance.now()-link.answered>LINK_TIMEOUT_MS){linking.delete(id);changed=true;link.finish(false)}
  }
  if(changed){paintLink();linkNext()}
+}
+// A lamp that leaves the room again: a row that stays in the layout (a role lamp) is
+// excluded, any other row is deleted.
+function takeOut(id,exclude){
+ const row=lamps.find(x=>x.id===id);if(!row)return;
+ if(exclude)row.enabled=false;else lamps=lamps.filter(x=>x.id!==id);
+ if(selected===id){if(menuOpen)closeObjectMenu();selected=null}
+ render();paintPanel();
+}
+// After undo or redo: lamps the restored step brings into the room are connected, lamps it
+// takes out are disconnected. A refused change is taken back without a history step: the
+// lamp leaves the room again, or comes back into it.
+function reconcileAfterRestore(before,after){
+ const shown=l=>!!l&&l.enabled!==false,was=new Map(before.map(l=>[l.id,l])),now=new Map(after.map(l=>[l.id,l]));
+ // A step remembers the connection of its time: the core's list (or the current row) says.
+ for(const l of after)if(linkable(l.id))l.unbound=enrollmentKnown||!was.has(l.id)?!enrolled.has(l.id):was.get(l.id).unbound;
+ for(const l of after){
+  if(!linkable(l.id)||!shown(l)||shown(was.get(l.id))||!l.unbound)continue;
+  const ticket={},kept=was.has(l.id);
+  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted)takeOut(l.id,kept)});
+ }
+ for(const b of before){
+  if(!shown(b)||!mayBeEnrolled(b)||shown(now.get(b.id)))continue;
+  const ticket={};
+  linkLamp(b,'disconnect',ticket).then(ok=>{
+   if(ok||ticket.accepted)return;
+   const row=lamps.find(x=>x.id===b.id);
+   if(row){row.enabled=b.enabled;row.unbound=b.unbound}else lamps.push(b);
+   render();paintPanel();
+  });
+ }
+ render();
+}
+// Rows left in a room without a connection (by an earlier Light Studio) are connected once
+// per room entry, when the core's lights are known and discovery offers the lamp. A core
+// that does not answer, or restarts, leaves the row Not connected until the next entry;
+// a refusal takes it out of the room.
+const LINK_LATER=['restarting','sync_active'];
+let unboundTried=-1,unboundAsking=false;
+async function connectUnbound(){
+ if(!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
+ const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l));
+ if(!want().length){unboundTried=generation;return}
+ unboundAsking=true;
+ try{const r=await fetch('/api/discovery',{cache:'no-store'});if(r.ok){const snap=await r.json();if(generation===roomGeneration){discovery=snap;if(takeTypes(snap?.types)&&!drag)render()}}}catch{}
+ finally{unboundAsking=false}
+ if(generation!==roomGeneration||unboundTried===generation)return;
+ unboundTried=generation;
+ for(const l of want()){
+  const migrated=MIGRATED.some(s=>s.id===l.id),d=catalogRows().find(d=>migrated?d.layout_id===l.id:d.id===l.id);
+  if(!d||catalogReason(migrated?{...d,selectable:true}:d))continue;
+  l.unbound=true;const ticket={};
+  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted&&ticket.refused&&!LINK_LATER.includes(ticket.refused))takeOut(l.id,isRole(l.id))});
+ }
 }
 // Sync paused by the server shows on a waiting lamp; a Sync that did not start again
 // after the change is said once.
@@ -2834,7 +2891,7 @@ function openAdd(){
 function removeLampById(id){
  if(id==='box'){removeBoxFromRoom();return}if(id in FURNITURE){removeFurniture(id);return}if(isCabinet(id)){removeCabinet(id);return}
  const l=lamps.find(l=>l.id===id);if(!l||linkState(l))return;
- const drop=()=>{const row=lamps.find(x=>x.id===id);if(!row)return;if(isRole(id))row.enabled=false;else lamps=lamps.filter(x=>x.id!==id);if(selected===id){if(menuOpen)closeObjectMenu();selected=null}render();paintPanel()};
+ const drop=()=>takeOut(id,isRole(id));
  // A row the core does not drive is only taken out of the layout.
  if(!mayBeEnrolled(l)){remember();drop();tell(l.name+' removed · ⌘Z to restore');return}
  // A connected lamp stays drawn, Disconnecting, until the core lets it go; the removal is
@@ -3144,7 +3201,7 @@ async function connectLayout(retried=false){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
   }else render();// the room list says now whether the Sync Box is in this room
-  serverReady=true;offlineNotice=false;keepView();refreshNames();
+  serverReady=true;offlineNotice=false;keepView();refreshNames();connectUnbound();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
  }catch{
@@ -3193,7 +3250,7 @@ function applyEnrollment(){
  for(const l of lamps)if(linkable(l.id)){const unbound=!next.has(l.id);if(l.unbound!==unbound){l.unbound=unbound;changed=true}}
  enrolled=next;
  if(changed&&!drag){render();paintPanel()}
- settleLinks();
+ settleLinks();connectUnbound();
 }
 function expireLive(){liveSnapshot=null;liveAt=-Infinity;paintLive()}
 function watchLive(){

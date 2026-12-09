@@ -914,9 +914,12 @@ test('removing asks inline, keeps the place, and Found returns the lamp',async()
 });
 
 test('removing a placed found lamp that is not connected deletes its row so the slot is free again',async()=>{
- // The core lists its lights without it: nothing is disconnected (the harness refuses any light change).
- const remote=saved();remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
- const app=await harness({layout:remote,live:liveOk({lights:[]}),discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}}});
+ // The core lists its lights without it and cannot take it when the page opens: removing
+ // it disconnects nothing.
+ const remote=saved(),calls=[];remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
+ const app=await harness({layout:remote,live:liveOk({lights:[]}),discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}},lights:(url,body)=>{calls.push([url,body]);return {status:503,body:{accepted:false}}}});
+ await app.advance(100);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id:discovered().id,room:'room-00000001'}]],'tried once when the page opened');
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  await app.click(panel.querySelector('[data-remove="'+discovered().id+'"]'));
@@ -924,6 +927,7 @@ test('removing a placed found lamp that is not connected deletes its row so the 
  await app.advance(300);
  assert.equal(app.posts.at(-1).body.devices.length,6,'the optional row is gone');
  assert.match(app.$('#toast').textContent,/Third <lamp> removed/);
+ assert.equal(calls.length,1,'nothing is disconnected');
  assert.equal(app.lamp(discovered().id),null);
  await app.click(app.$('#list-toggle'));
  assert.ok(app.$('#lamp-panel').querySelector('[data-place="'+discovered().id+'"]'),'the lamp is back in Found');
@@ -1824,7 +1828,8 @@ test('an unusable name typed while a rename is pending gives way to the answer',
 });
 
 test('a lamp the core does not drive cannot be renamed',async()=>{
- const app=await namedRoom({live:()=>liveOk({lights:coreLights().filter(l=>l.id!==discovered().id)})});await app.advance(1000);
+ // The core cannot take it when the page opens, so it stays not connected.
+ const app=await namedRoom({live:()=>liveOk({lights:coreLights().filter(l=>l.id!==discovered().id)}),lights:()=>({status:503,body:{accepted:false}})});await app.advance(1000);
  await openLampCard(app,discovered().id);
  assert.equal(app.$('#object-menu').querySelector('.card-name').readOnly,true);
 });
@@ -2744,8 +2749,9 @@ test('a removed migrated lamp that is not discovered cannot return connected',as
 });
 
 test('linkLamp resolves once the core lists the change, or false when it is refused',async()=>{
+ // Discovery does not offer the lamp, so opening the page does not connect it first.
  const id=discovered().id;let lights=[],answer={status:200,body:{accepted:true,restarting:true}};
- const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:()=>answer});
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}},lights:()=>answer});
  await app.advance(1500);
  app.run('globalThis.linked=[];linkLamp(lamps.find(l=>l.id==="'+id+'"),"connect").then(ok=>linked.push(ok))');await app.advance(100);
  assert.deepEqual(json(app,'linked'),[],'not before the core lists it');
@@ -2757,6 +2763,163 @@ test('linkLamp resolves once the core lists the change, or false when it is refu
  answer={status:409,body:{accepted:false,reason:'unavailable'}};
  app.run('linkLamp(lamps.find(l=>l.id==="'+id+'"),"disconnect").then(ok=>linked.push(ok))');await app.advance(100);
  assert.deepEqual(json(app,'linked'),[true,true,false]);
+});
+
+// Undo and redo keep the rule: a lamp in the room is connected.
+test('undo of a placement disconnects the lamp, and redo connects it again',async()=>{
+ const id=discovered().id,calls=[];let lights=[];
+ const app=await harness({live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await app.advance(100);
+ await placeFound(app);
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ const steps=app.run('past.length');
+ app.run('undo()');await app.advance(40);
+ assert.deepEqual(calls.at(-1),['/api/lights/remove',{id}]);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.run('past.length'),steps-1);
+ lights=[];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Removed Third <lamp>');
+ assert.equal(app.run('linking.size'),0);
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is not saved');
+ app.run('redo()');await app.advance(40);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001'}]);
+ assert.ok(app.lamp(id));
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ assert.equal(calls.length,3);
+});
+
+test('undo of a removal connects the lamp again',async()=>{
+ const id=discovered().id,calls=[];let lights=[enrolledRow(id)];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await app.advance(1500);
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));
+ lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null);
+ app.run('undo()');await app.advance(40);
+ assert.deepEqual(calls,[['/api/lights/remove',{id}],['/api/lights/enroll',{id,room:'room-00000001'}]]);
+ assert.ok(app.lamp(id),'drawn again while it connects');
+ assert.equal(app.run('changeLabel(lamps.find(l=>l.id==="'+id+'"))'),'Connecting…');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ await app.advance(300);
+ assert.ok(app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is saved again');
+});
+
+test('a refused change after undo or redo is taken back without a history step',async()=>{
+ const id=discovered().id;let lights=[enrolledRow(id)],answer={status:200,body:{accepted:true,restarting:true}};
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:()=>answer});
+ await app.advance(1500);
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));
+ lights=[];await app.advance(1500);
+ // Undo of the removal: the core refuses the lamp, so it leaves the room again.
+ answer={status:409,body:{accepted:false,reason:'area_full'}};
+ app.run('undo()');await app.advance(40);
+ const steps=[app.run('past.length'),app.run('future.length')];
+ await app.advance(100);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.deepEqual([app.run('past.length'),app.run('future.length')],steps,'no history step');
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is not saved');
+ // Redo of the removal while the core keeps the lamp: it stays.
+ answer={status:200,body:{accepted:true,restarting:true}};
+ app.run('redo()');await app.advance(40);
+ assert.equal(app.lamp(id),null,'already out of the room: nothing to disconnect');
+ // A placement undone while the core refuses the removal: the lamp comes back.
+ await app.click(app.$('#list-toggle'));
+ await placeFound(app);
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ answer={status:409,body:{accepted:false,reason:'unavailable'}};
+ const before=[app.run('past.length'),app.run('future.length')];
+ app.run('undo()');await app.advance(100);
+ assert.ok(app.lamp(id),'the lamp is back in the room');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the lamp does not respond');
+ assert.deepEqual([app.run('past.length'),app.run('future.length')],[before[0]-1,before[1]+1],'only the undo itself');
+ await app.advance(300);
+ assert.ok(app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is saved');
+});
+
+test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
+ const id=discovered().id;let release,lights=[];
+ const app=await harness({live:()=>liveOk({lights}),lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
+ await app.advance(100);
+ app.run('setLamp(lamps.find(l=>l.id==="play-left"),l=>{l.scale=70})');
+ await placeFound(app);
+ const steps=app.run('past.length');
+ app.run('undo()');await app.advance(40);
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… undo after it');
+ assert.ok(app.lamp(id));assert.equal(app.run('past.length'),steps);
+ release();await app.advance(100);
+ app.run('undo()');await app.advance(40);
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… undo after it','also while the core has not listed it');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ app.run('undo();undo()');await app.advance(40);
+ app.run('redo()');await app.advance(40);
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… redo after it');
+});
+
+// Rows left in a room without a connection by earlier versions are connected on open.
+test('an unbound row is connected when Light Studio opens',async()=>{
+ const id=discovered().id,calls=[];let lights=[];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await app.advance(1500);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]],'without any click');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('past.length'),0,'no undo step');
+ assert.equal(calls.length,1);
+});
+
+test('open connects only lamps the core does not list and discovery offers',async()=>{
+ const id=discovered().id,calls=[];
+ // The core's lights are not known yet: nothing is sent.
+ let app=await harness({layout:withThird(),live:()=>liveOk(),lights:acceptLights(calls)});
+ await app.advance(3000);assert.deepEqual(calls,[]);
+ // The lamp is offline: it stays Not connected.
+ app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[discovered({online:false})],providers:{govee:'ready',hue:'ready'}},lights:acceptLights(calls)});
+ await app.advance(3000);assert.deepEqual(calls,[]);
+ assert.equal(app.lamp(id).querySelector('[data-link-badge]').dataset.tooltip,'Not connected');
+});
+
+test('an unreachable core on open keeps the unbound row',async()=>{
+ const id=discovered().id,calls=[];let answer={status:503,body:{accepted:false}};
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:(url,body)=>{calls.push([url,body]);return answer}});
+ await app.advance(1500);
+ assert.equal(calls.length,1);
+ assert.ok(app.lamp(id),'the row stays');
+ assert.equal(app.lamp(id).querySelector('[data-link-badge]').dataset.tooltip,'Not connected');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),true);
+ await app.advance(300);
+ assert.ok(app.server.layout.devices.some(r=>r.id===id),'the row stays saved');
+ // A lamp that is restarting is tried again later as well; nothing is sent until then.
+ await app.advance(5000);assert.equal(calls.length,1,'one try per open');
+ answer={status:409,body:{accepted:false,reason:'restarting'}};
+ app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
+ assert.equal(calls.length,2,'tried again when the room is entered');
+ assert.ok(app.lamp(id));
+ // A definite refusal takes the row out of the room.
+ answer={status:409,body:{accepted:false,reason:'area_full'}};
+ app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
+ assert.equal(calls.length,3);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.equal(app.run('past.length'),0,'no undo step');
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row leaves the saved layout');
 });
 
 // ---------------------------------------------------------------- rooms --
