@@ -2547,6 +2547,32 @@ test('Undo of an edit made while a refused placement connected does not bring th
  assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id));
 });
 
+test('a placed lamp the core already has stays as placed; one the room refuses leaves',async()=>{
+ const id=discovered().id,calls=[];let lights=[],answer={status:409,body:{accepted:false,reason:'enrolled'}};
+ const app=await harness({live:()=>liveOk({lights}),lights:(url,body)=>{calls.push(body);return answer}});
+ await app.advance(100);const steps=app.run('past.length');
+ // The core has the lamp already (its list was not seen yet): the server takes the placement
+ // as the owner's room move, so it stays here, connected, as one undo step.
+ await placeFound(app);
+ assert.deepEqual(calls.at(-1),{id,room:'room-00000001',placed:true});
+ assert.ok(app.lamp(id),'waits for the core like an accepted change');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.ok(app.lamp(id));
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('past.length'),steps+1,'the placement is an undo step');
+ await app.advance(300);
+ assert.ok(app.server.layout.devices.some(r=>r.id===id),'saved');
+ // The room rules refuse the move: the lamp leaves, in the room's words, with no undo step.
+ app.run('lamps=lamps.filter(l=>l.id!=="'+id+'");past=[];render()');lights=[];await app.advance(1500);
+ answer={status:409,body:{accepted:false,reason:'layout_full'}};
+ await placeFound(app);await app.advance(400);
+ assert.equal(app.lamp(id),null);
+ assert.match(app.$('#toast').textContent,/^Third <lamp> could not be added · that room holds up to \d+ lamps$/);
+ assert.equal(app.run('past.length'),0,'no undo step');
+ assert.ok(!app.server.layout.devices.some(r=>r.id===id),'the row leaves the saved layout');
+});
+
 test('an accepted placement the core never confirms keeps its row and says it did not finish',async()=>{
  const id=discovered().id;let lights=[];
  const app=await harness({live:()=>liveOk({lights}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});

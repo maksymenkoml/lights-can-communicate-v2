@@ -2130,6 +2130,8 @@ function changingLamp(){
  return lamps.find(l=>l.id===id)??linkQueue.find(q=>q.id===id)?.lamp??{id,name:id};
 }
 const LIGHT_REFUSED={unknown_room:'this room no longer exists',sync_active:'Sync could not be paused',restarting:'the lamps are restarting; try again in a moment',enrolled:'the lamp is already connected',not_enrolled:'the lamp is already disconnected',unavailable:'the lamp does not respond',area_full:'the Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
+// A placement the server takes as a room move can be refused by the room rules.
+function refusedWords(reason){const room=ROOM_REFUSED[reason];return LIGHT_REFUSED[reason]||(room?room[0].toLowerCase()+room.slice(1):'the adapter refused it')}
 const linkState=l=>linking.get(l.id)?.kind||linkQueue.find(q=>q.id===l.id)?.kind||null;
 // The words a changing lamp shows: the server pauses Sync before it sends the change.
 function changeLabel(l){
@@ -2192,7 +2194,7 @@ async function linkNext(){
  // The server already waits for a restarting core up to its deadline, so "restarting" is
  // a refusal like any other; so is a full queue: nothing was sent.
  linkQueue.shift();if(status===409)q.ticket.refused=body.reason||'refused';
- q.finish(false,status===409?LIGHT_REFUSED[body.reason]||'the adapter refused it':status===503&&body.error===LINK_QUEUE_FULL?'too many light changes at once; try again in a moment':'the adapter is not responding');
+ q.finish(false,status===409?refusedWords(body.reason):status===503&&body.error===LINK_QUEUE_FULL?'too many light changes at once; try again in a moment':'the adapter is not responding');
  paintLink();linkNext();
 }
 // A finished change says so; one the core never confirms gives up after a while.
@@ -2234,14 +2236,14 @@ function reconcileAfterRestore(before,after){
  for(const l of after)if(linkable(l.id))l.unbound=enrollmentKnown||!was.has(l.id)?!enrolled.has(l.id):was.get(l.id).unbound;
  for(const l of after){
   if(!linkable(l.id)||!shown(l)||shown(was.get(l.id))||!l.unbound)continue;
-  // The entry before is held: a refusal also takes the lamp out of the entries recorded
+  // The entry before is kept: a refusal also takes the lamp out of the entries recorded
   // after it (all of them when there was none).
-  const ticket={placed:true},kept=was.has(l.id),held=holdStep();
-  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted)refuseConnect(held,l.id,kept);else releaseStep(held)});
+  const ticket={placed:true},kept=was.has(l.id),entry=past.at(-1)??null;
+  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted)refuseConnect(entry,l.id,kept)});
  }
  for(const b of before){
   if(!shown(b)||!mayBeEnrolled(b)||shown(now.get(b.id)))continue;
-  const ticket={},kept=now.has(b.id),row=lamps.find(x=>x.id===b.id),held=holdStep();
+  const ticket={},kept=now.has(b.id),row=lamps.find(x=>x.id===b.id),entry=past.at(-1)??null;
   if(row){row.enabled=b.enabled;row.unbound=b.unbound}else lamps.push(b);
   leaving.add(b.id);
   linkLamp(b,'disconnect',ticket).then(ok=>{
@@ -2249,8 +2251,7 @@ function reconcileAfterRestore(before,after){
    // Accepted: the server took the row out of the saved layout; the page takes it out as
    // the restored step has it, from the entries recorded meanwhile too. Otherwise it stays
    // (a merge may have taken it out meanwhile).
-   if(ok||ticket.accepted&&!ticket.timedOut){removedHere.add(b.id);leaveHistory(held,b.id,kept);takeOut(b.id,kept);return}
-   releaseStep(held);
+   if(ok||ticket.accepted&&!ticket.timedOut){removedHere.add(b.id);leaveHistory(entry,b.id,kept);takeOut(b.id,kept);return}
    const row=lamps.find(x=>x.id===b.id);
    if(row){row.enabled=b.enabled;row.unbound=b.unbound}else lamps.push(b);
    render();paintPanel();
@@ -2946,7 +2947,7 @@ function removeLampById(id){
  // the row out of the saved layout, and the page drops it even if the core does not show
  // it in time. A refusal takes the step back. A request that timed out leaves
  // the row to the server: it goes when the core lets the lamp go, or with the server's layout.
- remember();const step=holdStep(),ticket={},shown=l.enabled;
+ remember();const step=past.at(-1),ticket={},shown=l.enabled;
  leaving.add(id);
  linkLamp(l,'disconnect',ticket).then(ok=>{
   leaving.delete(id);
@@ -2960,37 +2961,34 @@ function removeLampById(id){
  });
  render();
 }
-// The history entry of a light change still on its way: the last one when the change
-// starts (null when there is none). A merge with a layout saved elsewhere rewrites every
-// entry, the held ones with it, in place.
-const heldSteps=new Set();
-function holdStep(entry=past.at(-1)??null){const step={entry};heldSteps.add(step);return step}
-function releaseStep(step){heldSteps.delete(step)}
+// A light change still on its way keeps the history entry that was last when it started
+// (null when there was none) and finds it again by identity: a merge with a layout saved
+// elsewhere rewrites the entries in place, and equal snapshots are never confused.
 // An undo step recorded for a change the core refused.
-function forgetStep(step){releaseStep(step);const i=past.indexOf(step.entry);if(i>=0)past.splice(i,1);renderHistory()}
+function forgetStep(entry){const i=past.indexOf(entry);if(i>=0)past.splice(i,1);renderHistory()}
 // A lamp that left the room through a light change also leaves every history entry
-// recorded after the held one, while the change ran (edits made meanwhile), so Undo of
+// recorded after the kept one, while the change ran (edits made meanwhile), so Undo of
 // such an edit does not bring it back and change it again. Undo and redo wait for the
-// change, so only past entries can have been recorded meanwhile. The held entry keeps it.
-function leaveHistory(held,id,exclude){
+// change, so only past entries can have been recorded meanwhile. The kept entry keeps it.
+function leaveHistory(entry,id,exclude){
  // An entry shifted out of the history (or none) leaves only later entries.
- const i=held.entry?past.indexOf(held.entry):-1;
- for(const entry of past.slice(i+1))entry.s=removeFromSnapshot(entry.s,id,exclude);
- releaseStep(held);renderHistory();
+ const i=entry?past.indexOf(entry):-1;
+ for(const later of past.slice(i+1))later.s=removeFromSnapshot(later.s,id,exclude);
+ renderHistory();
 }
 // A connection the core refused: the lamp leaves the room (a kept row is excluded) and the
 // entries recorded while it connected, so Undo cannot bring it back and connect it again.
-function refuseConnect(held,id,exclude){leaveHistory(held,id,exclude);takeOut(id,exclude)}
+function refuseConnect(entry,id,exclude){leaveHistory(entry,id,exclude);takeOut(id,exclude)}
 // A refused placement or return: its own undo step goes too.
-function forgetConnect(step,id,exclude){refuseConnect(step,id,exclude);forgetStep(step)}
+function forgetConnect(entry,id,exclude){refuseConnect(entry,id,exclude);forgetStep(entry)}
 // A returned lamp is connected again; if the core refuses it, it stays out of the room.
 function restoreLamp(id){
  const l=lamps.find(l=>l.id===id&&l.enabled===false);if(!l)return;remember();const step=past.at(-1);l.enabled=true;clampFixture(l);selected=l.id;render();
  if(!linkable(id)||!l.unbound){tell(l.name+' is back in the layout');return}
- const ticket={placed:true},held=holdStep(step);
+ const ticket={placed:true};
  linkLamp(l,'connect',ticket).then(ok=>{
-  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row){releaseStep(held);return}
-  forgetConnect(held,id,true);
+  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row)return;
+  forgetConnect(step,id,true);
  });
 }
 function askRemove(id){
@@ -3094,10 +3092,10 @@ function placeDevice(entry,position,link=false){
  if(!l.unbound||!linkable(l.id)){if(!link)tell('Added '+l.name);return}
  // After the adapter took it, a lamp the core does not show in time stays drawn, not
  // connected: the adapter has it, so it keeps its room.
- const ticket={placed:true},held=holdStep(step);
+ const ticket={placed:true};
  linkLamp(l,'connect',ticket).then(ok=>{
-  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id)){releaseStep(held);return}
-  forgetConnect(held,l.id,false);
+  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id))return;
+  forgetConnect(step,l.id,false);
  });
 }
 
@@ -3243,8 +3241,8 @@ function reconcile(saved,base=serverBaseline){
   if(!remapped.has(s)){const m=fromLayout(mergeLayouts(stepBase,pack({...JSON.parse(s),room}),saved.layout));remapped.set(s,m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s)}
   return remapped.get(s);
  };
- // Each entry once, in place: a held one may have left the history (shifted out).
- for(const entry of new Set([...past,...future,...[...heldSteps].map(h=>h.entry).filter(Boolean)]))entry.s=remap(entry.s);
+ // In place: a light change on its way finds its entry by identity.
+ for(const entry of [...past,...future])entry.s=remap(entry.s);
  const local=pack();local.devices=local.devices.filter(d=>!leaving.has(d.id)||theirs.has(d.id));
  applyModel(fromLayout(mergeLayouts(base,local,saved.layout))||fromLayout(saved.layout)||defaults());
  // Once the saved layout shows the removal, the baseline has it too.
