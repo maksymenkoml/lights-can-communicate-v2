@@ -2131,12 +2131,13 @@ function enrollId(l){return realDevice(l.id)?l.id:catalogRows().find(d=>d.layout
 // lists the change (or nothing had to change), false when it was refused, failed or
 // the core never showed it. Changes go one after another. ticket.accepted turns true
 // when the adapter took the change: a lamp the core then never shows did not finish,
-// but it was not refused.
+// but it was not refused. With ticket.quiet a failure is not said; ticket.reason keeps
+// its words for the caller.
 function linkLamp(l,kind,ticket={}){
  return new Promise(resolve=>{
   if(!linkable(l.id)||linkState(l)){resolve(false);return}
   const name=()=>(lamps.find(x=>x.id===l.id)??l).name,verb=kind==='connect'?'added':'removed';
-  const finish=(ok,reason)=>{tell(ok?(kind==='connect'?'Added ':'Removed ')+name():ticket.accepted?(kind==='connect'?'Connecting ':'Disconnecting ')+name()+' did not finish':name()+' could not be '+verb+' · '+reason);resolve(ok)};
+  const finish=(ok,reason)=>{ticket.reason=reason;if(ok||!ticket.quiet)tell(ok?(kind==='connect'?'Added ':'Removed ')+name():ticket.accepted?(kind==='connect'?'Connecting ':'Disconnecting ')+name()+' did not finish':name()+' could not be '+verb+' · '+reason);resolve(ok)};
   linkQueue.push({id:l.id,kind,lamp:l,resolve,finish,ticket});paintLink();linkNext();
  });
 }
@@ -2234,8 +2235,12 @@ async function connectUnbound(){
  for(const l of want()){
   const migrated=MIGRATED.some(s=>s.id===l.id),d=catalogRows().find(d=>migrated?d.layout_id===l.id:d.id===l.id);
   if(!d||catalogReason(migrated?{...d,selectable:true}:d))continue;
-  l.unbound=true;const ticket={};
-  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted&&ticket.refused&&!LINK_LATER.includes(ticket.refused))takeOut(l.id,isRole(l.id))});
+  // A row that stays is not a failure to say: it is tried again at the next entry.
+  l.unbound=true;const ticket={quiet:true};
+  linkLamp(l,'connect',ticket).then(ok=>{
+   if(ok||ticket.accepted||!ticket.refused||LINK_LATER.includes(ticket.refused))return;
+   tell((lamps.find(x=>x.id===l.id)??l).name+' could not be added · '+ticket.reason);takeOut(l.id,isRole(l.id));
+  });
  }
 }
 // Sync paused by the server shows on a waiting lamp; a Sync that did not start again

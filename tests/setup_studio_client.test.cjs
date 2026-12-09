@@ -2903,6 +2903,7 @@ test('an unreachable core on open keeps the unbound row',async()=>{
  assert.ok(app.lamp(id),'the row stays');
  assert.equal(app.lamp(id).querySelector('[data-link-badge]').dataset.tooltip,'Not connected');
  assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),true);
+ assert.doesNotMatch(app.$('#toast').textContent,/could not be added/,'a row that stays is no failure to say');
  await app.advance(300);
  assert.ok(app.server.layout.devices.some(r=>r.id===id),'the row stays saved');
  // A lamp that is restarting is tried again later as well; nothing is sent until then.
@@ -2911,10 +2912,17 @@ test('an unreachable core on open keeps the unbound row',async()=>{
  app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
  assert.equal(calls.length,2,'tried again when the room is entered');
  assert.ok(app.lamp(id));
+ assert.doesNotMatch(app.$('#toast').textContent,/could not be added/);
+ // Sync that could not be stopped keeps the row for the next entry too.
+ answer={status:409,body:{accepted:false,reason:'sync_active'}};
+ app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
+ assert.equal(calls.length,3);
+ assert.ok(app.lamp(id));
+ assert.doesNotMatch(app.$('#toast').textContent,/could not be added/);
  // A definite refusal takes the row out of the room.
  answer={status:409,body:{accepted:false,reason:'area_full'}};
  app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
- assert.equal(calls.length,3);
+ assert.equal(calls.length,4);
  assert.equal(app.lamp(id),null);
  assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
  assert.equal(app.run('past.length'),0,'no undo step');
