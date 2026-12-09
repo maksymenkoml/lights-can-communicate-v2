@@ -16,6 +16,7 @@ from hue_area import AreaBusy, AreaShared  # noqa: E402
 from light_enrollment import LightEnrollment  # noqa: E402
 from test_light_registry import AREA, STRIP, sample  # noqa: E402
 from test_live_adapter import targets  # noqa: E402
+from test_setup_live_status import status  # noqa: E402
 from test_setup_studio import studio  # noqa: E402
 
 from lights_can_communicate_v2_core.discovery import DeviceCatalog  # noqa: E402
@@ -660,7 +661,8 @@ class StudioRouteTests(unittest.TestCase):
             return self.answer
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler_for(
-            folder / "missing-token", folder, lights_post=post))
+            folder / "missing-token", folder, lights_post=post, live_fetch=status,
+            source_fetch=lambda: True))
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         self.base = "http://127.0.0.1:" + str(server.server_port)

@@ -295,7 +295,13 @@ lists it (or no longer lists it), then "Connected <name>" or "Disconnected
 refusal is said in words: `sync_active` (stop Sync first), `restarting`,
 `enrolled`, `not_enrolled`, `unavailable`, `area_full` (the Hue entertainment
 area is full) and `channels_shared` (Hue gives the lamp the same channels as
-another lamp). The answers are 200 `{"accepted": true, "restarting": true}` (an enrollment
+another lamp). One worker thread runs every connect and disconnect, one at a time:
+`POST /api/lights/*` answers only after its change ran, and waits meanwhile for the core to be ready.
+When Sync drives the lamps (the adapter's Sync output, or the Sync Box saying it is syncing) the
+worker stops Sync first and starts it again after the core lists every change, so the owner
+need not stop Sync by hand; `sync_active` is then answered only when Sync could not be stopped.
+`/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}`, in every answer,
+the unavailable one included. The answers are 200 `{"accepted": true, "restarting": true}` (an enrollment
 adds the registry `"id"`), 409
 `{"accepted": false, "reason"}`, 400 for a malformed body and 503 when the adapter
 is not reachable. Removing a row from the layout does not disconnect its light.

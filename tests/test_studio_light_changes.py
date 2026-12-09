@@ -1,0 +1,150 @@
+"""Light Studio changes lights through the Sync-pausing worker (connect by placement)."""
+
+import json
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from desk_layout import validate_layout  # noqa: E402
+from test_desk_layout import layout  # noqa: E402
+from test_light_registry import sample  # noqa: E402
+from test_setup_live_status import status  # noqa: E402
+from test_setup_studio import studio  # noqa: E402
+
+from lights_can_communicate_v2_core.light_registry import LightRegistry  # noqa: E402
+
+NEW = "device-" + "c" * 32
+FAST = {"quiet": 0.05, "poll": 0.01, "stop_wait": 2.0, "ready_wait": 5.0}
+
+
+class FakeSyncBox:
+    """The Sync Box client as Light Studio uses it: a cached syncing flag."""
+
+    def __init__(self, syncing):
+        self.syncing = syncing
+        self.calls = []
+
+    def status(self):
+        return {"state": "ready", "syncing": self.syncing}
+
+    def set_sync(self, active):
+        self.calls.append(active)
+        self.syncing = active
+        return 200, self.status()
+
+
+class StudioLightChangeTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_studio_light_changes_")
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+        data = validate_layout(layout())
+        data["room"] = "Office"
+        (self.state / "desk-layout.json").write_text(json.dumps(data))
+        LightRegistry.from_dict(sample()).save(self.state / "lights.json")
+        self.box = FakeSyncBox(False)
+        self.enrolled, self.calls = [], []
+        self.sync_frames = False
+        self.answers = {"/lights/rooms": (200, {"accepted": True, "restarting": False,
+                                                "changes": {}}),
+                        "/lights/enroll": (200, {"accepted": True, "restarting": True})}
+
+        def post(route, body):
+            self.calls.append((route, body, self.box.syncing))
+            if route == "/lights/enroll" and self.answers[route][0] == 200:
+                self.enrolled.append(body["id"])
+            return self.answers[route]
+
+        def live():
+            data = status()
+            data["lights"] = [{"id": light, "provider": "govee", "model": None, "zones": 1,
+                               "migrated": False} for light in self.enrolled]
+            # Sync frames drive the lamps while the box is syncing.
+            if self.box.syncing:
+                data["video"].update(active=True, ready=True, frame_age=0.1)
+                data["preview"]["mode"] = "sync"
+            return data
+
+        handler = studio.handler_for(
+            self.state / "missing-token", self.state, lights_post=post, live_fetch=live,
+            source_fetch=lambda: True, sync_box=self.box, light_change_timing=FAST)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        self.base = "http://127.0.0.1:" + str(server.server_port)
+
+        def close():
+            handler.light_changes.stop()
+            server.shutdown()
+            server.server_close()
+            worker.join(2)
+
+        self.addCleanup(close)
+
+    def request(self, path, body=None):
+        request = urllib.request.Request(
+            self.base + path, data=None if body is None else json.dumps(body).encode(),
+            method="GET" if body is None else "POST",
+            headers={"Content-Type": "application/json", "Origin": self.base})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=10) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as response:
+            with response:
+                return response.code, json.load(response)
+
+    def test_live_reports_light_changes(self):
+        answer = self.request("/api/live")[1]
+        self.assertEqual(answer["light_changes"],
+                         {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_an_enroll_during_sync_stops_and_restarts_sync(self):
+        self.box.syncing = True
+        status_, body = self.request("/api/lights/enroll", {"id": NEW})
+        self.assertEqual((status_, body), (200, {"accepted": True, "restarting": True}))
+        # The enroll reached the adapter only after Sync stopped.
+        self.assertEqual(self.calls, [("/lights/enroll", {"id": NEW}, False)])
+        deadline = threading.Event()
+        for _ in range(200):
+            if self.box.calls == [False, True]:
+                break
+            deadline.wait(0.02)
+        self.assertEqual(self.box.calls, [False, True])
+        for _ in range(200):
+            if not self.request("/api/live")[1]["light_changes"]["sync_paused"]:
+                break
+            deadline.wait(0.02)
+        self.assertEqual(self.request("/api/live")[1]["light_changes"],
+                         {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_a_pending_box_start_counts_as_sync(self):
+        # The box says syncing before any frame arrives: the change still stops it.
+        self.box.syncing = True
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW})[0], 200)
+        self.assertEqual(self.box.calls[0], False)
+
+    def test_a_refused_room_enroll_restores_the_room(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "unavailable"})
+        index = (self.state / "rooms.json").read_bytes()
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room}),
+                         (409, {"accepted": False, "reason": "unavailable"}))
+        self.assertEqual((self.state / "rooms.json").read_bytes(), index)
+
+    def test_an_enrolled_light_keeps_its_room(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.assertEqual(json.loads((self.state / "rooms.json").read_text())["lights"][NEW],
+                         room)
+
+
+if __name__ == "__main__":
+    unittest.main()

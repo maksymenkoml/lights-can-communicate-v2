@@ -20,6 +20,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+# This file is also loaded by path (the launcher, the tests): its siblings must import.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import homekit_bridge  # noqa: E402
 from desk_layout import LAMP_TYPES, LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
 from first_run import FirstRun  # noqa: E402
@@ -32,6 +35,7 @@ from hue_bridge_pairing import (  # noqa: E402
 )
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
 from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
+from light_changes import LightChanges  # noqa: E402
 from rooms import NamesUnavailable, RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
@@ -532,7 +536,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 bridge_url="http://127.0.0.1", identify_post=None, calibration_post=None,
                 sync_box=None, hosts=(), lights_post=None, hue_bridge=None,
                 hue_config=None, power_post=None, pairing=None, homekit=None,
-                homekit_reachable=hap_reachable, bridge_address=None, clock=time.time):
+                homekit_reachable=hap_reachable, bridge_address=None, clock=time.time,
+                light_change_timing=None):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
 
     # One staging at a time: the pending check and the staged files go together.
@@ -700,7 +705,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         # stay, only Sync reports why nothing comes through the Hue bridge.
         result = adapter_live()
         stopped = hue_runtime_stop(state_dir)
-        return result if stopped is None else {**result, "sync": stopped}
+        if stopped is not None:
+            result = {**result, "sync": stopped}
+        return {**result, "light_changes": changes.status()}
 
     def adapter_live():
         if (state_dir / "live-output-hold").exists():
@@ -1016,6 +1023,22 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             (guard.started if active else guard.stopped)()
         return code, {**status, **guard.public()}
 
+    def sync_driving():
+        """True while Sync drives the lamps or the box says it is syncing (it may not
+        have sent frames yet)."""
+        return sync_busy() is True or box.status().get("syncing") is True
+
+    def enrolled_lights():
+        """The ids the adapter lists as enrolled, None while it is unreachable."""
+        result = adapter_live()
+        if not result["connected"]:
+            return None
+        return {row["id"] for row in result["lights"]}
+
+    # One worker runs every enrollment and removal, with Sync paused around them.
+    changes = LightChanges(change_lights, sync_driving, set_sync, enrolled_lights,
+                           **(light_change_timing or {}))
+
     def validate_bindings(data, store):
         if not isinstance(data, dict) or not isinstance(data.get("devices"), list):
             raise ValueError("Expected layout devices")
@@ -1315,8 +1338,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     raise ValueError("Expected a light id")
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid light request"})
+            changes.start()
             if "room" not in data:
-                return self.respond(*change_lights(route, data["id"]))
+                return self.respond(*changes.submit(route, data["id"]))
             with rooms.editing:
                 before = rooms.state()
                 try:
@@ -1326,7 +1350,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     return self.respond(409, {"accepted": False, "reason": refused.reason})
                 except NamesUnavailable:
                     return self.respond(503, {"error": "names unavailable"})
-                status, answer = change_lights(route, data["id"])
+            # The change may wait for Sync to stop: the room edit lock is not held then.
+            status, answer = changes.submit(route, data["id"])
+            with rooms.editing:
                 if status != 200:
                     rooms.restore(before)
                 elif answer.get("id", data["id"]) != data["id"]:
@@ -1549,6 +1575,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             )
 
     Handler.guard = guard
+    Handler.light_changes = changes
     Handler.has_hue_lights = staticmethod(has_hue_lights)
     Handler.lan_search = staticmethod(lan_search)
     return Handler
@@ -1575,6 +1602,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
     server = ThreadingHTTPServer((bind, port), handler)
     stop = threading.Event()
     threading.Thread(target=handler.guard.run, args=(stop,), daemon=True).start()
+    handler.light_changes.start()
     print(f"Setup studio: http://{bind}:{port} (autosaved desk setup)", flush=True)
     try:
         server.serve_forever()
@@ -1582,6 +1610,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
         pass
     finally:
         stop.set()
+        handler.light_changes.stop()
         server.server_close()
 
 
