@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import time
 import unittest
 import urllib.error
@@ -197,6 +198,12 @@ class ManagedServiceTests(unittest.TestCase):
         plugin = self.manifest["plugin"]["file"]
         self.assertEqual(set(files), {services.ARCHIVE, plugin, *(
             f"gateway/{name}.py" for name in services.GATEWAY_MODULES)})
+
+    def test_release_plugin_package_carries_the_project_license(self):
+        plugin = self.release / self.manifest["plugin"]["file"]
+        with tarfile.open(plugin) as tar:
+            data = tar.extractfile("package/LICENSE").read()
+        self.assertEqual(data, (ROOT / "LICENSE").read_bytes())
 
     def test_release_refuses_existing_output(self):
         existing = Path(self.temp.name) / "existing"

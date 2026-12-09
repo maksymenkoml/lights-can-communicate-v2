@@ -289,4 +289,5 @@ docker compose -p lights-can-communicate-v2-hue-probe down
 Stop the task's separate `dns-sd` registration too. Do not stop unrelated
 containers.
 
-Reference protocols and license belong to [diyHue](https://github.com/diyhue/diyHue).
+The diyHue runtime keeps its own license; see [diyHue](https://github.com/diyhue/diyHue)
+and the project [NOTICE](../NOTICE).

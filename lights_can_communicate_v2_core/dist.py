@@ -36,10 +36,13 @@ def plugin_tarball(root, output_dir):
             files.add(entry)
         else:
             raise ValueError("Missing plugin file")
+    # The project license travels with the package, as npm packages carry theirs.
+    sources = {name: package_dir / name for name in files}
+    sources["LICENSE"] = root / "LICENSE"
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        for name in sorted(files):
-            source = package_dir / name
+        for name in sorted(sources):
+            source = sources[name]
             if source.is_symlink():
                 raise ValueError("Redirected plugin file")
             data = source.read_bytes()
