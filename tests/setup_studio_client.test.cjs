@@ -914,9 +914,9 @@ test('removing asks inline, keeps the place, and Found returns the lamp',async()
 });
 
 test('removing a placed found lamp that is not connected deletes its row so the slot is free again',async()=>{
- // The core does not list it: nothing is disconnected (the harness refuses any light change).
+ // The core lists its lights without it: nothing is disconnected (the harness refuses any light change).
  const remote=saved();remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
- const app=await harness({layout:remote,discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}}});
+ const app=await harness({layout:remote,live:liveOk({lights:[]}),discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}}});
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  await app.click(panel.querySelector('[data-remove="'+discovered().id+'"]'));
@@ -2601,7 +2601,7 @@ test('a refused removal keeps the lamp',async()=>{
  assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the adapter is not responding');
 });
 
-test('a removal the core never confirms keeps the lamp and says so',async()=>{
+test('an accepted removal the core never confirms still takes the row and says it did not finish',async()=>{
  const id=discovered().id;
  const app=await harness({layout:withThird(),live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
  await app.advance(1500);const steps=app.run('past.length');
@@ -2611,9 +2611,51 @@ test('a removal the core never confirms keeps the lamp and says so',async()=>{
  await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));
  await app.advance(95000);
  assert.equal(app.run('linking.size'),0);
- assert.ok(app.lamp(id));
+ assert.equal(app.lamp(id),null,'the adapter took the removal: the row goes');
  assert.equal(app.$('#toast').textContent,'Disconnecting Third <lamp> did not finish');
- assert.equal(app.run('past.length'),steps);
+ assert.equal(app.run('past.length'),steps+1,'the removal stays an undo step');
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the saved layout has no row to connect again');
+});
+
+test('a placement answered restarting leaves the room and says why',async()=>{
+ const id=discovered().id,calls=[];
+ const app=await harness({live:()=>liveOk({lights:[]}),lights:(url,body)=>{calls.push(body.id);return {status:409,body:{accepted:false,reason:'restarting'}}}});
+ await placeFound(app);await app.advance(10000);
+ assert.deepEqual(calls,[id],'the page does not ask again: the server already waited');
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the lamps are restarting; try again in a moment');
+});
+
+test('removing a device row before live lists the lights still disconnects it',async()=>{
+ const id=discovered().id,calls=[];let answer={status:409,body:{accepted:false,reason:'not_enrolled'}},live={version:1,connected:false,mode:'unknown',sync:{state:'unknown'},lamps:{}};
+ const remote=withThird();remote.devices.push({id:'device-'+'f'.repeat(32),name:'Spare',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:-150,height:60}});
+ const app=await harness({layout:remote,live:()=>live,lights:(url,body)=>{calls.push([url,body]);return answer}});
+ await app.advance(1500);
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),true,'drawn as not connected: the core is unknown');
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ // An adapter that is not responding keeps the lamp.
+ answer={status:503,body:{accepted:false}};
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(40);
+ assert.deepEqual(calls,[['/api/lights/remove',{id}]]);
+ assert.ok(app.lamp(id));
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the adapter is not responding');
+ // An adapter that does not have it: the row goes.
+ answer={status:409,body:{accepted:false,reason:'not_enrolled'}};
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(100);
+ assert.equal(calls.length,2);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Removed Third <lamp>');
+ // Once the core's lights are known, a row it does not list is only taken out.
+ live=liveOk({lights:[]});await app.advance(200);
+ await app.click(app.$('#list-toggle'));
+ await app.click(app.$('#lamp-panel').querySelector('[data-remove="device-'+'f'.repeat(32)+'"]'));
+ await app.click(app.$('#lamp-panel').querySelector('[data-remove-ok="device-'+'f'.repeat(32)+'"]'));await app.advance(40);
+ assert.equal(calls.length,2,'no request');
+ assert.equal(app.lamp('device-'+'f'.repeat(32)),null);
 });
 // -------------------------------------------------------- any set of lamps --
 function screenLayout(keep){
@@ -2775,6 +2817,31 @@ test('Found leaves out lamps of other rooms, and placing a lamp from the first r
  app.dispatch(app.stage,'pointerdown',{clientX:500+100*3.3,clientY:600});await app.settle();await app.advance(300);
  assert.deepEqual(app.requests.roomPosts,[{url:'/api/rooms/move',body:{light:other.id,room:BEDROOM}}]);
  assert.equal(app.posts.at(-1).room,BEDROOM);assert.ok(app.posts.at(-1).body.devices.some(d=>d.id===other.id));
+});
+
+test('switching rooms during a pending placement is refused and the placement completes in its room',async()=>{
+ const id=discovered().id;let release,lights=[];
+ const app=await harness({rooms:twoRooms(),live:()=>liveOk({lights}),lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
+ await app.advance(100);
+ await placeFound(app);
+ await app.click(app.$('#room-switch'));await app.advance(0);
+ await app.click(app.$('#room-cards').querySelector('[data-room-go="'+BEDROOM+'"]'));await app.advance(0);
+ assert.equal(app.run('currentRoom'),OFFICE,'the room stays');
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… switch rooms after it');
+ release();await app.advance(100);
+ // Still waiting for the core to list it: still refused.
+ await app.click(app.$('#room-switch'));await app.advance(0);
+ await app.click(app.$('#room-cards').querySelector('[data-room-go="'+BEDROOM+'"]'));await app.advance(0);
+ assert.equal(app.run('currentRoom'),OFFICE);
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ await app.advance(300);
+ assert.ok(app.posts.filter(p=>!p.room).at(-1).body.devices.some(r=>r.id===id),'saved in the room it was placed in');
+ // Afterwards the switch works.
+ await app.click(app.$('#room-switch'));await app.advance(0);
+ await app.click(app.$('#room-cards').querySelector('[data-room-go="'+BEDROOM+'"]'));await app.advance(100);
+ assert.equal(app.run('currentRoom'),BEDROOM);
 });
 
 test('Move to room moves a lamp with its corrections and reads the room again',async()=>{
@@ -5451,20 +5518,21 @@ test('the setup window asks what the owner has and shows only the steps for that
 });
 
 test('the setup window places the chosen lamps and connects them one after another',async()=>{
- const id=c=>'device-'+c.repeat(32),sent=[],on=[];let busy=false;
+ const id=c=>'device-'+c.repeat(32),sent=[],on=[];let release;
  const {state,start}=freshInstall({discovery:{connected:true,providers:{},devices:[discovered({id:id('a'),name:'A'}),discovered({id:id('b'),name:'B'})]},
   live:()=>liveOk({lights:on.map(id=>({id,provider:'govee'}))}),
-  lights:(url,body)=>{sent.push(body.id);return busy?{status:409,body:{accepted:false,reason:'restarting'}}:{status:200,body:{accepted:true}}}});
+  lights:(url,body)=>{sent.push(body.id);return new Promise(done=>{release=()=>done({status:200,body:{accepted:true}})})}});
  state.card.have=['govee'];
  const app=await start(),card=app.$('#setup'),add=()=>app.click(card.querySelector('[data-setup-lamp]'));
  assert.match(card.textContent,/AH6076 · 7 zonesAdd/);
- // One change at a time: a core still restarting is asked again, and the next lamp waits.
- busy=true;await add();await add();await app.advance(500);
+ // One change at a time: the next lamp waits for the answer to the last.
+ await add();await add();await app.advance(500);
  assert.deepEqual(sent,[id('a')],'one request at a time');
  const places=json(app,'lamps.map(l=>l.x)');assert.equal(new Set(places).size,2,'each has its own place');
  assert.equal(app.run('menuOpen'),false,'no card opens behind the window');
  // The server queues the changes, so the next one goes as soon as the last is answered.
- busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('a'),id('b')]);
+ release();await app.advance(100);assert.deepEqual(sent,[id('a'),id('b')]);
+ release();await app.advance(100);assert.deepEqual(sent,[id('a'),id('b')],'one request per lamp');
  assert.equal(card.querySelectorAll('.lp-status.ok').length,0);
  on.push(id('a'));await app.advance(500);
  assert.equal(card.querySelectorAll('.lp-status.ok').length,1);

@@ -2101,7 +2101,17 @@ async function blinkLamp(l){
 // has taken it; the core then restarts with the new light set, so the lamp shows
 // Connecting or Disconnecting until /api/live lists it (or no longer lists it).
 const LINK_TIMEOUT_MS=90000;
-let linking=new Map(),linkQueue=[],linkSending=false,linkRetry=null,syncPausedSeen=false,resumeFailedSaid=false;
+let linking=new Map(),linkQueue=[],linkSending=false,syncPausedSeen=false,resumeFailedSaid=false;
+// Whether a connected live answer has listed the core's lights since the room loaded;
+// until then a device row's "not connected" is a guess.
+let enrollmentKnown=false;
+// A lamp the core may hold: connected, or not yet known not to be.
+const mayBeEnrolled=l=>linkable(l.id)&&(!l.unbound||!enrollmentKnown);
+// The lamp whose change runs now, if any.
+function changingLamp(){
+ const id=linking.keys().next().value??linkQueue[0]?.id;if(id===undefined)return null;
+ return lamps.find(l=>l.id===id)??linkQueue.find(q=>q.id===id)?.lamp??{id,name:id};
+}
 const LIGHT_REFUSED={unknown_room:'this room no longer exists',sync_active:'stop Sync to connect or disconnect a lamp',restarting:'the lamps are restarting; try again in a moment',enrolled:'the lamp is already connected',not_enrolled:'the lamp is already disconnected',unavailable:'the lamp does not respond',area_full:'the Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
 const linkState=l=>linking.get(l.id)?.kind||linkQueue.find(q=>q.id===l.id)?.kind||null;
 // The words a changing lamp shows: the server pauses Sync before it sends the change.
@@ -2130,12 +2140,13 @@ function linkLamp(l,kind,ticket={}){
 // The server queues the changes and keeps one Sync pause for changes close together,
 // so the next request goes as soon as the last one is answered.
 async function linkNext(){
- if(linkSending||linkRetry||!linkQueue.length)return;
+ if(linkSending||!linkQueue.length)return;
  const q=linkQueue[0],l=lamps.find(x=>x.id===q.id)??(q.kind==='disconnect'?q.lamp:null);
  const drop=()=>{linkQueue.shift();paintLink();linkNext()};
  // A lamp that left the layout meanwhile is not connected.
  if(!l){drop();q.resolve(false);return}
- if(q.kind==='connect'?!l.unbound:l.unbound){drop();q.resolve(true);return}
+ // A removal is sent while the core's lights are unknown: the lamp may be enrolled.
+ if(q.kind==='connect'?!l.unbound:l.unbound&&enrollmentKnown){drop();q.resolve(true);return}
  const id=q.kind==='connect'?enrollId(l):l.id;
  if(!id){drop();q.finish(false,LIGHT_REFUSED.unavailable);return}
  const link={kind:q.kind,sync:liveSnapshot?.mode==='sync',answered:null,finish:q.finish};
@@ -2152,8 +2163,8 @@ async function linkNext(){
   paintLink();settleLinks();linkNext();return;
  }
  linking.delete(q.id);
- // A core that is still restarting is asked again; the changes behind it wait.
- if(body.reason==='restarting'){paintLink();linkRetry=setTimeout(()=>{linkRetry=null;linkNext()},SETUP_POLL_MS);return}
+ // The server already waits for a restarting core up to its deadline, so "restarting" is
+ // a refusal like any other.
  linkQueue.shift();
  q.finish(false,status===409?LIGHT_REFUSED[body.reason]||'the adapter refused it':'the adapter is not responding');
  paintLink();linkNext();
@@ -2825,11 +2836,12 @@ function removeLampById(id){
  const l=lamps.find(l=>l.id===id);if(!l||linkState(l))return;
  const drop=()=>{const row=lamps.find(x=>x.id===id);if(!row)return;if(isRole(id))row.enabled=false;else lamps=lamps.filter(x=>x.id!==id);if(selected===id){if(menuOpen)closeObjectMenu();selected=null}render();paintPanel()};
  // A row the core does not drive is only taken out of the layout.
- if(!linkable(id)||l.unbound){remember();drop();tell(l.name+' removed · ⌘Z to restore');return}
+ if(!mayBeEnrolled(l)){remember();drop();tell(l.name+' removed · ⌘Z to restore');return}
  // A connected lamp stays drawn, Disconnecting, until the core lets it go; the removal is
- // one undo step, taken back when the core refuses it.
- remember();const step=past.at(-1);
- linkLamp(l,'disconnect').then(ok=>{if(ok)drop();else forgetStep(step)});
+ // one undo step, taken back when the core refuses it. Once the adapter took the
+ // change the row goes even if the core does not show it in time.
+ remember();const step=past.at(-1),ticket={};
+ linkLamp(l,'disconnect',ticket).then(ok=>{if(ok||ticket.accepted)drop();else forgetStep(step)});
 }
 // An undo step recorded for a change the core refused.
 function forgetStep(step){const i=past.lastIndexOf(step);if(i>=0)past.splice(i,1);renderHistory()}
@@ -2972,6 +2984,8 @@ function save(){
 function acceptBaseline(saved){serverBaseline=clone(saved.layout);revision=saved.revision;store.set(KEY+'-base',JSON.stringify(serverBaseline))}
 function applyModel(m){
  ({room,environment,lamps}=m);
+ // A layout read from the server draws device rows not connected; the core's list says.
+ if(enrollmentKnown)for(const l of lamps)if(linkable(l.id))l.unbound=!enrolled.has(l.id);
  if(selected&&!present(selected))selected=null;
  lastPersisted=JSON.stringify(pack());
 }
@@ -3173,6 +3187,7 @@ document.addEventListener('visibilitychange',followLayout);
 function applyEnrollment(){
  const list=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights)?liveSnapshot.lights:null;
  if(!list)return;
+ enrollmentKnown=true;
  const next=new Map(list.filter(r=>r&&typeof r.id==='string'&&['govee','hue'].includes(r.provider)).map(r=>[r.id,r]));
  let changed=false;
  for(const l of lamps)if(linkable(l.id)){const unbound=!next.has(l.id);if(l.unbound!==unbound){l.unbound=unbound;changed=true}}
@@ -3851,12 +3866,15 @@ function enterRoom(id){
  const m=fromLayout(readJson(KEY));({room,environment,lamps}=m||{...defaults(),room:roomName(id)});
  serverBaseline=readJson(KEY+'-base')||pack();lastPersisted=JSON.stringify(pack());
  for(const l of lamps)if(linkable(l.id)&&liveSnapshot?.connected===true)l.unbound=!enrolled.has(l.id);
+ enrollmentKnown=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights);
  applyRoomChrome();render();setDraftState('pending');
 }
 // Edits not yet on the server go first; what cannot be sent stays in the room's draft.
 async function settleSave(){clearTimeout(saveTimer);if(serverReady&&pendingLayout&&!saving)flushLayout();await flushDone}
 async function switchRoom(id){
  if(id===currentRoom){closeRooms();return}
+ // A light change finishes in the room it was made in.
+ const busy=changingLamp();if(busy){closeRooms();tell('Finishing '+busy.name+'… switch rooms after it');return}
  closeRooms();cancelPlacement();closePanel();if(cal)closeCalibrate(false);closeObjectMenu();
  await settleSave();
  enterRoom(id);connectLayout();
