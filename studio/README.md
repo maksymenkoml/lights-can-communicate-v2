@@ -274,11 +274,15 @@ connected Govee lamp also takes Warmth, Tint and Low light, stored in its layout
 `zones`, `migrated`) and reports `lamps` for each of them. A drawn row whose id is
 not in that list shows "Not connected".
 
-- **Place** a found lamp: it is connected at once. There is no prompt.
-- **Remove** a lamp: it is disconnected first. A migrated lamp keeps its row,
-  excluded, and Apple Home shows it as not responding. While the lamps are in
-  Apple Home, a Govee lamp leaves it with its rooms and scenes. The confirmation
-  says so.
+- **Place** a found lamp: it is connected at once. There is no prompt. A lamp the
+  core does not drive and no other room draws joins this room with its
+  enrollment, without a room move, so placing works while Sync is on.
+- **Remove** a lamp: it is disconnected first. It stays drawn, "Disconnecting…",
+  but leaves the saved layout at once (a migrated lamp's row is saved excluded), so
+  a reload or another browser never connects it again; a refusal saves it again.
+  A migrated lamp keeps its row, excluded, and Apple Home shows it as not
+  responding. While the lamps are in Apple Home, a Govee lamp leaves it with its
+  rooms and scenes. The confirmation says so.
 - **Return** a removed lamp: it is connected again. **Move** a lamp to another
   room: it stays connected.
 - **Undo** a placement: the lamp is disconnected. Undo a removal: it is connected
@@ -307,11 +311,15 @@ or "<name> could not be removed · <reason>".
 
 The page sends one change at a time, the next one as soon as the last is answered.
 While a change runs, room switches, undo and redo wait: "Finishing <name>… switch
-rooms after it" (or "undo after it", "redo after it"). Before the core's lights are
+rooms after it" (or "undo after it", "redo after it"); removing the changing lamp
+itself says "Finishing <name>… remove after it". A change that finishes during a
+drag also holds when the drag is cancelled. Before the core's lights are
 known, removing a device row still disconnects it, and `not_enrolled` then counts as
 done.
 
-When Sync stopped for a change does not start again, the page says once:
+While a change holds Sync stopped, the Sync bar's Start is disabled and reads
+"Sync starts after the change". When Sync stopped for a change does not start
+again, the page says once:
 "Sync did not start again · start it in Sync Box". The note clears once Sync runs
 again (started in Light Studio, or seen syncing on the box).
 
@@ -469,6 +477,7 @@ the bar shows only the status dot and the action icon.
 | Frames arrive | Syncing (green) | Stop Sync |
 | No frames after 20 s, or a lamp problem | Waiting for frames, "<lamp> <reason>", … | Stop Sync |
 | Stop sent | Stopping…, then Sync off at once | Stop Sync (disabled) |
+| A lamp change holds Sync stopped | Sync off | Sync starts after the change (disabled) |
 | Box silent for 15 s | Sync Box offline | none |
 | Token revoked | Sync Box disconnected | Reconnect |
 

@@ -1,7 +1,19 @@
 // Light Studio client contracts. The real index.html and app.js run in a vm with a
 // small DOM (HTML/SVG parser, selector engine, events) and a fake clock and server.
-const {test}=require('node:test');
+const nodeTest=require('node:test').test;
 const assert=require('node:assert/strict');
+// The page catches a failed request, so an assertion inside the fake server (an
+// unexpected request, or a handler's own check) would only look like a network error.
+// The harness records each one and the test fails after its body.
+let harnessFailures=[];
+function test(name,fn){
+ return nodeTest(name,async t=>{
+  harnessFailures=[];
+  await fn(t);
+  const failures=harnessFailures;harnessFailures=[];
+  if(failures.length)throw failures[0];
+ });
+}
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
@@ -224,6 +236,10 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
   DOMPoint:class{constructor(x,y){this.x=x;this.y=y}matrixTransform(){return this}},
   listeners:[],addEventListener(type,fn,options){this.listeners.push({type,fn,capture:options===true||!!options?.capture})},
   fetch:async(url,options={})=>{
+   try{return await serve(url,options)}
+   catch(error){if(error instanceof assert.AssertionError)harnessFailures.push(error);throw error}
+  }};
+ async function serve(url,options){
    if(url==='/api/live'){requests.live.push(now);const value=typeof live==='function'?live(requests.live.length):live;if(value instanceof Error)throw value;return response(200,await value)}
    if(url==='/api/discovery'){requests.discovery.push(now);const value=typeof discovery==='function'?discovery(requests.discovery.length):discovery;if(value instanceof Error)throw value;return response(200,value)}
    if(url.startsWith('/api/calibration')){assert.ok(calibrate,'unexpected calibration');const result=await calibrate(url,JSON.parse(options.body));return response(result.status,result.body)}
@@ -256,7 +272,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
    if(options.headers['If-Match']!=='"'+(server.layout?server.revision:'')+'"')return response(409,{error:'layout changed'});
    server.layout=canonical(body);server.revision='r'+(posts.length+1);
    return response(200,{layout:server.layout,revision:server.revision});
-  }};
+ }
  context.window=context;
  vm.createContext(context);
  vm.runInContext(code,context,{filename:'app.js'});
@@ -288,6 +304,13 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
 }
 
 // ----------------------------------------------------------------- tests --
+test('the harness fails a test whose page made an unexpected request',async()=>{
+ const app=await harness();
+ app.run("fetch('/api/lights/enroll',{method:'POST',body:'{}'}).catch(()=>{})");await app.settle();
+ assert.deepEqual(harnessFailures.map(e=>e.message),['unexpected light change']);
+ harnessFailures=[];
+});
+
 test('server layout is authoritative and maps layout rows to room coordinates',async()=>{
  const remote=saved();remote.devices[0].positionCm={x:50,height:80};remote.devices[2].positionCm={x:105,height:115};
  const app=await harness({layout:remote});await app.advance(1000);
@@ -2474,7 +2497,7 @@ test('a refused placement leaves the room and says why',async()=>{
  assert.ok(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'),'Found offers it again');
  // Every refusal and failure says why in words.
  for(const [next,words] of [[{status:409,body:{accepted:false,reason:'channels_shared'}},'Hue gives this lamp the same channels as another lamp'],
-  [{status:409,body:{accepted:false,reason:'sync_active'}},'stop Sync to connect or disconnect a lamp'],
+  [{status:409,body:{accepted:false,reason:'sync_active'}},'Sync could not be paused'],
   [{status:409,body:{accepted:false,reason:'odd'}},'the adapter refused it'],
   [{status:503,body:{accepted:false}},'the adapter is not responding']]){
   answer=next;await app.click(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'));
@@ -2539,6 +2562,24 @@ test('the label says Pausing Sync while the server pauses it',async()=>{
  assert.match(rowText(app,other.id),/Pausing Sync…/);
  release();await app.advance(100);
  assert.match(rowText(app,other.id),/Connecting…/);
+});
+
+test('Start Sync waits while a light change holds Sync stopped',async()=>{
+ let paused=true,refuse=false;const box=fakeBox({...BOX});
+ const api=(url,body)=>refuse&&url==='/api/sync-box/sync'?{status:409,body:{accepted:false,reason:'light_change'}}:box.api(url,body);
+ const app=await harness({syncBox:api,live:()=>liveOk({mode:'idle',light_changes:{sync_paused:paused,sync_resume_failed:false}})});
+ await app.advance(200);
+ assert.equal(action(app),'Sync starts after the change');
+ assert.ok(actionButton(app).disabled,'Start is disabled during the change');
+ await app.click(actionButton(app));
+ assert.ok(!app.requests.box.some(r=>r.url==='/api/sync-box/sync'),'no Start is sent');
+ paused=false;await app.advance(1500);
+ assert.equal(action(app),'Start Sync');
+ assert.ok(!actionButton(app).disabled);
+ // A change that began after the last poll: the server refuses Start and the bar says why.
+ refuse=true;await app.click(actionButton(app));await app.advance(10);
+ assert.equal(said(app),'Sync starts after the change');
+ assert.equal(box.status.syncing,false);
 });
 
 test('a failed Sync resume is said once',async()=>{
@@ -2621,6 +2662,60 @@ test('an accepted removal the core never confirms still takes the row and says i
  assert.equal(app.run('past.length'),steps+1,'the removal stays an undo step');
  await app.advance(300);
  assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the saved layout has no row to connect again');
+});
+
+test('a lamp being disconnected is left out of every save, and a refusal saves it again',async()=>{
+ const id=discovered().id;let release;
+ const app=await harness({layout:withThird(),live:()=>liveOk({mode:'idle',lights:[enrolledRow(id),enrolledRow('govee-left',{migrated:true})]}),lights:()=>new Promise(done=>{release=done})});
+ await app.advance(1500);
+ await app.click(app.$('#list-toggle'));let panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(300);
+ assert.ok(app.lamp(id),'drawn while it disconnects');
+ assert.match(rowText(app,id),/Disconnecting…/);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the server layout has no row: a reload does not connect it again');
+ assert.ok(!app.run('readJson(KEY)').devices.some(r=>r.id===id),'nor has the browser draft');
+ release({status:409,body:{accepted:false,reason:'unavailable'}});await app.advance(400);
+ assert.ok(app.lamp(id));
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the lamp does not respond');
+ assert.ok(app.posts.at(-1).body.devices.some(r=>r.id===id),'saved again');
+ // A role lamp is saved as removed while it disconnects.
+ panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="govee-left"]'));
+ await app.click(panel.querySelector('[data-remove-ok="govee-left"]'));await app.advance(300);
+ assert.ok(app.lamp('govee-left'),'drawn while it disconnects');
+ assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='govee-left').enabled,false);
+ release({status:503,body:{accepted:false}});await app.advance(400);
+ assert.equal(app.posts.at(-1).body.devices.find(r=>r.id==='govee-left').enabled,undefined,'shown again');
+});
+
+test('a removal that finishes during a drag stays removed when the drag is cancelled',async()=>{
+ const id=discovered().id;let lights=[enrolledRow(id)];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLight});
+ await app.advance(1500);
+ await app.click(app.$('#list-toggle'));const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(40);
+ await app.click(app.$('#list-toggle'));
+ app.dispatch(app.lamp('play-left').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});
+ app.dispatch(app.stage,'pointermove',{clientX:640,clientY:608});await app.settle();
+ assert.equal(app.run('!!drag'),true,'a drag is in progress');
+ lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null,'the core let it go');
+ await app.press(app.document.body,'Escape');await app.advance(300);
+ assert.equal(app.run('!!drag'),false);
+ assert.equal(app.lamp(id),null,'the cancelled drag does not bring it back');
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id));
+});
+
+test('removing a lamp that is still connecting says it finishes first',async()=>{
+ const id=discovered().id;let release;
+ const app=await harness({live:()=>liveOk({lights:[]}),lights:()=>new Promise(done=>{release=done})});
+ await placeFound(app);
+ app.run('removeLampById('+JSON.stringify(id)+')');await app.settle();
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… remove after it');
+ assert.ok(app.lamp(id));
+ release({status:409,body:{accepted:false,reason:'unavailable'}});await app.advance(100);
 });
 
 test('a placement answered restarting leaves the room and says why',async()=>{
@@ -3013,6 +3108,19 @@ test('switching rooms during a pending placement is refused and the placement co
  await app.click(app.$('#room-switch'));await app.advance(0);
  await app.click(app.$('#room-cards').querySelector('[data-room-go="'+BEDROOM+'"]'));await app.advance(100);
  assert.equal(app.run('currentRoom'),BEDROOM);
+});
+
+test('during Sync a found lamp placed in another room connects there without a move',async()=>{
+ const id=discovered().id,calls=[];
+ const app=await harness({rooms:twoRooms(),storage:new Map([['light-studio-room-v1',BEDROOM]]),live:()=>liveOk({lights:[]}),
+  roomPost:action=>action==='move'?{status:409,body:{accepted:false,reason:'sync_active'}}:null,lights:acceptLights(calls)});
+ await app.advance(1500);
+ assert.equal(app.run('currentRoom'),BEDROOM);
+ await placeFound(app);await app.advance(300);
+ assert.deepEqual(app.requests.roomPosts,[],'no move: the enrollment records the room');
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:BEDROOM}]]);
+ assert.ok(app.lamp(id));
+ assert.doesNotMatch(app.$('#toast').textContent,/Not while Sync is on/);
 });
 
 test('Move to room moves a lamp with its corrections and reads the room again',async()=>{

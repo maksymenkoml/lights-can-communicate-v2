@@ -311,8 +311,10 @@ function pack(m={room,environment,lamps}){
   syncZone:zone(env.zones.sync),sceneZone:zone(env.zones.scene),syncFalloff:env.fade.sync,sceneFalloff:env.fade.scene,
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
-  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
-   ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
+  // A lamp being disconnected is not saved: a reload must not connect it again. A role row
+  // stays in the layout, removed.
+  devices:m.lamps.filter(l=>!leaving.has(l.id)||isRole(l.id)).map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
+   ...(l.enabled===false||leaving.has(l.id)?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
 
@@ -2105,6 +2107,8 @@ async function blinkLamp(l){
 // Connecting or Disconnecting until /api/live lists it (or no longer lists it).
 const LINK_TIMEOUT_MS=90000;
 let linking=new Map(),linkQueue=[],linkSending=false,syncPausedSeen=false,resumeFailedSaid=false;
+// Lamps being disconnected: still drawn (Disconnecting…), but left out of every save.
+const leaving=new Set();
 // Whether a connected live answer has listed the core's lights since the room loaded;
 // until then a device row's "not connected" is a guess.
 let enrollmentKnown=false;
@@ -2115,7 +2119,7 @@ function changingLamp(){
  const id=linking.keys().next().value??linkQueue[0]?.id;if(id===undefined)return null;
  return lamps.find(l=>l.id===id)??linkQueue.find(q=>q.id===id)?.lamp??{id,name:id};
 }
-const LIGHT_REFUSED={unknown_room:'this room no longer exists',sync_active:'stop Sync to connect or disconnect a lamp',restarting:'the lamps are restarting; try again in a moment',enrolled:'the lamp is already connected',not_enrolled:'the lamp is already disconnected',unavailable:'the lamp does not respond',area_full:'the Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
+const LIGHT_REFUSED={unknown_room:'this room no longer exists',sync_active:'Sync could not be paused',restarting:'the lamps are restarting; try again in a moment',enrolled:'the lamp is already connected',not_enrolled:'the lamp is already disconnected',unavailable:'the lamp does not respond',area_full:'the Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
 const linkState=l=>linking.get(l.id)?.kind||linkQueue.find(q=>q.id===l.id)?.kind||null;
 // The words a changing lamp shows: the server pauses Sync before it sends the change.
 function changeLabel(l){
@@ -2188,6 +2192,8 @@ function settleLinks(){
 // A lamp that leaves the room again: a row that stays in the layout (a role lamp) is
 // excluded, any other row is deleted.
 function takeOut(id,exclude){
+ // A drag cancelled later goes back to its starting state: the lamp is out there too.
+ if(drag){const before=JSON.parse(drag.before),row=before.lamps.find(x=>x.id===id);if(row){if(exclude)row.enabled=false;else before.lamps=before.lamps.filter(x=>x.id!==id);drag.before=JSON.stringify(before)}}
  const row=lamps.find(x=>x.id===id);if(!row)return;
  if(exclude)row.enabled=false;else lamps=lamps.filter(x=>x.id!==id);
  if(selected===id){if(menuOpen)closeObjectMenu();selected=null}
@@ -2225,7 +2231,7 @@ const LINK_LATER=['restarting','sync_active'];
 let unboundTried=-1,unboundAsking=false;
 async function connectUnbound(){
  if(!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
- const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l));
+ const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id));
  if(!want().length){unboundTried=generation;return}
  unboundAsking=true;
  try{const r=await fetch('/api/discovery',{cache:'no-store'});if(r.ok){const snap=await r.json();if(generation===roomGeneration){discovery=snap;if(takeTypes(snap?.types)&&!drag)render()}}}catch{}
@@ -2250,7 +2256,7 @@ function noticeLightChanges(){
  const failed=c.sync_resume_failed===true,paused=c.sync_paused===true;
  if(failed&&!resumeFailedSaid)tell('Sync did not start again · start it in Sync Box');
  resumeFailedSaid=failed;
- if(paused!==syncPausedSeen){syncPausedSeen=paused;if([...linking.values()].some(link=>link.answered===null))paintLink()}
+ if(paused!==syncPausedSeen){syncPausedSeen=paused;paintBox();if([...linking.values()].some(link=>link.answered===null))paintLink()}
 }
 function paintLink(){paintSetup();if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
 function setLamp(l,change,message){remember();change(l);render();if(message)tell(message);refreshCard()}
@@ -2895,15 +2901,26 @@ function openAdd(){
 // Optional rows are deleted to free their slot; a discovered lamp returns to Found.
 function removeLampById(id){
  if(id==='box'){removeBoxFromRoom();return}if(id in FURNITURE){removeFurniture(id);return}if(isCabinet(id)){removeCabinet(id);return}
- const l=lamps.find(l=>l.id===id);if(!l||linkState(l))return;
+ const l=lamps.find(l=>l.id===id);if(!l)return;
+ if(linkState(l)){tell('Finishing '+l.name+'… remove after it');return}
  const drop=()=>takeOut(id,isRole(id));
  // A row the core does not drive is only taken out of the layout.
  if(!mayBeEnrolled(l)){remember();drop();tell(l.name+' removed · ⌘Z to restore');return}
- // A connected lamp stays drawn, Disconnecting, until the core lets it go; the removal is
- // one undo step, taken back when the core refuses it. Once the adapter took the
- // change the row goes even if the core does not show it in time.
- remember();const step=past.at(-1),ticket={};
- linkLamp(l,'disconnect',ticket).then(ok=>{if(ok||ticket.accepted)drop();else forgetStep(step)});
+ // A connected lamp stays drawn, Disconnecting, until the core lets it go, but it leaves
+ // the saved layout at once; the removal is one undo step. A refusal takes the step back
+ // and saves the lamp again. Once the adapter took the change the row goes even if the
+ // core does not show it in time.
+ remember();const step=past.at(-1),ticket={},shown=l.enabled;
+ leaving.add(id);
+ linkLamp(l,'disconnect',ticket).then(ok=>{
+  leaving.delete(id);
+  if(ok||ticket.accepted){drop();return}
+  forgetStep(step);
+  // A merge with a layout saved elsewhere may have taken the unsaved row out meanwhile.
+  const row=lamps.find(x=>x.id===id);if(row)row.enabled=shown;else lamps.push(l);
+  render();paintPanel();
+ });
+ render();
 }
 // An undo step recorded for a change the core refused.
 function forgetStep(step){const i=past.lastIndexOf(step);if(i>=0)past.splice(i,1);renderHistory()}
@@ -2914,7 +2931,7 @@ function restoreLamp(id){
  const ticket={};
  linkLamp(l,'connect',ticket).then(ok=>{
   const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row)return;
-  forgetStep(step);row.enabled=false;if(selected===id){if(menuOpen)closeObjectMenu();selected=null}render();paintPanel();
+  forgetStep(step);takeOut(id,true);
  });
 }
 function askRemove(id){
@@ -2997,7 +3014,10 @@ function placedDepth(shape,position,furniture=[deskPiece(),...(environment.cabin
 // the owner moves the lamp later.
 function placeDevice(entry,position,link=false){
  if(lamps.length>=MAX_ROWS||lamps.some(l=>l.id===entry.id))return;
- if(roomsInfo&&roomOf(entry.id)!==currentRoom){
+ // A lamp the core does not hold and no other room draws needs no move: its enrollment
+ // records this room (a move would be refused while Sync is on).
+ const free=enrollmentKnown&&!enrolled.has(entry.id)&&!roomsInfo?.placed?.[entry.id];
+ if(roomsInfo&&roomOf(entry.id)!==currentRoom&&!free){
   const room=currentRoom;
   roomChange('move',{light:entry.id,room}).then(ok=>{if(ok&&room===currentRoom&&roomOf(entry.id)===room)placeDevice(entry,position,link);else cancelPlacement()});
   return;
@@ -3018,9 +3038,7 @@ function placeDevice(entry,position,link=false){
  const ticket={};
  linkLamp(l,'connect',ticket).then(ok=>{
   if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id))return;
-  forgetStep(step);lamps=lamps.filter(x=>x.id!==l.id);
-  if(selected===l.id){if(menuOpen)closeObjectMenu();selected=null}
-  render();paintPanel();
+  forgetStep(step);takeOut(l.id,false);
  });
 }
 
@@ -3661,6 +3679,8 @@ function boxBar(){
  if(s==='unauthorized')return boxAction('connect','Reconnect','link','box-connect');
  if(s!=='ready')return '';
  const busy=boxBusy??box.changing??null,on=busy===null?box.syncing:!busy;
+ // A light change holds Sync stopped and starts it again after the change.
+ if(!on&&busy===null&&changeHoldsSync())return boxAction('toggle','Sync starts after the change','play','box-start').replace('<button ','<button disabled ');
  const html=on?boxAction('toggle','Stop Sync','stop','box-stop'):boxAction('toggle','Start Sync','play','box-start');
  return busy===null?html:html.replace('<button ','<button disabled ');
 }
@@ -3739,12 +3759,15 @@ async function pairBox(ip){
 // In the first setup the owner first says they go to the box, as with the Hue bridge.
 function chooseBox(ip){if(setup){boxAsk=ip;paintSetup()}else pairBox(ip)}
 function submitAddress(){boxAddress=$('#box-ip').value.trim();if(boxAddress)chooseBox(boxAddress)}
+const changeHoldsSync=()=>liveSnapshot?.light_changes?.sync_paused===true;
 async function toggleSync(){
  if(box.state!=='ready'||boxBusy!==null)return;
- const active=!box.syncing;boxBusy=active;if(active)markSyncStart();paintBox();
+ const active=!box.syncing;if(active&&changeHoldsSync())return;
+ boxBusy=active;if(active)markSyncStart();paintBox();
  const r=await boxPost('sync',{active});boxBusy=null;
  applyBox(r.body);
- if(r.status!==200&&r.body?.state==='ready')boxSay('The Sync Box did not respond','bad');
+ if(r.status===409&&r.body?.reason==='light_change'){syncStartedAt=null;paintBox();boxSay('Sync starts after the change','bad')}
+ else if(r.status!==200&&r.body?.state==='ready')boxSay('The Sync Box did not respond','bad');
 }
 function boxClick(e){
  if(roomPending())return;
