@@ -1417,7 +1417,14 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                         return self.respond(409, {"accepted": False, "reason": "light_change"})
                     if not data["active"]:
                         # Stopped by the owner during a light change: it stays stopped.
+                        # Cancel again once the box answered, so a worker stop that
+                        # looked at the box before this stop reached it resumes nothing.
                         changes.cancel_resume()
+                        try:
+                            answer = set_sync(False)
+                        finally:
+                            changes.cancel_resume()
+                        return self.respond(*answer)
                     return self.respond(*set_sync(data["active"]))
                 if data:
                     raise ValueError("Expected an empty object")

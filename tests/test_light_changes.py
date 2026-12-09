@@ -361,6 +361,27 @@ class LightChangesTest(unittest.TestCase):
         self.assertFalse(core.sync)
         self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": False})
 
+    def test_an_owner_stop_that_races_the_worker_stop_keeps_sync_stopped(self):
+        core = Core(sync=True)
+        holder = []
+        box_stop = core.set_sync
+
+        def set_sync(active):
+            if not active and holder:
+                # The owner's Stop reaches the server while the worker's own stop
+                # request is still on its way to the box.
+                holder[0].cancel_resume()
+            return box_stop(active)
+
+        core.set_sync = set_sync
+        changes = self.make(core)
+        holder.append(changes)
+        self.assertEqual(changes.submit(ENROLL, LAMP_A)[0], 200)
+        self.settle(changes)
+        self.assertEqual(core.sync_calls, [False])
+        self.assertFalse(core.sync)
+        self.assertEqual(changes.status(), {"sync_paused": False, "sync_resume_failed": False})
+
     def test_sync_started_later_clears_a_failed_resume(self):
         core = Core(sync=True)
         core.resume_answer = (503, {})

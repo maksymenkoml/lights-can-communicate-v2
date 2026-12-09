@@ -54,6 +54,8 @@ class LightChanges:
         self._stopping = False
         self._paused = False
         self._resume_intent = False
+        # Counts owner stops: a worker stop that an owner stop overtook resumes nothing.
+        self._cancels = 0
         self._resume_failed = False
         self._expected = {}
         self._idle_since = None
@@ -99,6 +101,7 @@ class LightChanges:
     def cancel_resume(self):
         """The owner stopped Sync during a pause: it stays stopped after the changes."""
         with self._cond:
+            self._cancels += 1
             self._resume_intent = False
 
     def submit(self, route, light_id):
@@ -188,9 +191,12 @@ class LightChanges:
     def _pause(self, force=False):
         """Before a change: when Sync drives the lamps (or the adapter said it does),
         stop a Sync Box that reports syncing, then wait until nothing drives them. Only
-        a stop the box answered with 200 is a pause to resume afterwards."""
+        a stop the box answered with 200 is a pause to resume afterwards, and only when
+        the owner did not stop Sync while this stop was on its way."""
         if not (force or self._call(self._sync_active, False)):
             return
+        with self._cond:
+            cancels = self._cancels
         if self._call(self._box_syncing, False) is True:
             answer = self._call(self._set_sync, None, False)
             if isinstance(answer, tuple) and answer and answer[0] == 200:
@@ -199,7 +205,8 @@ class LightChanges:
                         self._paused = True
                         self._resume_failed = False
                         self._expected = {}
-                    self._resume_intent = True
+                    if self._cancels == cancels:
+                        self._resume_intent = True
         self._wait(lambda: not self._call(self._sync_active, False), self._stop_wait)
 
     def _execute(self, job):
