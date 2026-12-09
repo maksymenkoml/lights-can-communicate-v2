@@ -580,7 +580,8 @@ class Rooms:
             index = self.index()
             if index["lights"].get(light) != room:
                 return
-            if previous is None:
+            # A previous room deleted meanwhile cannot take the light back.
+            if previous is None or previous not in index["rooms"]:
                 del index["lights"][light]
             else:
                 index["lights"][light] = previous

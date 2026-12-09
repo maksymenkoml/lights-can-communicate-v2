@@ -1021,6 +1021,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         code, status = box.set_sync(active)
         if code == 200:
             (guard.started if active else guard.stopped)()
+            if active:
+                changes.sync_started()
         return code, {**status, **guard.public()}
 
     def sync_driving():
@@ -1037,6 +1039,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
 
     # One worker runs every enrollment and removal, with Sync paused around them.
     changes = LightChanges(change_lights, sync_driving, set_sync, enrolled_lights,
+                           box_syncing=lambda: box.status().get("syncing") is True,
                            **(light_change_timing or {}))
 
     def validate_bindings(data, store):
@@ -1340,7 +1343,19 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 return self.respond(400, {"error": "invalid light request"})
             changes.start()
             if "room" not in data:
-                return self.respond(*changes.submit(route, data["id"]))
+                status, answer = changes.submit(route, data["id"])
+                if route == "/lights/remove" and (
+                        status == 200 or answer.get("reason") == "not_enrolled"):
+                    # A disconnected light is in no room: every room offers it again.
+                    with rooms.editing:
+                        room = rooms.index()["lights"].get(data["id"])
+                        try:
+                            if room is not None:
+                                rooms.unplace(data["id"], room, None)
+                        except (OSError, ValueError) as error:
+                            print(f"light change: room of {data['id']} not cleared: "
+                                  f"{type(error).__name__}", flush=True)
+                return self.respond(status, answer)
             with rooms.editing:
                 before = rooms.state()
                 try:
@@ -1397,6 +1412,12 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 if action == "sync":
                     if set(data) != {"active"} or not isinstance(data["active"], bool):
                         raise ValueError("Expected active")
+                    if data["active"] and changes.status()["sync_paused"]:
+                        # A light change holds Sync stopped; it starts Sync after it.
+                        return self.respond(409, {"accepted": False, "reason": "light_change"})
+                    if not data["active"]:
+                        # Stopped by the owner during a light change: it stays stopped.
+                        changes.cancel_resume()
                     return self.respond(*set_sync(data["active"]))
                 if data:
                     raise ValueError("Expected an empty object")

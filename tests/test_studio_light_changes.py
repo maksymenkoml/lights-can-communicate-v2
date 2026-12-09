@@ -30,12 +30,15 @@ class FakeSyncBox:
     def __init__(self, syncing):
         self.syncing = syncing
         self.calls = []
+        self.start_answers = []
 
     def status(self):
         return {"state": "ready", "syncing": self.syncing}
 
     def set_sync(self, active):
         self.calls.append(active)
+        if active and self.start_answers:
+            return self.start_answers.pop(0), self.status()
         self.syncing = active
         return 200, self.status()
 
@@ -52,10 +55,12 @@ class StudioLightChangeTests(unittest.TestCase):
         self.box = FakeSyncBox(False)
         self.enrolled, self.calls = [], []
         self.sync_frames = False
+        self.cleanup = 0
         self.reached, self.gate = threading.Event(), None
         self.answers = {"/lights/rooms": (200, {"accepted": True, "restarting": False,
                                                 "changes": {}}),
-                        "/lights/enroll": (200, {"accepted": True, "restarting": True})}
+                        "/lights/enroll": (200, {"accepted": True, "restarting": True}),
+                        "/lights/remove": (200, {"accepted": True, "restarting": True})}
 
         def post(route, body):
             self.calls.append((route, body, self.box.syncing))
@@ -64,6 +69,8 @@ class StudioLightChangeTests(unittest.TestCase):
                 self.gate.wait(10)
             if route == "/lights/enroll" and self.answers[route][0] == 200:
                 self.enrolled.append(body["id"])
+            if route == "/lights/remove" and self.answers[route][0] == 200:
+                self.enrolled = [light for light in self.enrolled if light != body["id"]]
             return self.answers[route]
 
         def live():
@@ -74,6 +81,10 @@ class StudioLightChangeTests(unittest.TestCase):
             if self.box.syncing:
                 data["video"].update(active=True, ready=True, frame_age=0.1)
                 data["preview"]["mode"] = "sync"
+            elif self.cleanup:
+                # The adapter still releases the lamps after a Sync that ended.
+                self.cleanup -= 1
+                data["video"].update(cleanup_pending=True)
             return data
 
         handler = studio.handler_for(
@@ -154,6 +165,7 @@ class StudioLightChangeTests(unittest.TestCase):
         and the event that releases it with ``answer``."""
         self.answers["/lights/enroll"] = answer
         self.gate = threading.Event()
+        self.addCleanup(self.gate.set)
         result = []
         thread = threading.Thread(target=lambda: result.append(
             self.request("/api/lights/enroll", body)))
@@ -206,6 +218,75 @@ class StudioLightChangeTests(unittest.TestCase):
         thread.join(5)
         self.assertEqual(result, [(200, {"accepted": True, "restarting": True,
                                          "id": "play-left"})])
+
+    def light_changes(self):
+        return self.request("/api/live")[1]["light_changes"]
+
+    def wait_until(self, condition):
+        for _ in range(250):
+            if condition():
+                return
+            threading.Event().wait(0.02)
+        self.fail("The condition never held")
+
+    def test_an_adapter_releasing_the_lamps_never_starts_sync(self):
+        self.cleanup = 3
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW})[0], 200)
+        threading.Event().wait(0.2)
+        self.assertEqual(self.box.calls, [])
+        self.assertEqual(self.light_changes(),
+                         {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_start_sync_waits_for_a_change_and_an_owner_stop_keeps_it_stopped(self):
+        self.box.syncing = True
+        thread, result, gate = self.held_enroll(
+            {"id": NEW}, (200, {"accepted": True, "restarting": True}))
+        self.enrolled.append(NEW)
+        self.assertTrue(self.light_changes()["sync_paused"])
+        self.assertEqual(self.request("/api/sync-box/sync", {"active": True}),
+                         (409, {"accepted": False, "reason": "light_change"}))
+        self.assertEqual(self.box.calls, [False])
+        self.assertEqual(self.request("/api/sync-box/sync", {"active": False})[0], 200)
+        gate.set()
+        thread.join(5)
+        self.assertEqual(result[0][0], 200)
+        self.wait_until(lambda: not self.light_changes()["sync_paused"])
+        self.assertEqual(self.box.calls, [False, False])
+        self.assertFalse(self.box.syncing)
+        self.assertEqual(self.light_changes(),
+                         {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_starting_sync_clears_a_failed_resume(self):
+        self.box.syncing = True
+        self.box.start_answers = [503]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW})[0], 200)
+        self.wait_until(lambda: self.light_changes()["sync_resume_failed"])
+        self.assertEqual(self.request("/api/sync-box/sync", {"active": True})[0], 200)
+        self.assertEqual(self.light_changes(),
+                         {"sync_paused": False, "sync_resume_failed": False})
+
+    def test_a_removed_light_leaves_its_room(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.assertEqual(self.request("/api/rooms")[1]["assigned"].get(NEW), room)
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW})[0], 200)
+        self.assertNotIn(NEW, json.loads((self.state / "rooms.json").read_text())["lights"])
+        self.assertNotIn(NEW, self.request("/api/rooms")[1]["assigned"])
+
+    def test_a_light_already_removed_leaves_its_room_too(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.answers["/lights/remove"] = (409, {"accepted": False, "reason": "not_enrolled"})
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW})[0], 409)
+        self.assertNotIn(NEW, json.loads((self.state / "rooms.json").read_text())["lights"])
+
+    def test_a_refused_removal_keeps_the_room(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.answers["/lights/remove"] = (409, {"accepted": False, "reason": "unavailable"})
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW})[0], 409)
+        self.assertEqual(json.loads((self.state / "rooms.json").read_text())["lights"][NEW],
+                         room)
 
 
 if __name__ == "__main__":

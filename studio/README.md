@@ -312,7 +312,8 @@ known, removing a device row still disconnects it, and `not_enrolled` then count
 done.
 
 When Sync stopped for a change does not start again, the page says once:
-"Sync did not start again · start it in Sync Box".
+"Sync did not start again · start it in Sync Box". The note clears once Sync runs
+again (started in Light Studio, or seen syncing on the box).
 
 ### Light change API
 
@@ -322,10 +323,17 @@ migrated lamp connects through the found device that discovery names after its r
 takes the row id. Both have the local-origin protections of layout writes.
 
 One worker thread runs every change, one at a time. A request answers only after
-its change ran, and waits meanwhile for the core to be ready. When Sync drives the
-lamps (the adapter's Sync output, or the Sync Box says it is syncing), the worker
-stops Sync first and starts it again after the core lists every change. Changes
-made close together share one pause, so the owner need not stop Sync by hand.
+its change ran, and waits meanwhile for the core to be ready. When the Sync Box says
+it is syncing, the worker stops it first and starts it again after the core lists
+every change. Changes made close together share one pause, so the owner need not
+stop Sync by hand. Sync is started again only when the box took the stop and the
+owner did not stop Sync during the pause. Sync output that still holds the lamps
+without the box (the adapter releasing them) is waited out; the worker never
+starts Sync for it.
+
+While the worker holds Sync stopped, `POST /api/sync-box/sync` with
+`{"active": true}` answers 409 `{"accepted": false, "reason": "light_change"}`;
+`{"active": false}` is taken, and Sync then stays stopped after the change.
 
 - 200 `{"accepted": true, "restarting": true}`; an enrollment adds the registry `"id"`.
 - 409 `{"accepted": false, "reason"}`: `sync_active` (Sync could not be stopped),
@@ -334,10 +342,17 @@ made close together share one pause, so the owner need not stop Sync by hand.
   channels as another lamp). The server already waits for a restarting core, so
   the page treats `restarting` as a refusal; `enrolled` for a connect and
   `not_enrolled` for a disconnect count as done.
-- 400 for a malformed body; 503 when the adapter is not reachable.
+- 400 for a malformed body; 503 when the adapter is not reachable, or
+  `{"error": "light change timed out"}` when the worker is stuck longer than one
+  change may take (a change still queued then never runs).
+
+An accepted removal (200, or `not_enrolled`) also drops the light's room record, so
+every room offers it again under Found lamps.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
-every answer, the unavailable one included.
+every answer, the unavailable one included. `sync_paused` is true while the worker
+holds Sync stopped; `sync_resume_failed` stays true after a failed resume until
+Sync runs again.
 
 ## Objects panel
 
