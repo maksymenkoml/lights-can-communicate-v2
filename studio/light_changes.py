@@ -8,6 +8,10 @@ core is ready, and starts Sync again only after the core shows every change.
 Only a Sync that the Sync Box itself reports, and that the box stopped when asked,
 is started again: anything else that drives the lamps (an adapter still releasing
 them) is waited out, never started.
+
+A request gives up on a change that takes too long. A change still queued then never
+runs ("not sent"); one already running may still finish ("timed out"). Each change
+ends exactly once, with its real final answer, through its ``on_end`` callback.
 """
 
 import threading
@@ -15,12 +19,14 @@ import time
 
 UNAVAILABLE = (503, {"error": "adapter unavailable"})
 TIMED_OUT = (503, {"error": "light change timed out"})
+NOT_SENT = (503, {"error": "light change not sent"})
 
 
 class _Job:
-    def __init__(self, route, light_id):
+    def __init__(self, route, light_id, on_end):
         self.route = route
         self.light_id = light_id
+        self.on_end = on_end
         self.answer = None
         self.started = None
         self.done = threading.Event()
@@ -80,7 +86,7 @@ class LightChanges:
             pending, self._queue = self._queue, []
             self._thread = None
         for job in pending:
-            job.finish(UNAVAILABLE)
+            self._end(job, UNAVAILABLE)
 
     def status(self):
         with self._cond:
@@ -104,35 +110,55 @@ class LightChanges:
             self._cancels += 1
             self._resume_intent = False
 
-    def submit(self, route, light_id):
+    def submit(self, route, light_id, on_end=None):
         """Queue a change and wait for its answer: what `post` returned for it, or 503
-        when the worker is stuck past the time one change may take."""
-        job = _Job(route, light_id)
+        when the worker is stuck past the time one change may take: NOT_SENT when the
+        change was still queued (it never runs), TIMED_OUT when it is running (it may
+        still finish).
+
+        ``on_end(status, answer)`` runs once when the change ends, with its real final
+        answer: before this call returns when it ends in time, later from the worker
+        when it ran past the limit."""
+        job = _Job(route, light_id, on_end)
         with self._cond:
-            if self._thread is None or self._stopping:
-                return UNAVAILABLE
-            self._queue.append(job)
-            self._cond.notify_all()
+            running = self._thread is not None and not self._stopping
+            if running:
+                self._queue.append(job)
+                self._cond.notify_all()
+        if not running:
+            self._end(job, UNAVAILABLE)
+            return UNAVAILABLE
         step = min(1.0, max(self._limit / 10, 0.01))
         while not job.done.wait(step):
             with self._cond:
                 if job.done.is_set():
                     break
                 now = time.monotonic()
-                if job.started is not None:
+                # A job is either queued (started is None) or taken by the worker.
+                queued = job.started is None
+                if not queued:
                     stuck = now - job.started > self._limit
                 else:
                     thread = self._thread
                     stuck = (thread is None or not thread.is_alive()
                              or self._busy_since is not None
                              and now - self._busy_since > self._limit)
-                if stuck:
-                    # A change still queued never runs: its request has its answer.
-                    if job in self._queue:
-                        self._queue.remove(job)
-                    self._say(f"light change {route} timed out")
-                    return TIMED_OUT
+                if stuck and queued:
+                    self._queue.remove(job)
+            if stuck and queued:
+                self._say(f"light change {route} not sent")
+                self._end(job, NOT_SENT)
+                return NOT_SENT
+            if stuck:
+                self._say(f"light change {route} timed out")
+                return TIMED_OUT
         return job.answer
+
+    def _end(self, job, answer):
+        """The change ended: run its callback, then answer a request still waiting."""
+        if job.on_end is not None:
+            self._call(job.on_end, None, *answer)
+        job.finish(answer)
 
     def _run(self):
         while True:
@@ -157,8 +183,6 @@ class LightChanges:
                 with self._cond:
                     self._busy_since = None
             return True
-        with self._cond:
-            job.started = self._busy_since = time.monotonic()
         answer = UNAVAILABLE
         try:
             answer = self._execute(job)
@@ -168,7 +192,7 @@ class LightChanges:
             with self._cond:
                 self._busy_since = None
             self._idle_since = self._clock()
-            job.finish(answer)
+            self._end(job, answer)
         return True
 
     def _next(self):
@@ -179,7 +203,10 @@ class LightChanges:
                 if self._stopping:
                     return None
                 if self._queue:
-                    return self._queue.pop(0)
+                    # Taken under the same lock that a timed-out request checks.
+                    job = self._queue.pop(0)
+                    job.started = self._busy_since = time.monotonic()
+                    return job
                 if not self._paused:
                     self._cond.wait()
                     continue

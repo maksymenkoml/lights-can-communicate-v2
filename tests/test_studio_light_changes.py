@@ -22,6 +22,8 @@ from lights_can_communicate_v2_core.light_registry import LightRegistry  # noqa:
 
 NEW = "device-" + "c" * 32
 FAST = {"quiet": 0.05, "poll": 0.01, "stop_wait": 2.0, "ready_wait": 5.0}
+# One change may take about 0.6 s before its request gives up.
+SHORT = {**FAST, "stop_wait": 0.1, "ready_wait": 0.3, "post_wait": 0.1, "margin": 0.1}
 
 
 class FakeSyncBox:
@@ -31,12 +33,17 @@ class FakeSyncBox:
         self.syncing = syncing
         self.calls = []
         self.start_answers = []
+        self.on_stop = None
 
     def status(self):
         return {"state": "ready", "syncing": self.syncing}
 
     def set_sync(self, active):
         self.calls.append(active)
+        if not active and self.on_stop is not None:
+            # Runs once, while this stop is still on its way to the box.
+            hook, self.on_stop = self.on_stop, None
+            hook()
         if active and self.start_answers:
             return self.start_answers.pop(0), self.status()
         self.syncing = active
@@ -87,9 +94,16 @@ class StudioLightChangeTests(unittest.TestCase):
                 data["video"].update(cleanup_pending=True)
             return data
 
+        self.post_fn, self.live_fn = post, live
+        self.serve(FAST)
+
+    def serve(self, timing):
+        """Start Light Studio with these light change timings; a test may start a second
+        one with a shorter limit."""
         handler = studio.handler_for(
-            self.state / "missing-token", self.state, lights_post=post, live_fetch=live,
-            source_fetch=lambda: True, sync_box=self.box, light_change_timing=FAST)
+            self.state / "missing-token", self.state, lights_post=self.post_fn,
+            live_fetch=self.live_fn, source_fetch=lambda: True, sync_box=self.box,
+            light_change_timing=timing)
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
@@ -256,6 +270,27 @@ class StudioLightChangeTests(unittest.TestCase):
         self.assertEqual(self.light_changes(),
                          {"sync_paused": False, "sync_resume_failed": False})
 
+    def test_an_owner_stop_that_reaches_the_box_after_the_worker_looked_keeps_sync_stopped(self):
+        self.box.syncing = True
+        result = []
+
+        def worker_stops_first():
+            # The owner's Stop is on its way to the box; a change arrives, and the worker
+            # sees the box still syncing, stops it and sends the change.
+            thread = threading.Thread(target=lambda: result.append(
+                self.request("/api/lights/enroll", {"id": NEW})))
+            thread.start()
+            self.wait_until(lambda: self.calls)
+
+        self.box.on_stop = worker_stops_first
+        self.assertEqual(self.request("/api/sync-box/sync", {"active": False})[0], 200)
+        self.wait_until(lambda: result)
+        self.assertEqual(result[0][0], 200)
+        self.wait_until(lambda: not self.light_changes()["sync_paused"])
+        threading.Event().wait(0.1)
+        self.assertEqual(self.box.calls, [False, False])
+        self.assertFalse(self.box.syncing)
+
     def test_starting_sync_clears_a_failed_resume(self):
         self.box.syncing = True
         self.box.start_answers = [503]
@@ -287,6 +322,61 @@ class StudioLightChangeTests(unittest.TestCase):
         self.assertEqual(self.request("/api/lights/remove", {"id": NEW})[0], 409)
         self.assertEqual(json.loads((self.state / "rooms.json").read_text())["lights"][NEW],
                          room)
+
+
+    def rooms_index(self):
+        return json.loads((self.state / "rooms.json").read_text())["lights"]
+
+    def test_an_enroll_that_finishes_after_its_request_timed_out_keeps_its_room(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        thread, result, gate = self.held_enroll(
+            {"id": NEW, "room": room}, (200, {"accepted": True, "restarting": True}))
+        thread.join(5)
+        self.assertEqual(result, [(503, {"error": "light change timed out"})])
+        # The adapter may still enroll it: it must read the room it was placed in.
+        self.assertEqual(self.rooms_index().get(NEW), room)
+        gate.set()
+        self.wait_until(lambda: self.enrolled == [NEW])
+        threading.Event().wait(0.1)
+        self.assertEqual(self.rooms_index().get(NEW), room)
+
+    def test_an_enroll_refused_after_its_request_timed_out_leaves_the_room(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        thread, result, gate = self.held_enroll(
+            {"id": NEW, "room": room}, (409, {"accepted": False, "reason": "unavailable"}))
+        thread.join(5)
+        self.assertEqual(result, [(503, {"error": "light change timed out"})])
+        gate.set()
+        self.wait_until(lambda: NEW not in self.rooms_index())
+
+    def test_a_removal_that_finishes_after_its_request_timed_out_leaves_the_room(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room})[0], 200)
+        self.gate = threading.Event()
+        self.addCleanup(self.gate.set)
+        self.assertEqual(self.request("/api/lights/remove", {"id": NEW}),
+                         (503, {"error": "light change timed out"}))
+        self.assertEqual(self.rooms_index().get(NEW), room, "not removed yet")
+        self.gate.set()
+        self.wait_until(lambda: NEW not in self.rooms_index())
+
+    def test_an_enroll_dropped_unsent_says_so_and_leaves_the_room(self):
+        self.serve(SHORT)
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        other = "device-" + "d" * 32
+        thread, result, gate = self.held_enroll(
+            {"id": other}, (200, {"accepted": True, "restarting": True}))
+        # Queued behind a change stuck past the limit: it is never sent.
+        self.assertEqual(self.request("/api/lights/enroll", {"id": NEW, "room": room}),
+                         (503, {"error": "light change not sent"}))
+        self.assertNotIn(NEW, self.rooms_index())
+        gate.set()
+        thread.join(5)
+        threading.Event().wait(0.1)
+        self.assertEqual([body["id"] for route, body, _ in self.calls], [other])
 
 
 if __name__ == "__main__":

@@ -420,6 +420,48 @@ class LightChangesTest(unittest.TestCase):
         self.assertEqual(changes.submit(ENROLL, LAMP_A), (503, {"error": "adapter unavailable"}))
         self.assertEqual(changes.submit(ENROLL, LAMP_B)[0], 200)
 
+    def test_a_finished_change_ends_before_its_request_answers(self):
+        core = Core(sync=False)
+        changes = self.make(core)
+        ended = []
+        answer = changes.submit(ENROLL, LAMP_A, on_end=lambda *end: ended.append(end))
+        self.assertEqual(ended, [answer])
+
+    def test_a_hung_change_ends_with_its_real_answer_and_the_dropped_one_as_not_sent(self):
+        core = Core(sync=False)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        posting = threading.Event()
+
+        def post(route, light_id):
+            posting.set()
+            release.wait(10)
+            return 409, {"accepted": False, "reason": "unavailable"}
+
+        core.post = post
+        changes = self.make(core, stop_wait=0.01, ready_wait=0.01, post_wait=0.01,
+                            margin=0.1)
+        ended = {LAMP_A: [], LAMP_B: []}
+        answers = []
+        first = threading.Thread(target=lambda: answers.append(changes.submit(
+            ENROLL, LAMP_A, on_end=lambda *end: ended[LAMP_A].append(end))))
+        first.start()
+        self.assertTrue(posting.wait(5))
+        second = changes.submit(ENROLL, LAMP_B, on_end=lambda *end: ended[LAMP_B].append(end))
+        first.join(5)
+        self.assertEqual(answers, [(503, {"error": "light change timed out"})])
+        self.assertEqual(second, (503, {"error": "light change not sent"}))
+        self.assertEqual(ended, {LAMP_A: [], LAMP_B: [second]},
+                         "the running change has not ended yet")
+        release.set()
+        for _ in range(100):
+            if ended[LAMP_A]:
+                break
+            threading.Event().wait(0.01)
+        threading.Event().wait(0.05)
+        self.assertEqual(ended[LAMP_A], [(409, {"accepted": False, "reason": "unavailable"})])
+        self.assertEqual(ended[LAMP_B], [second], "ended once")
+
     def test_a_hung_change_answers_timed_out_and_drops_the_one_behind_it(self):
         core = Core(sync=False)
         release = threading.Event()
@@ -441,8 +483,8 @@ class LightChangesTest(unittest.TestCase):
         self.assertTrue(posting.wait(5))
         second = changes.submit(ENROLL, LAMP_B)
         first.join(5)
-        timed_out = (503, {"error": "light change timed out"})
-        self.assertEqual((answers, second), ([timed_out], timed_out))
+        self.assertEqual((answers, second), ([(503, {"error": "light change timed out"})],
+                                             (503, {"error": "light change not sent"})))
         release.set()
         for _ in range(100):
             if core.posts:

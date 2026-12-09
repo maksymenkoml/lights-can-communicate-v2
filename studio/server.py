@@ -1342,48 +1342,55 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid light request"})
             changes.start()
+            # The room records follow the change when it ends, with its real answer: a
+            # request that timed out answers before a change that may still finish.
+            light = data["id"]
             if "room" not in data:
-                status, answer = changes.submit(route, data["id"])
-                if route == "/lights/remove" and (
-                        status == 200 or answer.get("reason") == "not_enrolled"):
+                def removed(status, answer):
+                    if route != "/lights/remove" or not (
+                            status == 200 or answer.get("reason") == "not_enrolled"):
+                        return
                     # A disconnected light is in no room: every room offers it again.
                     with rooms.editing:
-                        room = rooms.index()["lights"].get(data["id"])
+                        room = rooms.index()["lights"].get(light)
                         try:
                             if room is not None:
-                                rooms.unplace(data["id"], room, None)
+                                rooms.unplace(light, room, None)
                         except (OSError, ValueError) as error:
-                            print(f"light change: room of {data['id']} not cleared: "
+                            print(f"light change: room of {light} not cleared: "
                                   f"{type(error).__name__}", flush=True)
-                return self.respond(status, answer)
+
+                return self.respond(*changes.submit(route, light, on_end=removed))
             with rooms.editing:
                 before = rooms.state()
                 try:
                     # The adapter reads the light's room to decide its area membership.
-                    rooms.place(data["id"], data["room"])
+                    rooms.place(light, data["room"])
                 except RoomRefused as refused:
                     return self.respond(409, {"accepted": False, "reason": refused.reason})
                 except NamesUnavailable:
                     return self.respond(503, {"error": "names unavailable"})
                 after = rooms.state()
-            # The change may wait for Sync to stop: the room edit lock is not held then,
-            # so other edits can land meanwhile and must survive a refusal.
-            status, answer = changes.submit(route, data["id"])
-            with rooms.editing:
-                if status != 200:
-                    if rooms.state() == after:
-                        rooms.restore(before)
-                    else:
-                        rooms.unplace(data["id"], data["room"],
-                                      before["index"]["lights"].get(data["id"]))
-                elif answer.get("id", data["id"]) != data["id"]:
-                    # A migrated lamp that rejoins keeps its migrated id.
-                    try:
-                        rooms.place(answer["id"], data["room"])
-                    except (RoomRefused, NamesUnavailable) as error:
-                        print(f"light change: room of {answer['id']} not recorded: "
-                              f"{type(error).__name__}", flush=True)
-            return self.respond(status, answer)
+
+            def enrolled(status, answer):
+                # The change may wait for Sync to stop: the room edit lock is not held
+                # then, so other edits can land meanwhile and must survive a refusal.
+                with rooms.editing:
+                    if status != 200:
+                        if rooms.state() == after:
+                            rooms.restore(before)
+                        else:
+                            rooms.unplace(light, data["room"],
+                                          before["index"]["lights"].get(light))
+                    elif answer.get("id", light) != light:
+                        # A migrated lamp that rejoins keeps its migrated id.
+                        try:
+                            rooms.place(answer["id"], data["room"])
+                        except (RoomRefused, NamesUnavailable) as error:
+                            print(f"light change: room of {answer['id']} not recorded: "
+                                  f"{type(error).__name__}", flush=True)
+
+            return self.respond(*changes.submit(route, light, on_end=enrolled))
 
         def calibrate(self, route):
             try:

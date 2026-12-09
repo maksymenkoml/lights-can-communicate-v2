@@ -307,7 +307,11 @@ or "<name> could not be removed · <reason>".
   or `sync_active` answer, or no answer, keeps the row for the next try.
 - A change that the adapter took but that the core does not list within 90 s says
   "Connecting <name> did not finish" (the lamp stays in the room) or
-  "Disconnecting <name> did not finish" (the row goes).
+  "Disconnecting <name> did not finish" (the row goes). A request that times out
+  while its change runs (the server's 503 "light change timed out", or no answer
+  within 160 s) ends the same way: the core may still finish it, so it is not
+  treated as a refusal. A change the server never sent (503 "light change not
+  sent") is a refusal: a placed lamp leaves the room, a removed one stays.
 
 The page sends one change at a time, the next one as soon as the last is answered.
 While a change runs, room switches, undo and redo wait: "Finishing <name>… switch
@@ -341,7 +345,9 @@ starts Sync for it.
 
 While the worker holds Sync stopped, `POST /api/sync-box/sync` with
 `{"active": true}` answers 409 `{"accepted": false, "reason": "light_change"}`;
-`{"active": false}` is taken, and Sync then stays stopped after the change.
+`{"active": false}` is taken, and Sync then stays stopped after the change. The
+server cancels the planned restart both before and after it passes the owner's Stop
+to the box, so a Stop that races the worker's own stop also keeps Sync stopped.
 
 - 200 `{"accepted": true, "restarting": true}`; an enrollment adds the registry `"id"`.
 - 409 `{"accepted": false, "reason"}`: `sync_active` (Sync could not be stopped),
@@ -350,12 +356,16 @@ While the worker holds Sync stopped, `POST /api/sync-box/sync` with
   channels as another lamp). The server already waits for a restarting core, so
   the page treats `restarting` as a refusal; `enrolled` for a connect and
   `not_enrolled` for a disconnect count as done.
-- 400 for a malformed body; 503 when the adapter is not reachable, or
-  `{"error": "light change timed out"}` when the worker is stuck longer than one
-  change may take (a change still queued then never runs).
+- 400 for a malformed body; 503 when the adapter is not reachable. When the worker
+  is stuck longer than one change may take, 503 `{"error": "light change not
+  sent"}` for a change still queued (it is dropped and never runs), or
+  `{"error": "light change timed out"}` for the change that is running (it may
+  still finish).
 
-An accepted removal (200, or `not_enrolled`) also drops the light's room record, so
-every room offers it again under Found lamps.
+The room records follow each change when it ends, with its real final answer, also
+when its request already timed out. A refused or unsent enrollment takes back the
+room it recorded; an accepted removal (200, or `not_enrolled`) drops the light's
+room record, so every room offers it again under Found lamps.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
 every answer, the unavailable one included. `sync_paused` is true while the worker
