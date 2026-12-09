@@ -739,7 +739,7 @@ test('a found lamp without a type asks for one before it is placed',async()=>{
  assert.match(panel.querySelector('h2').textContent,/What kind of lamp is this\?/);
  assert.match(panel.textContent,/Corner uplighter/);
  const labels=[...panel.querySelectorAll('[data-type-pick]')].map(b=>b.textContent);
- assert.deepEqual(labels,['Floor lamp','Uplighter','Floor lamp with shade','Table lamp','Light strip','Light bar','Bulb','Spotlight','Pendant','Ceiling light','Wall light','Panels','String lights','Other']);
+ assert.deepEqual(labels,['Floor lamp','Uplighter floor lamp','Floor lamp with shade','Table lamp','Light strip','Light bar','Bulb','Spotlight','Pendant','Ceiling light','Wall light','Panels','String lights','Other']);
  // Back returns to the list; the lamp is still found.
  await app.click(panel.querySelector('[data-type-back]'));
  assert.equal(panel.querySelector('[data-type-pick]'),null);assert.ok(panel.querySelector('[data-place="'+lamp.id+'"]'));
@@ -751,8 +751,8 @@ test('a found lamp without a type asks for one before it is placed',async()=>{
  const row=app.posts.at(-1).body.devices.at(-1);
  assert.deepEqual([row.id,row.shape,row.zones,row.positionCm],[lamp.id,'uplighter',1,{x:200,height:60,depth:0}],'saved with the chosen type, its base on the floor');
  const placed=json(app,"(l=>({form:l.form,h:l.h,sample:sampleHeight(l)}))(lamps.find(l=>l.id==='"+lamp.id+"'))");
- assert.deepEqual(placed,{form:'lamp',h:0,sample:120},'Sync samples its lens above the base');
- assert.ok(app.lamp(lamp.id).querySelector('rect.lens-off'),'drawn as a placeholder');
+ assert.deepEqual(placed,{form:'lamp',h:0,sample:166},'Sync samples its lens above the base');
+ assert.ok(app.lamp(lamp.id).querySelector('ellipse.lens-off'),'drawn as a floor lamp with a head that lights up');
 });
 
 test('the Type row changes a lamp type, places it by its mount and saves with undo',async()=>{
@@ -814,9 +814,9 @@ test('a new type keeps the light where it was when its mount allows',async()=>{
  const app=await harness({layout:remote});await app.advance(100);
  const lamp=()=>json(app,"(l=>({shape:l.shape,h:l.h,light:sampleHeight(l)}))(lamps.find(l=>l.id==='"+id+"'))");
  const type=shape=>app.run("setLampType(lamps.find(l=>l.id==='"+id+"'),'"+shape+"')");
- assert.deepEqual(lamp(),{shape:'uplighter',h:0,light:120});
- // A bulb hangs where the uplighter's light was.
- type('bulb');assert.deepEqual(lamp(),{shape:'bulb',h:120,light:120});
+ assert.deepEqual(lamp(),{shape:'uplighter',h:0,light:166});
+ // A bulb hangs where the uplighter's light was, below the highest free height.
+ type('bulb');assert.deepEqual(lamp(),{shape:'bulb',h:165,light:165});
  // A floor column stays on the floor: its light is at its own lens.
  type('floor');assert.deepEqual(lamp(),{shape:'floor',h:0,light:70});
  // A wall light takes the column's light height; a table lamp snaps to the floor under it here.
@@ -2413,6 +2413,9 @@ test('placing a found lamp asks to connect it; Not now leaves it in the layout o
  const menu=app.$('#object-menu');
  assert.equal(menu.hidden,false,'the prompt opens beside the new lamp');
  assert.match(menu.textContent,/Connect Third <lamp>\?/);
+ // The prompt says what connecting gives; a Govee lamp also reaches Apple Home through the bridge.
+ assert.deepEqual([...menu.querySelectorAll('.card-gains li')].map(li=>li.textContent),['Follows your Light Studio scenes','Takes color from the screen during Sync','Appears in Apple Home']);
+ assert.match(menu.textContent,/Until then it is only drawn in the room\./);
  assert.doesNotMatch(app.$('#toast')?.textContent||'',/Added to layout/,'no toast with the prompt');
  await app.click(menu.querySelector('[data-menu="connect-later"]'));
  assert.equal(calls.length,0);
@@ -2420,6 +2423,13 @@ test('placing a found lamp asks to connect it; Not now leaves it in the layout o
  await app.advance(300);
  assert.equal(app.$('#object-menu').hidden,true);
  assert.equal(app.posts.at(-1).body.devices.at(-1).id,discovered().id,'the row is saved');
+});
+
+test('a found Hue lamp is in Apple Home through Hue, so its prompt does not promise it',async()=>{
+ const app=await harness({discovery:{connected:true,devices:[discovered({provider:'hue',name:'Hue Go',model:'LLC020',shape:'bulb',zones:1})],providers:{hue:'ready'}}});
+ await placeFound(app);
+ const items=[...app.$('#object-menu').querySelectorAll('.card-gains li')].map(li=>li.textContent);
+ assert.deepEqual(items,['Follows your Light Studio scenes','Takes color from the screen during Sync']);
 });
 
 test('Connect enrolls the lamp; it is Connected once the core lists it',async()=>{

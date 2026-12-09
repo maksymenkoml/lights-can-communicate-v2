@@ -53,9 +53,9 @@ const MIGRATED=[
 // catalog; this copy draws a layout before it answers. lens_cm is the height of the light
 // above its anchor, where Sync samples the screen; a floor-mount light's lens is measured
 // from its base on the floor.
-const TYPE_FALLBACK={"floor":{"mount":"floor","height_cm":136,"width_cm":20,"lens_cm":70},"uplighter":{"mount":"floor","height_cm":150,"width_cm":30,"lens_cm":120},"floor-shade":{"mount":"floor","height_cm":150,"width_cm":40,"lens_cm":120},"table":{"mount":"surface","height_cm":30,"width_cm":18,"lens_cm":17},"strip":{"mount":"wall","height_cm":3,"width_cm":null,"lens_cm":0},"bar":{"mount":"free","height_cm":4,"width_cm":25,"lens_cm":0},"bulb":{"mount":"free","height_cm":12,"width_cm":7,"lens_cm":0},"spot":{"mount":"free","height_cm":10,"width_cm":8,"lens_cm":0},"pendant":{"mount":"ceiling","height_cm":30,"width_cm":30,"lens_cm":0},"ceiling":{"mount":"ceiling","height_cm":8,"width_cm":35,"lens_cm":0},"wall":{"mount":"wall","height_cm":20,"width_cm":15,"lens_cm":0},"panels":{"mount":"wall","height_cm":25,"width_cm":25,"lens_cm":0},"string":{"mount":"wall","height_cm":5,"width_cm":300,"lens_cm":0},"other":{"mount":"free","height_cm":15,"width_cm":15,"lens_cm":0}};
+const TYPE_FALLBACK={"floor":{"mount":"floor","height_cm":136,"width_cm":20,"lens_cm":70},"uplighter":{"mount":"floor","height_cm":173,"width_cm":30,"lens_cm":166},"floor-shade":{"mount":"floor","height_cm":150,"width_cm":40,"lens_cm":120},"table":{"mount":"surface","height_cm":30,"width_cm":18,"lens_cm":17},"strip":{"mount":"wall","height_cm":3,"width_cm":null,"lens_cm":0},"bar":{"mount":"free","height_cm":4,"width_cm":25,"lens_cm":0},"bulb":{"mount":"free","height_cm":12,"width_cm":7,"lens_cm":0},"spot":{"mount":"free","height_cm":10,"width_cm":8,"lens_cm":0},"pendant":{"mount":"ceiling","height_cm":30,"width_cm":30,"lens_cm":0},"ceiling":{"mount":"ceiling","height_cm":8,"width_cm":35,"lens_cm":0},"wall":{"mount":"wall","height_cm":20,"width_cm":15,"lens_cm":0},"panels":{"mount":"wall","height_cm":25,"width_cm":25,"lens_cm":0},"string":{"mount":"wall","height_cm":5,"width_cm":300,"lens_cm":0},"other":{"mount":"free","height_cm":15,"width_cm":15,"lens_cm":0}};
 const MOUNTS=['floor','surface','wall','ceiling','free'];
-const TYPE_LABELS={floor:'Floor lamp',uplighter:'Uplighter','floor-shade':'Floor lamp with shade',table:'Table lamp',strip:'Light strip',bar:'Light bar',bulb:'Bulb',spot:'Spotlight',pendant:'Pendant',ceiling:'Ceiling light',wall:'Wall light',panels:'Panels',string:'String lights',other:'Other'};
+const TYPE_LABELS={floor:'Floor lamp',uplighter:'Uplighter floor lamp','floor-shade':'Floor lamp with shade',table:'Table lamp',strip:'Light strip',bar:'Light bar',bulb:'Bulb',spot:'Spotlight',pendant:'Pendant',ceiling:'Ceiling light',wall:'Wall light',panels:'Panels',string:'String lights',other:'Other'};
 let TYPES=JSON.parse(JSON.stringify(TYPE_FALLBACK)),SHAPES=Object.keys(TYPES);
 // The served vocabulary replaces the copy when every entry is well formed; 'other' always
 // stays. It answers whether the vocabulary changed.
@@ -1048,13 +1048,41 @@ function washBoost(colors){
 // floor or surface light stands on its origin; any other hangs centred on it. The visual
 // library replaces this pair of functions.
 function placeholderFrame(l){
- const t=typeOf(l.shape),w=clamp((t.width_cm??t.height_cm)*CAMERA_SCALE,20,400),h=clamp(t.height_cm*CAMERA_SCALE,16,500);
+ const t=typeOf(l.shape),w=clamp((t.width_cm??t.height_cm)*CAMERA_SCALE,20,400),h=clamp(t.height_cm*CAMERA_SCALE,16,600);
  const grounded=t.mount==='floor'||t.mount==='surface',top=grounded?-h:-h/2;
  // The light: a grounded type's lens above its foot, inside its body; else its middle.
  const glow=grounded?-clamp(t.lens_cm*CAMERA_SCALE,h*.15,h*.9):0;
  return {w,h,top,glow};
 }
+// A floor lamp on a thin pole: a round base, and at the top the uplighter's shallow head (its
+// light faces the ceiling, with a light ring round its side) or a glowing shade.
+function poleLampArt(l,glowOpacity){
+ const {w,h,top}=placeholderFrame(l),up=l.shape==='uplighter';
+ const head=up?clamp(9*CAMERA_SCALE,16,w*.4):clamp(30*CAMERA_SCALE,40,h*.3),hw=w/2;
+ const base='<ellipse class="contact-shadow" cx="3" cy="2" rx="'+num(hw+6)+'" ry="4"/><ellipse fill="url(#body-metal)" stroke="#526075" stroke-width="1" cx="0" cy="-3" rx="'+num(hw*.85)+'" ry="5"/>';
+ const pole='<rect x="-3" y="'+num(top+head-2)+'" width="6" height="'+num(h-head-3)+'" rx="3" fill="url(#body-metal)" stroke="#718097" stroke-width=".8"/>';
+ const box='x="'+num(-hw-6)+'" y="'+num(top-6)+'" width="'+num(w+12)+'" height="'+num(h+12)+'"';
+ if(up){
+  const bowl='M'+num(-hw)+' '+num(top)+'H'+num(hw)+'L'+num(hw*.45)+' '+num(top+head)+'H'+num(-hw*.45)+'Z';
+  const ring='x="'+num(-hw*.86)+'" y="'+num(top+head*.25)+'" width="'+num(hw*1.72)+'" height="'+num(Math.max(3,head*.22))+'" rx="1.5"';
+  const rim='cx="0" cy="'+num(top)+'" rx="'+num(hw)+'" ry="4"';
+  const a=washShare(Math.PI*(hw+130)*160);
+  return {box,
+   body:base+pole+'<path d="'+bowl+'" fill="url(#body-metal)" stroke="#64738a" stroke-width="1"/>',
+   // Its light goes up the wall and onto the ceiling above the head.
+   wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+a+'" cx="0" cy="'+num(top-70)+'" rx="'+num(hw+130)+'" ry="160"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(top-24)+'" rx="'+num(hw+40)+'" ry="60"/>',
+   off:'<ellipse class="lens-off" '+rim+'/><rect class="lens-off" '+ring+'/>',
+   lens:'<ellipse '+rim+' fill="url(#lens-'+l.id+')"/><rect '+ring+' fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="22" opacity=".3" d="M'+num(-hw*.8)+' '+num(top-2)+'H'+num(hw*.8)+'"/>'};
+ }
+ const shade='M'+num(-hw*.62)+' '+num(top)+'H'+num(hw*.62)+'L'+num(hw)+' '+num(top+head)+'H'+num(-hw)+'Z',mid=top+head/2;
+ return {box,
+  body:base+pole,
+  wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+washShare(Math.PI*(hw+110)*170)+'" cx="0" cy="'+num(mid)+'" rx="'+num(hw+110)+'" ry="170"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(mid)+'" rx="'+num(hw+40)+'" ry="'+num(head/2+40)+'"/>',
+  off:'<path class="lens-off solid" d="'+shade+'"/>',
+  lens:'<path d="'+shade+'" fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="'+num(Math.min(40,hw))+'" opacity=".25" d="M0 '+num(top+6)+'V'+num(top+head-6)+'"/>'};
+}
 function placeholderArt(l,glowOpacity){
+ if(l.shape==='uplighter'||l.shape==='floor-shade')return poleLampArt(l,glowOpacity);
  const {w,h,top,glow}=placeholderFrame(l),r=num(Math.min(w,h)/2*.6),inset=Math.min(4,w/6,h/6);
  // The glowing face: all of a small light; on a tall one a window round its light.
  const fh=h>w*1.6?Math.min(h-2*inset,Math.max(w*1.2,40)):h-2*inset;
@@ -1277,6 +1305,7 @@ function lampSamples(l){
  const o=lampOrigin(l),pts=[],line=(x0,y0,x1,y1,n)=>{for(let i=0;i<=n;i++)pts.push([x0+(x1-x0)*i/n,y0+(y1-y0)*i/n])},grid=(x0,x1,y0,y1,nx,ny)=>{for(let j=0;j<=ny;j++)line(x0,y0+(y1-y0)*j/ny,x1,y0+(y1-y0)*j/ny,nx)};
  if(l.form==='floor')grid(-6,6,-222,218,2,22);
  else if(l.form==='table')grid(-24,24,-84,-2,4,6);
+ else if(l.form==='lamp'&&(l.shape==='uplighter'||l.shape==='floor-shade')){const f=placeholderFrame(l),head=f.h*.15;grid(-f.w/2+3,f.w/2-3,f.top+2,f.top+head,4,2);line(0,f.top+head,0,-3,12)}
  else if(l.form==='lamp'){const f=placeholderFrame(l);grid(-f.w/2+3,f.w/2-3,f.top+3,f.top+f.h-3,4,6)}
  else if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16,X=w+11,T=-h-11;line(-X,h,-X,T,8);line(-X,T,X,T,16);line(X,T,X,h,8)}
  else{grid(-40,40,-11,11,8,2);if(l.vertical)pts.forEach(p=>{const [x,y]=p;p[0]=y;p[1]=-x})}
@@ -1918,8 +1947,12 @@ function closeObjectMenu(){
 }
 function seg(prefix,options,value,disabled){return '<div class="seg" role="group">'+options.map(([v,t])=>'<button data-menu="'+prefix+v+'" aria-pressed="'+(v===value)+'"'+(disabled?' disabled':'')+'>'+t+'</button>').join('')+'</div>'}
 function calSummary(l){return corr(l)+'%'+(goveeLight(l.id)&&calibrated(l.calibration)?' · color':'')}
+// What connecting gives, in the owner's terms: until then the lamp is only drawn in the room.
+// A Govee lamp also reaches Apple Home through our bridge; a Hue lamp is there through Hue.
 function connectPromptHtml(l){
- return '<div class="card-head"><div class="card-prompt">Connect '+esc(l.name)+'?</div><div class="card-sub">Scenes and Sync will drive it</div></div>'
+ const govee=goveeLight(l.id)||catalogRows().some(d=>d.id===l.id&&d.provider==='govee');
+ const gains=['Follows your Light Studio scenes','Takes color from the screen during Sync',...(govee?['Appears in Apple Home']:[])];
+ return '<div class="card-head"><div class="card-prompt">Connect '+esc(l.name)+'?</div><div class="card-sub">Once connected, it:</div><ul class="card-gains">'+gains.map(g=>'<li>'+g+'</li>').join('')+'</ul><div class="card-sub">Until then it is only drawn in the room.</div></div>'
   +'<div class="card-foot"><span class="card-gap"></span>'+btn('Not now',{'data-menu':'connect-later'})+btn('Connect',{'data-menu':'connect-now'},'primary')+'</div>';
 }
 function connectedField(l){

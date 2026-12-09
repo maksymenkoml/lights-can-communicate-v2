@@ -277,7 +277,10 @@ Warmth, Tint and Low light, stored in its layout row.
 
 Connecting is always the owner's choice; placing a found lamp only adds its
 layout row. After placing it, a prompt beside the lamp asks "Connect <name>?"
-(Not now / Connect). A row that is not connected offers Connect in the Lamps
+(Not now / Connect) and lists what connecting gives: it follows the Light
+Studio scenes, takes color from the screen during Sync and, for a Govee lamp,
+appears in Apple Home (a Hue lamp is there through the Hue bridge). Until then
+it is only drawn in the room. A row that is not connected offers Connect in the Lamps
 panel, and the card of a `device-` row or a migrated lamp has a Connected
 switch; switching it off asks "Disconnect <name>?" inline (for a migrated lamp
 with the note that HomeKit will show it as not responding). Connect sends
@@ -361,8 +364,10 @@ surface: on the top under it; ceiling: under the ceiling; wall and free: the new
 lens at the old light's height) and is one undo step. The H6076's seven segments
 belong to a floor column: given another type it samples like that type. The six
 migrated lamps keep their type. The floor column, table lamp, light strip and
-light bar have their own drawing; every other type is a neutral placeholder of
-its default size. A floor column draws one segment per zone: the H6076 seven,
+light bar have their own drawing. The uplighter floor lamp and the floor lamp
+with shade stand on a thin pole with a round base: the uplighter's shallow head
+lights up at its rim and side ring and washes the wall above it; the shade
+glows. Every other type is a neutral placeholder of its default size. A floor column draws one segment per zone: the H6076 seven,
 a one-zone column one colour. Sync samples a lamp at its type's `lens_cm` above
 its anchor (above its base for a floor-mount lamp), as `bridge/light_geometry.py`
 does. Section headings carry no counts, and

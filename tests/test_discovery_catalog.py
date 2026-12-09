@@ -214,7 +214,7 @@ class CatalogTests(unittest.TestCase):
                 catalog.observe_govee({"device": MAC, "sku": sku}, "192.168.1.10")
                 item = catalog.snapshot()["devices"][0]
                 self.assertEqual((item["shape"], item["zones"], item["height_cm"],
-                                  item["width_cm"]), ("uplighter", 1, 150, 30))
+                                  item["width_cm"]), ("uplighter", 1, 173, 30))
                 self.assertTrue(item["selectable"])
 
     def test_a_govee_model_without_color_is_listed_but_blocked(self):

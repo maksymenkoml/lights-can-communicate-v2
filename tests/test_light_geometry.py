@@ -131,7 +131,7 @@ class LightGeometryTests(unittest.TestCase):
                 self.assertEqual(segment_spans(light), [])
                 self.assertEqual(zone_points(light, SCREEN), [(40, sample_height(light))])
         self.assertEqual(zone_points(row("device-" + "e" * 32, model="H6076", height=60,
-                                         shape="uplighter"), SCREEN), [(100, 120)])
+                                         shape="uplighter"), SCREEN), [(100, 166)])
         # The role lamps keep their segments whatever a row says.
         self.assertEqual(len(zone_points(row("govee-left", shape="bar"), SCREEN)), 7)
 

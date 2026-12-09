@@ -27,7 +27,7 @@ TYPES = {
     # A floor column; the seven-segment floor lamp H6076 is one (136 cm).
     "floor": {"mount": "floor", "height_cm": 136, "width_cm": 20, "lens_cm": 70},
     # A floor lamp that shines upward from a slim column.
-    "uplighter": {"mount": "floor", "height_cm": 150, "width_cm": 30, "lens_cm": 120},
+    "uplighter": {"mount": "floor", "height_cm": 173, "width_cm": 30, "lens_cm": 166},
     "floor-shade": {"mount": "floor", "height_cm": 150, "width_cm": 40, "lens_cm": 120},
     "table": {"mount": "surface", "height_cm": 30, "width_cm": 18, "lens_cm": 17},
     "strip": {"mount": "wall", "height_cm": 3, "width_cm": None, "lens_cm": 0},

@@ -385,6 +385,7 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 #object-menu .card-head{position:relative;padding:12px 40px 4px 14px}
 #object-menu .card-close{position:absolute;top:8px;right:8px}
 #object-menu .card-sub{margin-bottom:6px}
+#object-menu .card-gains{margin:0 0 8px;padding-left:18px;color:var(--text);font-size:var(--fs-ui);line-height:1.5}
 #object-menu .card-alert{margin:4px 0 8px}
 #object-menu .card-field{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;padding:0 14px;border-top:1px solid var(--line);font-size:var(--fs-ui);white-space:nowrap;color:var(--text)}
 #object-menu .card-field.disabled{opacity:.45}
