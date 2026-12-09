@@ -931,7 +931,7 @@ test('removing asks inline, keeps the place, and Found returns the lamp',async()
  assert.equal(app.$('#toast').textContent,'Removed Hue Play Center');
  await app.click(app.$('#list-toggle'));
  await app.click(app.$('#lamp-panel').querySelector('[data-restore="play-center"]'));
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:device,room:'room-00000001'}],'it returns through the found device');
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:device,room:'room-00000001',placed:true}],'it returns through the found device');
  lights=[...lights,enrolledRow('play-center',{migrated:true})];await app.advance(1500);
  assert.equal(app.posts.at(-1).body.devices[4].enabled,undefined);assert.ok(app.lamp('play-center'));
  assert.equal(app.run('lamps.find(l=>l.id==="play-center").unbound'),false);
@@ -2191,6 +2191,19 @@ test('Stop Sync reads Stopping, then Sync off however the stream winds down',asy
  app.context.liveSnapshot=null;
 });
 
+test('a Stop refused while the Sync Box is busy says so and can be tried again',async()=>{
+ let busy=true;const box=fakeBox({...BOX,syncing:true});
+ const app=await harness({syncBox:(url,body)=>url==='/api/sync-box/sync'&&busy?{status:503,body:{error:'sync command busy'}}:box.api(url,body)});
+ assert.equal(action(app),'Stop Sync');
+ await app.click(actionButton(app));
+ assert.equal(said(app),'Sync Box is busy · try again');
+ assert.equal(action(app),'Stop Sync','still syncing: Stop stays');
+ assert.equal(actionButton(app).disabled,false,'the button can be used again');
+ busy=false;await app.click(actionButton(app));
+ assert.equal(status(app)+' | '+action(app),'Sync off | Start Sync');
+ app.context.liveSnapshot=null;
+});
+
 test('a box that does not answer is offline without an action, and a failed Start says so in the corner',async()=>{
  const box=fakeBox(BOX);
  const app=await harness({syncBox:box.api});
@@ -2470,7 +2483,7 @@ test('placing a found lamp connects it at once and says Added',async()=>{
  await app.advance(100);const steps=app.run('past.length');
  await placeFound(app);
  assert.equal(app.$('#object-menu').hidden,true,'no card opens beside the new lamp');
- assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]]);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001',placed:true}]]);
  assert.match(chipText(app),/Connecting…/);
  await app.click(app.$('#list-toggle'));
  assert.match(rowText(app,id),/Connecting…/);
@@ -2526,7 +2539,7 @@ test('Undo of an edit made while a refused placement connected does not bring th
  release();await app.advance(400);
  assert.equal(app.lamp(id),null,'the refused lamp left the room');
  assert.equal(app.run('past.length'),steps+1,'only the desk move is an undo step');
- assert.ok(app.run('past.every(s=>!JSON.parse(s).lamps.some(l=>l.id==='+JSON.stringify(id)+'))'),'no step has the refused lamp');
+ assert.ok(app.run('past.every(e=>!JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(id)+'))'),'no step has the refused lamp');
  await app.click(app.$('#undo'));await app.advance(400);
  assert.equal(desk(),start,'Undo takes the desk back');
  assert.equal(app.lamp(id),null,'and not the refused lamp');
@@ -2858,11 +2871,15 @@ test('an accepted removal leaves the row to the server, no later save brings it 
  app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'ArrowRight');await app.advance(300);
  assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id));
  assert.ok(!app.server.layout.devices.some(r=>r.id===id));
- // Undo of the removal still brings the lamp back and connects it.
+ // Undo of the later edit and of the move made while it disconnected leaves it out; Undo
+ // of the removal itself brings the lamp back and connects it.
  await app.click(app.$('#undo'));await app.advance(300);
  await app.click(app.$('#undo'));await app.advance(300);
- assert.ok(app.lamp(id),'Undo brings the lamp back');
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001'}]);
+ assert.equal(app.lamp(id),null,'the move made meanwhile does not bring it back');
+ assert.deepEqual(calls.map(c=>c[0]),['/api/lights/remove']);
+ await app.click(app.$('#undo'));await app.advance(300);
+ assert.ok(app.lamp(id),'Undo of the removal brings the lamp back');
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001',placed:true}]);
 });
 
 test('an accepted removal of a role lamp keeps its place excluded, and Undo brings it back',async()=>{
@@ -2888,7 +2905,7 @@ test('an accepted removal of a role lamp keeps its place excluded, and Undo brin
  await app.click(app.$('#undo'));await app.advance(300);
  await app.click(app.$('#undo'));await app.advance(300);
  assert.ok(app.lamp('govee-left'),'Undo brings it back');
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:found.id,room:'room-00000001'}]);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:found.id,room:'room-00000001',placed:true}]);
 });
 
 test('an undone placement stays saved until the core lets the lamp go',async()=>{
@@ -2942,7 +2959,7 @@ test('a layout saved elsewhere during a refused removal keeps the lamp in the un
  app.server.layout=structuredClone(app.server.layout);app.server.layout.devices.find(r=>r.id==='play-right').positionCm.x=140;app.server.revision='r90';
  await app.advance(3000);
  assert.equal(app.run('revision'),'r90','the page followed the other layout');
- assert.ok(app.run('past.every(s=>JSON.parse(s).lamps.some(l=>l.id==="'+id+'"))'),'every undo step still has the lamp');
+ assert.ok(app.run('past.every(e=>JSON.parse(e.s).lamps.some(l=>l.id==="'+id+'"))'),'every undo step still has the lamp');
  release({status:409,body:{accepted:false,reason:'unavailable'}});await app.advance(400);
  assert.ok(app.lamp(id),'the refusal keeps the lamp');
  assert.equal(app.run('past.length'),1,'the refused removal leaves no undo step, even after the merge');
@@ -3146,7 +3163,7 @@ test('undo of a placement disconnects the lamp, and redo connects it again',asyn
  await app.advance(300);
  assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is not saved');
  app.run('redo()');await app.advance(40);
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001'}]);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001',placed:true}]);
  assert.ok(app.lamp(id));
  lights=[enrolledRow(id)];await app.advance(1500);
  assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
@@ -3165,7 +3182,7 @@ test('undo of a removal connects the lamp again',async()=>{
  lights=[];await app.advance(1500);
  assert.equal(app.lamp(id),null);
  app.run('undo()');await app.advance(40);
- assert.deepEqual(calls,[['/api/lights/remove',{id}],['/api/lights/enroll',{id,room:'room-00000001'}]]);
+ assert.deepEqual(calls,[['/api/lights/remove',{id}],['/api/lights/enroll',{id,room:'room-00000001',placed:true}]]);
  assert.ok(app.lamp(id),'drawn again while it connects');
  assert.equal(app.run('changeLabel(lamps.find(l=>l.id==="'+id+'"))'),'Connecting…');
  lights=[enrolledRow(id)];await app.advance(1500);
@@ -3226,7 +3243,7 @@ test('Undo of an edit made while an undone removal connected does not bring a re
  assert.equal(app.lamp(id),null);
  // Undo of the removal connects it; the desk moves while it connects.
  app.run('undo()');await app.advance(40);
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001'}]);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001',placed:true}]);
  const desk=()=>app.run('environment.deskX??0'),start=desk();
  const node=app.stage.querySelector('[data-select="desk"][tabindex]');
  node.focus();await app.press(node,'ArrowRight');await app.advance(300);
@@ -3234,7 +3251,7 @@ test('Undo of an edit made while an undone removal connected does not bring a re
  release();await app.advance(400);
  assert.equal(app.lamp(id),null,'the refused lamp left the room');
  assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
- assert.ok(app.run('past.every(s=>!JSON.parse(s).lamps.some(l=>l.id==='+JSON.stringify(id)+'&&l.enabled!==false))'),'no step has the refused lamp in the room');
+ assert.ok(app.run('past.every(e=>!JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(id)+'&&l.enabled!==false))'),'no step has the refused lamp in the room');
  const sent=calls.length;
  await app.click(app.$('#undo'));await app.advance(400);
  assert.equal(desk(),start,'Undo takes the desk back');
@@ -3259,6 +3276,104 @@ test('a placement whose request timed out leaves the room when the server takes 
  assert.equal(app.lamp(id),null);
  assert.ok(app.posts.slice(sent).every(p=>!p.body.devices.some(r=>r.id===id)),'no save brings it back');
  assert.deepEqual(calls,[id],'not asked again');
+});
+
+test('Undo of an edit made while a removal ran does not bring the removed lamp back',async()=>{
+ const id=discovered().id,calls=[];let lights=[enrolledRow(id)],release;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),
+  lights:(url,body)=>{calls.push([url,body]);return url==='/api/lights/remove'?new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})}):acceptLight()}});
+ await app.advance(1500);
+ await app.click(app.$('#list-toggle'));const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(40);
+ await app.click(app.$('#list-toggle'));
+ // The desk moves while the lamp disconnects: that entry has the lamp in the room.
+ const desk=()=>app.run('environment.deskX??0'),start=desk();
+ const node=app.stage.querySelector('[data-select="desk"][tabindex]');
+ node.focus();await app.press(node,'ArrowRight');await app.advance(300);
+ assert.notEqual(desk(),start,'the desk moved');
+ release();lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null,'removed');
+ assert.equal(app.run('past.length'),2,'the removal and the desk move');
+ assert.ok(!app.run('JSON.parse(past[1].s).lamps.some(l=>l.id==='+JSON.stringify(id)+')'),'the desk move entry lost the lamp');
+ await app.click(app.$('#undo'));await app.advance(400);
+ assert.equal(desk(),start,'Undo takes the desk back');
+ assert.equal(app.lamp(id),null,'and not the removed lamp');
+ assert.equal(calls.length,1,'no connection is asked');
+ // Undo of the removal itself brings the lamp back and connects it.
+ await app.click(app.$('#undo'));await app.advance(40);
+ assert.ok(app.lamp(id));
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001',placed:true}]);
+});
+
+test('Undo of an edit made while an undone placement disconnected does not bring the lamp back',async()=>{
+ const id=discovered().id,calls=[];let lights=[],release;
+ const app=await harness({live:()=>liveOk({lights}),
+  lights:(url,body)=>{calls.push([url,body]);return url==='/api/lights/remove'?new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})}):acceptLight()}});
+ await app.advance(100);
+ app.run('setLamp(lamps.find(l=>l.id==="play-left"),l=>{l.scale=70})');
+ await placeFound(app);
+ lights=[enrolledRow(id)];await app.advance(1500);
+ app.run('undo()');await app.advance(40);
+ assert.deepEqual(calls.at(-1),['/api/lights/remove',{id}]);
+ const desk=()=>app.run('environment.deskX??0'),start=desk();
+ const node=app.stage.querySelector('[data-select="desk"][tabindex]');
+ node.focus();await app.press(node,'ArrowRight');await app.advance(300);
+ release();lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null);
+ const sent=calls.length;
+ await app.click(app.$('#undo'));await app.advance(400);
+ assert.equal(desk(),start,'Undo takes the desk back');
+ assert.equal(app.lamp(id),null,'and not the lamp');
+ assert.equal(calls.length,sent,'no connection is asked');
+});
+
+test('overlapping placements each find their own undo step',async()=>{
+ const a=discovered(),b=discovered({id:'device-'+'e'.repeat(32),name:'Fourth'}),answers=new Map();
+ const app=await harness({live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[a,b],providers:{govee:'ready',hue:'ready'}},
+  lights:(url,body)=>new Promise(done=>answers.set(body.id,done))});
+ await app.advance(100);
+ const place=(entry,x)=>app.run('placeDevice('+JSON.stringify({...entry,form:'lamp'})+',{x:'+x+',h:0})');
+ const refuse=id=>answers.get(id)({status:409,body:{accepted:false,reason:'area_full'}});
+ const steps=app.run('past.length');
+ // Both refused, the first one first: B's undo step had A in it.
+ place(a,-150);await app.advance(40);place(b,150);await app.advance(40);
+ assert.equal(app.run('past.length'),steps+2);
+ refuse(a.id);await app.advance(100);
+ assert.equal(app.lamp(a.id),null);
+ refuse(b.id);await app.advance(100);
+ assert.equal(app.lamp(b.id),null);
+ assert.equal(app.run('past.length'),steps,'neither placement is an undo step');
+ // The first one accepted, the second refused.
+ answers.clear();
+ place(a,-150);await app.advance(40);place(b,150);await app.advance(40);
+ answers.get(a.id)({status:200,body:{accepted:true,restarting:true}});await app.advance(40);
+ refuse(b.id);await app.advance(100);
+ assert.ok(app.lamp(a.id));assert.equal(app.lamp(b.id),null);
+ assert.equal(app.run('past.length'),steps+1,'only the accepted placement is an undo step');
+ assert.ok(app.run('past.every(e=>!JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(b.id)+'))'),'no entry has the refused lamp');
+});
+
+test('a placement both the page and the server take out after a refusal saves once more, without the row',async()=>{
+ const id=discovered().id;let app,release;
+ // The server takes the staged row out of the saved layout (a layout write), then refuses.
+ app=await harness({live:()=>liveOk({mode:'idle',lights:[]}),lights:()=>new Promise(done=>{release=()=>{
+  const layout=structuredClone(app.server.layout);layout.devices=layout.devices.filter(r=>r.id!==id);
+  app.server.layout=layout;app.server.revision='r90';done({status:409,body:{accepted:false,reason:'area_full'}});
+ }})});
+ await app.advance(100);
+ await placeFound(app);await app.advance(300);
+ assert.ok(app.server.layout.devices.some(r=>r.id===id),'saved while it connects');
+ const sent=app.posts.length;
+ release();await app.advance(3000);
+ assert.equal(app.lamp(id),null);
+ const after=app.posts.slice(sent);
+ assert.ok(after.length<=2,'at most one save and one more after the conflict');
+ assert.ok(after.every(p=>!p.body.devices.some(r=>r.id===id)),'no save has the row');
+ assert.ok(!app.server.layout.devices.some(r=>r.id===id));
+ assert.equal(app.run('revision'),app.server.revision,'the page is on the server revision');
+ await app.advance(5000);
+ assert.equal(app.posts.length,sent+after.length,'no conflict loop');
 });
 
 test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
@@ -3291,6 +3406,16 @@ test('an unbound row is connected when Light Studio opens',async()=>{
  assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
  assert.equal(app.run('past.length'),0,'no undo step');
  assert.equal(calls.length,1);
+});
+
+test('a connect the owner made is sent as placed; a retry at room open is not',async()=>{
+ const id=discovered().id,other=discovered({id:'device-'+'e'.repeat(32),name:'Fourth'}),calls=[];let lights=[];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),discovery:{connected:true,devices:[discovered(),other],providers:{govee:'ready',hue:'ready'}},lights:acceptLights(calls)});
+ await app.advance(1500);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]],'the row left by an earlier version: no placed');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ app.run('placeDevice('+JSON.stringify({...other,form:'lamp'})+',{x:-150,h:0})');await app.advance(40);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:other.id,room:'room-00000001',placed:true}],'a placement is placed');
 });
 
 test('open connects only lamps the core does not list and discovery offers',async()=>{
@@ -3438,7 +3563,7 @@ test('during Sync a found lamp placed in another room connects there without a m
  assert.equal(app.run('currentRoom'),BEDROOM);
  await placeFound(app);await app.advance(300);
  assert.deepEqual(app.requests.roomPosts,[],'no move: the enrollment records the room');
- assert.deepEqual(calls,[['/api/lights/enroll',{id,room:BEDROOM}]]);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:BEDROOM,placed:true}]]);
  assert.ok(app.lamp(id));
  assert.doesNotMatch(app.$('#toast').textContent,/Not while Sync is on/);
 });

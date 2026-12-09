@@ -281,10 +281,11 @@ not in that list shows "Not connected".
   and stays saved in its room while the change runs, so a reload before a refusal
   keeps it. When the adapter takes the removal, the server takes the row out of the
   saved layout (see Light change API); the page treats that layout write as its own
-  change, so no later save brings the row back placed, and Undo still brings the
-  lamp back. A migrated lamp keeps its row, excluded (the server saves it so), and
-  Apple Home shows it as not responding. While the lamps are in Apple Home, a
-  Govee lamp leaves it with its rooms and scenes. The confirmation says so.
+  change, so no later save brings the row back placed. Undo of the removal brings
+  the lamp back; Undo of an edit made while it disconnected does not. A migrated
+  lamp keeps its row, excluded (the server saves it so), and Apple Home shows it as
+  not responding. While the lamps are in Apple Home, a Govee lamp leaves it with its
+  rooms and scenes. The confirmation says so.
 - **Return** a removed lamp: it is connected again. **Move** a lamp to another
   room: it stays connected.
 - **Undo** a placement: the lamp is disconnected. Undo a removal: it is connected
@@ -292,7 +293,9 @@ not in that list shows "Not connected".
   and saved in its room until the answer, as with Remove.
 - **Open** Light Studio or enter a room: a row that is in the room but not
   connected (left by an earlier version) is connected, when the core lists its
-  lights and discovery offers the lamp. If the adapter does not answer, the row
+  lights and discovery offers the lamp. Every other connect is the owner's edit
+  in the room (a placement, a return, an undo or redo) and is sent with
+  `"placed": true`. If the adapter does not answer, the row
   stays "Not connected" and is tried again the next time.
 
 While a lamp changes, it shows "Pausing Sync…" (while the server stops Sync),
@@ -336,7 +339,9 @@ While a change holds Sync stopped, the Sync bar's Start is disabled and reads
 "Sync starts after the change". When Sync stopped for a change does not start
 again, the page says once:
 "Sync did not start again · start it in Sync Box". The note clears once Sync runs
-again (started in Light Studio, or seen syncing on the box).
+again (started in Light Studio, or seen syncing on the box). A Stop that meets the
+worker's own Sync command (503 "sync command busy") says "Sync Box is busy · try
+again"; Stop stays available.
 
 ### Light change API
 
@@ -367,7 +372,11 @@ server cancels the planned restart both before and after it passes the owner's S
 to the box, so a Stop that races the worker's own stop also keeps Sync stopped. The
 worker's decision to restart Sync and its Start go to the box as one step with the
 owner's Stop: a Stop either cancels a restart not yet sent, or is sent after a Start
-already on its way, so the box ends stopped.
+already on its way, so the box ends stopped. Owner Stops that arrive while one waits
+to be sent share it, and get its answer. Up to 4 requests wait, each for at most
+30 s; any other Stop answers 503 `{"error": "sync command busy"}` at once, and so
+does one whose wait ran out (its Stop was not sent; it may be sent again). The
+planned restart is cancelled even then.
 
 - 200 `{"accepted": true, "restarting": true}`; an enrollment adds the registry `"id"`.
 - 409 `{"accepted": false, "reason"}`: `sync_active` (Sync could not be stopped),
@@ -396,11 +405,17 @@ A migrated lamp's role row stays with `"enabled": false` and keeps its room reco
 so its place and the option to return it survive a reload and the room still
 saves. A refused removal leaves the saved layout as it was.
 
-An enrollment refused after its request timed out also takes the lamp's row out of
-the room's saved layout the same way (the page kept and may have saved it): the
-lamp's own row is deleted, and the role row of a migrated lamp that discovery names
-stays with `"enabled": false`. An enrollment refused in time leaves the layout to
-the page.
+`POST /api/lights/enroll` may carry `"placed": true` (a boolean; anything else is
+400): the owner just put the lamp in this room (a placement, a return to its place,
+an Undo of a removal or a Redo of a placement). The page saves the new row while the
+change runs and may close before the answer, so a refused placed enrollment takes
+its rows out of the saved layout the same way, whether its request answered in time
+or timed out: the lamp's own row is deleted, and the role row of a migrated lamp
+that discovery names stays with `"enabled": false`. Without `placed` the enrollment
+retries a lamp already placed (when its room opens), and its row stays after a
+refusal. A 409 `enrolled` is not a refusal: the placement and its rows stay, and the
+room recorded for the change goes back only when the lamp had another room and no
+saved row needs the new one.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
 every answer, the unavailable one included. `sync_paused` is true while the worker
