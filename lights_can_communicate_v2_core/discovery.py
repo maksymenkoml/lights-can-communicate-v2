@@ -9,10 +9,16 @@ import threading
 import time
 import uuid
 
+from .govee_catalog import profile as govee_profile
+from .lamp_types import PLUG, TYPES, hue_type
+
 _MAC = re.compile(r"(?:[0-9a-fA-F]{2}:){7}[0-9a-fA-F]{2}|[0-9a-fA-F]{16}")
 _BRIDGE = re.compile(r"[0-9a-fA-F]{16}")
 _ROLE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
-_PROFILES = {
+# Values Light Studio relies on for the models it was built with; they win over the
+# lamp type and zones the light reports: (type, zones, height cm, width cm). The Hue
+# gradient strips stream nine entertainment channels, whatever their gradient reports.
+_KNOWN_MODELS = {
     ("govee", "H6076"): ("floor", 7, 136, None),
     # Table Lamp 2: one color through colorwc until its segments are tested live.
     ("govee", "H6022"): ("table", 1, 26, 16),
@@ -21,15 +27,26 @@ _PROFILES = {
     ("hue", "LCX005"): ("strip", 9, None, None),
     ("hue", "LCX006"): ("strip", 9, None, None),
 }
+# The most zones a catalog row reports (Light Studio and the layout accept 1-32).
+MAX_ZONES = 32
 
 
-def hue_zones(model):
-    """Return the zones of a Hue model Light Studio knows, else None.
+def known_zones(provider, model):
+    """Return the zones of a model in the known-model table, else None.
 
-    A model with several zones is a gradient light, whether or not it streams.
+    The gateway uses it for a Hue light enrolled for scenes only, whose registry
+    record has no channels to count.
     """
-    profile = _PROFILES.get(("hue", model))
-    return profile[1] if profile else None
+    known = _KNOWN_MODELS.get((provider, model))
+    return known[1] if known else None
+
+
+def _hue_zones(light):
+    gradient = light.get("gradient")
+    points = gradient.get("points_capable") if isinstance(gradient, dict) else None
+    if type(points) is int and points >= 2:
+        return min(points, MAX_ZONES)
+    return 1
 
 
 def _label(value, limit, fallback=""):
@@ -37,6 +54,11 @@ def _label(value, limit, fallback=""):
         return fallback
     # Slice before filtering so even malformed metadata has bounded work.
     return "".join(char for char in value[:limit] if char.isprintable()).strip() or fallback
+
+
+def _archetype(value):
+    """Return the lamp type of a Hue archetype (see lamp_types.hue_type), or None."""
+    return hue_type(_label(value, 64) or None)
 
 
 def _mac(value):
@@ -65,6 +87,30 @@ def _local_ip(value):
     if not address.is_private or address.is_multicast or address.is_unspecified:
         return None
     return str(address)
+
+
+def _describe(entry):
+    """Return ``(type, zones, height_cm, width_cm, color)`` of an entry, or None for a plug.
+
+    A known model keeps its fixed values. A Govee light takes its type and color
+    support from the model dictionary, a Hue light from what its bridge reports.
+    The size is the type's default; a light without a type has none yet.
+    """
+    provider, model = entry["provider"], entry["model"]
+    if provider == "govee":
+        found = govee_profile(model)
+        lamp_type, zones, color = found["type"], 1, found["rgb"]
+    else:
+        lamp_type, zones, color = entry["type"], entry["zones"], entry["color"]
+        if lamp_type == PLUG:
+            return None
+    known = _KNOWN_MODELS.get((provider, model))
+    if known is not None:
+        return (*known, color)
+    size = TYPES.get(lamp_type)
+    if size is None:
+        return lamp_type, zones, None, None, color
+    return lamp_type, zones, size["height_cm"], size["width_cm"], color
 
 
 def _finite_positive(value):
@@ -142,7 +188,7 @@ class DeviceCatalog:
                 "id": identifier, "provider": provider, "identity": identity,
                 "physical_id": physical_id, "seen": now, "addresses": {},
                 "blocked_until": float("-inf"), "ambiguous": False,
-                "name": "", "model": "",
+                "name": "", "model": "", "type": None, "zones": 1, "color": True,
             }
         return self._entries[identifier]
 
@@ -204,7 +250,7 @@ class DeviceCatalog:
             return
         bridge_id, now = bridge_id.upper(), self._now(now)
         limit = self._max_devices * 4
-        models, duplicate_owners = {}, set()
+        models, archetypes, duplicate_owners = {}, {}, set()
         for device in devices[:limit]:
             if not isinstance(device, dict):
                 continue
@@ -214,8 +260,10 @@ class DeviceCatalog:
             if identity in models:
                 duplicate_owners.add(identity)
             product = device.get("product_data")
-            models[identity] = _label(product.get("model_id"), 64).upper() \
-                if isinstance(product, dict) else ""
+            if not isinstance(product, dict):
+                product = {}
+            models[identity] = _label(product.get("model_id"), 64).upper()
+            archetypes[identity] = _archetype(product.get("product_archetype"))
         with self._lock:
             self._prune(now)
             seen = set()
@@ -236,6 +284,15 @@ class DeviceCatalog:
                 entry["name"] = _label(metadata.get("name"), 80, "Hue light") \
                     if isinstance(metadata, dict) else "Hue light"
                 entry["model"] = models.get(owner_id, "")
+                # The owner's choice in the Hue app, else the product's own archetype.
+                # A plug stays a plug whatever lamp the owner says is plugged into it.
+                device_type = archetypes.get(owner_id)
+                light_type = _archetype(metadata.get("archetype")) \
+                    if isinstance(metadata, dict) else None
+                entry["type"] = PLUG if PLUG in (light_type, device_type) \
+                    else light_type or device_type
+                entry["zones"] = _hue_zones(light)
+                entry["color"] = isinstance(light.get("color"), dict)
                 entry["seen"] = now
                 entry["ambiguous"] = physical in seen or owner_id in duplicate_owners
                 seen.add(physical)
@@ -253,8 +310,9 @@ class DeviceCatalog:
         """Return the device ID, address and model of an enrollable Govee light, or None.
 
         The binding rules of a layout placement apply at this moment: the light is
-        discovered, online, unambiguous and not one of the migrated lamps. Any model
-        qualifies; one outside the capability table is driven as a basic light.
+        discovered, online, unambiguous, has color and is not one of the migrated
+        lamps. Any color model qualifies; one outside the capability table is driven
+        as a basic light.
         """
         now = self._now()
         with self._lock:
@@ -262,7 +320,7 @@ class DeviceCatalog:
             entry = self._entries.get(identifier)
             if (entry is None or entry["provider"] != "govee"
                     or self._providers["govee"] != "ready" or not self._fresh(entry["seen"], now)
-                    or not entry["model"]
+                    or not entry["model"] or not govee_profile(entry["model"])["rgb"]
                     or (entry["provider"], entry["physical_id"]) in self._legacy_roles
                     or self._govee_blocked_until >= now or entry["blocked_until"] >= now
                     or len(entry["addresses"]) != 1):
@@ -276,16 +334,16 @@ class DeviceCatalog:
     def hue_enrollment(self, identifier):
         """Return the native light UUID and model of an enrollable Hue light, or None.
 
-        The light is discovered, online, unambiguous and not one of the migrated
-        lamps. Whether it can stream is checked against the paired Entertainment
-        area, not against a model list.
+        The light is discovered, online, unambiguous, a color light (not a plug)
+        and not one of the migrated lamps. Whether it can stream is checked against
+        the paired Entertainment area, not against a model list.
         """
         now = self._now()
         with self._lock:
             entry = self._entries.get(identifier)
             if (entry is None or entry["provider"] != "hue"
                     or self._providers["hue"] != "ready" or not self._fresh(entry["seen"], now)
-                    or entry["ambiguous"]
+                    or entry["ambiguous"] or entry["type"] == PLUG or not entry["color"]
                     or (entry["provider"], entry["physical_id"]) in self._legacy_roles):
                 return None
             return {"light": entry["physical_id"], "model": entry["model"] or "unknown"}
@@ -302,9 +360,10 @@ class DeviceCatalog:
             rows = []
             for identifier in sorted(self._entries):
                 entry = self._entries[identifier]
-                shape, zones, height, width = _PROFILES.get(
-                    (entry["provider"], entry["model"]), (None, None, None, None)
-                )
+                described = _describe(entry)
+                if described is None:
+                    continue  # A plug is not a light.
+                shape, zones, height, width, color = described
                 online = (self._providers[entry["provider"]] == "ready"
                           and self._fresh(entry["seen"], now))
                 ambiguous = entry["ambiguous"] if entry["provider"] == "hue" else (
@@ -312,12 +371,15 @@ class DeviceCatalog:
                     or len(entry["addresses"]) > 1
                     or any(len(owners[address]) > 1 for address in entry["addresses"])
                 )
+                blocked = "white_only" if not color else "ambiguous" if ambiguous else None
                 rows.append({
                     "id": identifier, "provider": entry["provider"], "name": entry["name"],
                     "model": entry["model"], "shape": shape, "zones": zones,
-                    "supported": shape is not None, "online": online,
-                    "selectable": online and shape is not None and not ambiguous,
-                    "ambiguous": ambiguous,
+                    # Every listed row is a light; a light without a type is still
+                    # selectable and Light Studio asks for its type.
+                    "supported": True, "online": online,
+                    "selectable": online and blocked is None,
+                    "ambiguous": ambiguous, "blocked": blocked,
                     "layout_id": (self._legacy_roles.get((entry["provider"], entry["physical_id"]))
                                   or self._rejoin_roles.get((entry["provider"],
                                                              entry["physical_id"]))),

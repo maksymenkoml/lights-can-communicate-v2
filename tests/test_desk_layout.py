@@ -461,6 +461,30 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_layout(data)
 
+    def test_every_lamp_type_is_a_valid_shape_and_a_new_one_is_a_point_light(self):
+        from desk_layout import SHAPES
+
+        from lights_can_communicate_v2_core.lamp_types import TYPES
+
+        self.assertEqual(SHAPES, tuple(TYPES))
+        self.assertLessEqual({"floor", "strip", "bar", "table"}, set(SHAPES))
+        for shape in SHAPES:
+            with self.subTest(shape=shape):
+                data = layout()
+                data["devices"].append({"id": "device-" + "d" * 32, "name": "New lamp",
+                                        "model": "H60B0", "shape": shape, "zones": 1,
+                                        "scale": 80, "positionCm": {"x": 40, "height": 0}})
+                data["devices"].append({"id": "virtual-00000001", "name": "Sketch",
+                                        "shape": shape, "scale": 80,
+                                        "positionCm": {"x": 60, "height": 0}})
+                rows = {row["id"]: row for row in validate_layout(data)["devices"]}
+                row = rows["device-" + "d" * 32]
+                self.assertEqual(row["shape"], shape)
+                self.assertEqual(rows["virtual-00000001"]["shape"], shape)
+                # Only the four drawn shapes keep their anchors; the rest are points.
+                expected = {"floor": 60, "table": 0}.get(shape, 5)
+                self.assertEqual(row["positionCm"]["height"], expected)
+
     def test_any_set_of_rows_is_valid_without_the_six_migrated_lamps(self):
         data = layout()
         data["version"] = 7

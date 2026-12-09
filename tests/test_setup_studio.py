@@ -19,6 +19,8 @@ spec = importlib.util.spec_from_file_location(
 studio = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(studio)
 
+from lights_can_communicate_v2_core.lamp_types import TYPES  # noqa: E402
+
 
 def layout():
     """A layout in the current format: older versions are refused on write."""
@@ -32,8 +34,8 @@ def catalog_device(**changes):
     return {
         "id": "device-" + "a" * 32, "provider": "govee", "name": "Third lamp",
         "model": "H6076", "shape": "floor", "zones": 7, "supported": True,
-        "online": True, "selectable": True, "ambiguous": False, "layout_id": None,
-        "height_cm": 136, "width_cm": None, **changes,
+        "online": True, "selectable": True, "ambiguous": False, "blocked": None,
+        "layout_id": None, "height_cm": 136, "width_cm": None, **changes,
     }
 
 
@@ -125,6 +127,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(result["providers"], {"govee": "ready", "hue": "ready"})
             self.assertNotIn("private-ip", json.dumps(result))
             self.assertNotIn("secret", json.dumps(result))
+            self.assertEqual(result["types"], TYPES)
             with self.assertRaises(urllib.error.HTTPError) as error:
                 request(Origin="https://unrelated.example")
             self.assertEqual(error.exception.code, 403)
@@ -139,6 +142,7 @@ class StudioTests(unittest.TestCase):
                 result = request()
                 self.assertFalse(result["connected"])
                 self.assertEqual(result["devices"], [])
+                self.assertEqual(result["types"], TYPES)
                 self.assertNotIn("secret", json.dumps(result))
         self.assertTrue(body.closed)
 
@@ -155,6 +159,55 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(result["providers"],
                              {"govee": "discovering", "hue": "not_configured"})
             self.assertNotIn("private-token", json.dumps(result))
+
+    def test_discovery_projection_keeps_every_lamp_type_and_lights_without_one(self):
+        rows = [catalog_device(id="device-" + format(index, "032x"), shape=shape, zones=1,
+                               height_cm=TYPES[shape]["height_cm"],
+                               width_cm=TYPES[shape]["width_cm"])
+                for index, shape in enumerate(TYPES)]
+        rows.append(catalog_device(id="device-" + "b" * 32, model="H9ZZZ", shape=None, zones=1,
+                                   height_cm=None, width_cm=None))
+        rows.append(catalog_device(id="device-" + "c" * 32, model="H6093", shape=None, zones=1,
+                                   height_cm=None, selectable=False, blocked="white_only"))
+        rows.append(catalog_device(id="device-" + "d" * 32, ambiguous=True, selectable=False,
+                                   blocked="ambiguous"))
+        with discovery_server(lambda: {"connected": True, "devices": rows,
+                                       "providers": {"govee": "ready"}}) as request:
+            result = request()
+        self.assertEqual(result["devices"], rows)
+        self.assertIn("uplighter", result["types"])
+        self.assertEqual(result["types"]["table"]["lens_cm"], 17)
+
+    def test_discovery_projection_rejects_unknown_types_and_blocked_reasons(self):
+        for changes in ({"shape": "socket"}, {"shape": "FLOOR"}, {"shape": 7},
+                        {"blocked": "plug"}, {"blocked": True},
+                        # A blocked light is never selectable; a light has zones.
+                        {"blocked": "white_only"}, {"zones": None},
+                        {"height_cm": 0}, {"width_cm": float("inf")}):
+            with self.subTest(changes=changes):
+                snapshot = {"connected": True, "devices": [catalog_device(**changes)],
+                            "providers": {"govee": "ready"}}
+                self.assertEqual(studio.public_catalog(snapshot)["devices"], [])
+
+    def test_a_placement_names_the_type_the_owner_chose(self):
+        state = {"connected": True, "devices": [catalog_device(
+            model="H9ZZZ", shape=None, zones=1, height_cm=None)],
+            "providers": {"govee": "ready", "hue": "ready"}}
+        with discovery_server(lambda: state) as request:
+            initial = request("/api/layout", layout())
+            data = layout()
+            data["devices"].append(placement(catalog_device(model="H9ZZZ", shape=None, zones=1)))
+            with self.assertRaises(urllib.error.HTTPError):  # a placement needs a type
+                request("/api/layout", data, **{"If-Match": initial["revision"]})
+            data["devices"][-1]["shape"] = "uplighter"
+            saved = request("/api/layout", data, **{"If-Match": initial["revision"]})
+            self.assertEqual(saved["layout"]["devices"][-1]["shape"], "uplighter")
+            data["devices"][-1]["shape"] = "spot"  # the owner changes it later
+            saved = request("/api/layout", data, **{"If-Match": saved["revision"]})
+            self.assertEqual(saved["layout"]["devices"][-1]["shape"], "spot")
+            data["devices"][-1]["shape"] = "socket"
+            with self.assertRaises(urllib.error.HTTPError):
+                request("/api/layout", data, **{"If-Match": saved["revision"]})
 
     def test_discovery_projection_keeps_a_table_lamp(self):
         table = catalog_device(model="H6022", shape="table", zones=1, height_cm=26,

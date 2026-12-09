@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import homekit_bridge  # noqa: E402
-from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
+from desk_layout import LAMP_TYPES, LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
 from first_run import FirstRun  # noqa: E402
 from homebridge_pairing import HomebridgePairing, PairingRefused, external_active, external_paired  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
@@ -97,17 +97,31 @@ def hap_reachable(address):
         return False
 SYNC_BOX_ROUTES = ("/api/sync-box/find", "/api/sync-box/pair", "/api/sync-box/cancel",
                    "/api/sync-box/sync", "/api/sync-box/forget")
-CANONICAL_FIELDS = ("name", "model", "shape", "zones")
+# A new placement repeats these catalog values. Its lamp type (``shape``) is the
+# owner's choice: the catalog type is only the default, and a light may have none.
+CANONICAL_FIELDS = ("name", "model", "zones")
 # Enrolled lights shown at once: the registry and layout limits stay below this.
 MAX_LAMPS = 32
 DISCOVERY_FIELDS = (
     "id", "provider", "name", "model", "shape", "zones", "supported", "online",
-    "selectable", "ambiguous", "layout_id", "height_cm", "width_cm",
+    "selectable", "ambiguous", "blocked", "layout_id", "height_cm", "width_cm",
 )
+# Why a listed light cannot be added (see the core's discovery catalog).
+BLOCKED_REASONS = ("white_only", "ambiguous")
+
+
+def lamp_types():
+    """The lamp type vocabulary Light Studio draws and places lights with."""
+    return {key: dict(value) for key, value in LAMP_TYPES.items()}
 
 
 def public_catalog(data):
-    """Project only bounded discovery metadata; adapter internals stay server-side."""
+    """Project only bounded discovery metadata; adapter internals stay server-side.
+
+    Every listed row is a light (``supported``). Its type (``shape``) is a known
+    type id or None when the owner has to choose one; ``blocked`` says why a light
+    cannot be added. The response carries the type vocabulary as ``types``.
+    """
     devices = []
     for row in data.get("devices", [])[:128]:
         if not isinstance(row, dict) or not DEVICE_ID.fullmatch(str(row.get("id", ""))):
@@ -125,7 +139,11 @@ def public_catalog(data):
         if any(type(row.get(key)) is not bool
                for key in ("supported", "online", "selectable", "ambiguous")):
             continue
-        if row["supported"] and (row["shape"] is None or zones is None):
+        if row["supported"] and zones is None:
+            continue
+        if row.get("blocked") is not None and row["blocked"] not in BLOCKED_REASONS:
+            continue
+        if row["selectable"] and row.get("blocked") is not None:
             continue
         if row.get("layout_id") is not None and not _light_id(row["layout_id"]):
             continue
@@ -143,6 +161,7 @@ def public_catalog(data):
             ("discovering", "ready", "unavailable", "not_configured", "stale")
             else "unavailable" for key in ("govee", "hue")
         },
+        "types": lamp_types(),
     }
 
 
@@ -715,7 +734,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
             return {"connected": False, "devices": [],
-                    "providers": {"govee": "unavailable", "hue": "unavailable"}}
+                    "providers": {"govee": "unavailable", "hue": "unavailable"},
+                    "types": lamp_types()}
 
     def identify(role):
         """Forward an owner Blink to the adapter; return (status, public body)."""

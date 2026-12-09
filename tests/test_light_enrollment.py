@@ -211,7 +211,8 @@ class HueEnrollmentTests(unittest.TestCase):
         self.catalog = DeviceCatalog(clock=self.clock, ttl=20)
         self.catalog.observe_hue(BRIDGE_ID, [
             {"id": HUE_LIGHT, "type": "light", "metadata": {"name": "Lightstrip 27"},
-             "owner": {"rid": HUE_SERVICE, "rtype": "device"}}],
+             "owner": {"rid": HUE_SERVICE, "rtype": "device"},
+             "color": {"xy": {"x": 0.3, "y": 0.3}}}],
             [{"id": HUE_SERVICE, "product_data": {"model_id": "LCX005"}}])
         self.new = self.catalog.snapshot()["devices"][0]["id"]
         self.restarts = []

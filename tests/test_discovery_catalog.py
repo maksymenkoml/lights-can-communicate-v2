@@ -11,8 +11,9 @@ from unittest.mock import patch
 try:
     from lights_can_communicate_v2_core.discovery import DeviceCatalog
     from lights_can_communicate_v2_core.hue_discovery import HueDiscoveryReader
+    from lights_can_communicate_v2_core.lamp_types import TYPES
 except ModuleNotFoundError:
-    DeviceCatalog = HueDiscoveryReader = None
+    DeviceCatalog = HueDiscoveryReader = TYPES = None
 
 
 MAC = "AA:BB:CC:DD:EE:FF:00:11"
@@ -23,12 +24,21 @@ LIGHT = "11111111-1111-4111-8111-111111111111"
 DEVICE = "22222222-2222-4222-8222-222222222222"
 
 
-def hue(model="LCX005", name="Desk", light=LIGHT):
-    return (
-        [{"id": light, "type": "light", "owner": {"rid": DEVICE, "rtype": "device"},
-          "metadata": {"name": name}}],
-        [{"id": DEVICE, "type": "device", "product_data": {"model_id": model}}],
-    )
+def hue(model="LCX005", name="Desk", light=LIGHT, archetype=None, product_archetype=None,
+        color=True, points=None):
+    """A CLIP v2 light and its owner device, as the bridge lists them."""
+    item = {"id": light, "type": "light", "owner": {"rid": DEVICE, "rtype": "device"},
+            "metadata": {"name": name}}
+    if archetype is not None:
+        item["metadata"]["archetype"] = archetype
+    if color:
+        item["color"] = {"xy": {"x": 0.3, "y": 0.3}}
+    if points is not None:
+        item["gradient"] = {"points_capable": points, "points": []}
+    product = {"model_id": model}
+    if product_archetype is not None:
+        product["product_archetype"] = product_archetype
+    return [item], [{"id": DEVICE, "type": "device", "product_data": product}]
 
 
 class CatalogTests(unittest.TestCase):
@@ -48,7 +58,8 @@ class CatalogTests(unittest.TestCase):
     def test_an_online_unambiguous_govee_light_of_any_model_is_enrollable(self):
         self.catalog.observe_govee({"device": MAC.lower(), "sku": "h6008"}, "192.168.1.10")
         identifier = self.one()["id"]
-        self.assertFalse(self.one()["supported"])
+        self.assertTrue(self.one()["supported"])
+        self.assertTrue(self.one()["selectable"])
         self.assertEqual(self.catalog.govee_enrollment(identifier),
                          {"device": MAC, "ip": "192.168.1.10", "model": "H6008"})
         self.now = 121  # stale: offline
@@ -146,12 +157,14 @@ class CatalogTests(unittest.TestCase):
         self.scan(ip="192.168.1.30")
         self.assertEqual(self.one()["name"], "Living room")
 
-    def test_hue_zones_name_the_gradient_models(self):
-        from lights_can_communicate_v2_core.discovery import hue_zones
+    def test_known_zones_name_the_gradient_models(self):
+        from lights_can_communicate_v2_core.discovery import known_zones
 
-        self.assertEqual([hue_zones(model) for model in
+        self.assertEqual([known_zones("hue", model) for model in
                           ("LCX005", "LCX006", "440400982841", "unknown", None)],
                          [9, 9, 1, None, None])
+        self.assertIsNone(known_zones("govee", "LCX005"))
+        self.assertEqual(known_zones("govee", "H6076"), 7)
 
     def test_profiles_expose_configuration_without_output_permission(self):
         self.scan()
@@ -162,14 +175,19 @@ class CatalogTests(unittest.TestCase):
             ("440400982841", "bar", 1, 25), ("440400982842", "bar", 1, 25),
             ("LCX005", "strip", 9, None), ("LCX006", "strip", 9, None),
         ):
-            with self.subTest(model=model):
-                catalog = DeviceCatalog()
-                catalog.observe_hue(BRIDGE, *hue(model))
-                item = catalog.snapshot()["devices"][0]
-                self.assertEqual((item["shape"], item["zones"], item["width_cm"]),
-                                 (shape, zones, width))
-                self.assertTrue(item["supported"])
-                self.assertNotIn("output", item)
+            # The known values win over what the bridge reports for the light.
+            for reported in ({}, {"archetype": "hue_lightstrip_tv", "points": 7},
+                             {"archetype": "classic_bulb", "product_archetype": "hue_play"}):
+                with self.subTest(model=model, reported=reported):
+                    catalog = DeviceCatalog()
+                    catalog.observe_hue(BRIDGE, *hue(model, **reported))
+                    item = catalog.snapshot()["devices"][0]
+                    self.assertEqual((item["shape"], item["zones"], item["height_cm"],
+                                      item["width_cm"]), (shape, zones, None, width))
+                    self.assertTrue(item["supported"])
+                    self.assertTrue(item["selectable"])
+                    self.assertIsNone(item["blocked"])
+                    self.assertNotIn("output", item)
 
     def test_the_table_lamp_two_is_a_one_zone_table_lamp(self):
         self.scan(sku="H6022")
@@ -179,14 +197,123 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(item["supported"])
         self.assertTrue(item["selectable"])
 
-    def test_unknown_models_and_plugs_remain_visible_without_color_capability(self):
-        self.scan(sku="H5080")
+    def test_an_unknown_govee_model_is_listed_without_a_type_and_selectable(self):
+        self.scan(sku="H9ZZZ")
         item = self.one()
-        self.assertFalse(item["supported"])
+        self.assertTrue(item["supported"])
+        self.assertTrue(item["selectable"])
+        self.assertIsNone(item["blocked"])
+        self.assertEqual((item["shape"], item["zones"], item["height_cm"], item["width_cm"]),
+                         (None, 1, None, None))
+        self.assertIsNotNone(self.catalog.govee_enrollment(item["id"]))
+
+    def test_the_uplighter_floor_lamp_has_its_type_and_one_zone(self):
+        for sku in ("H60B0", "h60b3"):
+            with self.subTest(sku=sku):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_govee({"device": MAC, "sku": sku}, "192.168.1.10")
+                item = catalog.snapshot()["devices"][0]
+                self.assertEqual((item["shape"], item["zones"], item["height_cm"],
+                                  item["width_cm"]), ("uplighter", 1, 150, 30))
+                self.assertTrue(item["selectable"])
+
+    def test_a_govee_model_without_color_is_listed_but_blocked(self):
+        self.scan(sku="H6093")
+        item = self.one()
+        self.assertEqual(item["blocked"], "white_only")
+        self.assertTrue(item["supported"])
+        self.assertTrue(item["online"])
         self.assertFalse(item["selectable"])
-        self.assertEqual((item["shape"], item["zones"]), (None, None))
-        self.catalog.observe_hue(BRIDGE, *hue("LOM001", "Plug"))
-        self.assertTrue(all(not item["supported"] for item in self.catalog.snapshot()["devices"]))
+        self.assertIsNone(self.catalog.govee_enrollment(item["id"]))
+
+    def test_hue_plugs_are_not_listed_or_enrollable(self):
+        for reported in ({"archetype": "plug", "product_archetype": "plug", "color": False},
+                         # The owner says which lamp is plugged in; it is still a plug.
+                         {"archetype": "table_shade", "product_archetype": "plug",
+                          "color": False},
+                         {"archetype": "plug"}):
+            with self.subTest(reported=reported):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_hue(BRIDGE, *hue("LOM001", "Plug", **reported))
+                self.assertEqual(catalog.snapshot()["devices"], [])
+                identifier = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                identifier.observe_hue(BRIDGE, *hue("LOM001", "Plug"))
+                self.assertIsNone(catalog.hue_enrollment(
+                    identifier.snapshot()["devices"][0]["id"]))
+
+    def test_a_hue_light_without_color_is_listed_but_blocked(self):
+        self.catalog.observe_hue(BRIDGE, *hue("LWB010", "White", archetype="classic_bulb",
+                                              color=False))
+        item = self.one()
+        self.assertEqual((item["shape"], item["blocked"]), ("bulb", "white_only"))
+        self.assertTrue(item["supported"])
+        self.assertFalse(item["selectable"])
+        self.assertIsNone(self.catalog.hue_enrollment(item["id"]))
+
+    def test_hue_type_comes_from_the_light_then_from_its_device(self):
+        for reported, expected in (
+            ({"archetype": "table_shade", "product_archetype": "classic_bulb"}, "table"),
+            ({"product_archetype": "sultan_bulb"}, "bulb"),
+            ({"archetype": "", "product_archetype": "pendant_round"}, "pendant"),
+            ({"archetype": "hue_something_new"}, "other"),
+            ({"archetype": "unknown_archetype", "product_archetype": "hue_go"}, "other"),
+            ({"archetype": ["not", "text"]}, None),
+            ({}, None),
+        ):
+            with self.subTest(reported=reported):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_hue(BRIDGE, *hue("LCA001", **reported))
+                item = catalog.snapshot()["devices"][0]
+                self.assertEqual(item["shape"], expected)
+                self.assertTrue(item["selectable"])
+                size = (None, None) if expected is None else (
+                    TYPES[expected]["height_cm"], TYPES[expected]["width_cm"])
+                self.assertEqual((item["height_cm"], item["width_cm"]), size)
+
+    def test_hue_zones_come_from_the_gradient(self):
+        for points, zones in ((5, 5), (2, 2), (1, 1), (0, 1), (True, 1), ("7", 1), (None, 1),
+                              (100, 32)):
+            with self.subTest(points=points):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_hue(BRIDGE, *hue("LCX004", archetype="hue_lightstrip",
+                                                 points=points))
+                self.assertEqual(catalog.snapshot()["devices"][0]["zones"], zones)
+        lights, devices = hue("LCX004")
+        lights[0]["gradient"] = "malformed"
+        self.catalog.observe_hue(BRIDGE, lights, devices)
+        self.assertEqual(self.one()["zones"], 1)
+
+    def test_every_light_of_a_device_gets_a_type_or_none(self):
+        lights, devices = hue("LTX001", product_archetype="spot_bulb")
+        second = dict(lights[0], id="33333333-3333-4333-8333-333333333333",
+                      metadata={"name": "Second", "archetype": "wall_spot"})
+        third = dict(lights[0], id="44444444-4444-4444-8444-444444444444",
+                     metadata="malformed")
+        self.catalog.observe_hue(BRIDGE, [lights[0], second, third], devices)
+        rows = {row["name"]: row for row in self.catalog.snapshot()["devices"]}
+        self.assertEqual({name: row["shape"] for name, row in rows.items()},
+                         {"Desk": "spot", "Second": "spot", "Hue light": "spot"})
+        self.assertTrue(all(row["selectable"] for row in rows.values()))
+        orphan = DeviceCatalog(clock=lambda: self.now, ttl=20)
+        orphan.observe_hue(BRIDGE, lights, [{"id": DEVICE, "product_data": "malformed"}])
+        self.assertIsNone(orphan.snapshot()["devices"][0]["shape"])
+
+    def test_ambiguous_lights_are_blocked_with_the_reason(self):
+        self.scan()
+        self.scan(device=OTHER)
+        rows = self.catalog.snapshot()["devices"]
+        self.assertEqual([row["blocked"] for row in rows], ["ambiguous", "ambiguous"])
+        lights, devices = hue()
+        self.catalog.observe_hue(BRIDGE, lights * 2, devices)
+        row = next(row for row in self.catalog.snapshot()["devices"]
+                   if row["provider"] == "hue")
+        self.assertEqual(row["blocked"], "ambiguous")
+        self.assertFalse(row["selectable"])
+        # A light without color names that first: it stays blocked once unambiguous.
+        self.catalog.observe_hue(BRIDGE, *hue(color=False))
+        row = next(row for row in self.catalog.snapshot()["devices"]
+                   if row["provider"] == "hue")
+        self.assertEqual(row["blocked"], "white_only")
 
     def test_hue_identity_is_bridge_scoped_and_name_independent(self):
         self.catalog.observe_hue(BRIDGE, *hue())
@@ -355,10 +482,12 @@ class CatalogTests(unittest.TestCase):
         self.catalog.observe_hue("bad bridge", *hue())
         self.assertTrue(self.one()["selectable"])
 
-    def test_missing_hue_owner_model_is_unsupported_not_guessed(self):
+    def test_missing_hue_owner_model_is_listed_without_a_type_not_guessed(self):
         lights, _ = hue()
         self.catalog.observe_hue(BRIDGE, lights, [])
-        self.assertFalse(self.one()["supported"])
+        row = self.one()
+        self.assertEqual((row["model"], row["shape"], row["zones"]), ("", None, 1))
+        self.assertTrue(row["selectable"])
 
     def test_duplicate_hue_resource_is_ambiguous_until_clean_poll(self):
         lights, devices = hue()
@@ -447,7 +576,10 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog.snapshot()["devices"], [])
         self.scan(sku="LCX005")
         self.catalog.observe_hue(BRIDGE, *hue("H6076"))
-        self.assertTrue(all(not item["supported"] for item in self.catalog.snapshot()["devices"]))
+        # Neither takes the known values of the other provider's model.
+        self.assertEqual([(item["shape"], item["zones"], item["height_cm"])
+                          for item in self.catalog.snapshot()["devices"]],
+                         [(None, 1, None)] * 2)
 
     def test_catalog_rejects_unbounded_configuration(self):
         for options in ({"ttl": 0}, {"ttl": float("nan")}, {"max_devices": 0},

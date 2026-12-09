@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -85,8 +86,34 @@ MAX_PIECES = 12
 MIGRATED_DESK = "piece-00000001"
 # The diagonal of the display (a monitor or a TV) in inches.
 DISPLAY_INCHES = (19, 100)
-# Drawing shapes of a lamp: floor lamp, light strip, bar (a Play) and table lamp.
-SHAPES = ("floor", "strip", "bar", "table")
+
+
+def _lamp_types():
+    """Import the core's lamp type vocabulary wherever this module runs.
+
+    The adapter archive holds the core package next to this module. The gateway
+    gets the archive mounted next to its modules (the development Compose file
+    mounts the package there), and a source checkout has the package one level up.
+    """
+    try:
+        from lights_can_communicate_v2_core import lamp_types
+    except ModuleNotFoundError:
+        here = Path(__file__).resolve().parent
+        archive, package = "lights-can-communicate-v2.pyz", "lights_can_communicate_v2_core"
+        for path, present in ((here / archive, (here / archive).is_file()),
+                              (here, (here / package).is_dir()),
+                              (here.parent, (here.parent / package).is_dir())):
+            if present and str(path) not in sys.path:
+                sys.path.append(str(path))
+        from lights_can_communicate_v2_core import lamp_types
+    return lamp_types
+
+
+# Lamp types (the core vocabulary): the drawing of a lamp, stored as its ``shape``.
+# The floor lamp, light strip, bar (a Play) and table lamp have their own anchors
+# here; every other type is a point light.
+LAMP_TYPES = _lamp_types().TYPES
+SHAPES = tuple(LAMP_TYPES)
 # Fade switches are stored only when they differ from these defaults.
 FALLOFF_DEFAULTS = {"syncFalloff": True, "sceneFalloff": False}
 # "off" switches a role lamp off for each Sync session (see sync_off.py); only the
