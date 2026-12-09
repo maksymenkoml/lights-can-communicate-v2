@@ -1387,12 +1387,17 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 """The owner just placed the lamp, and the core refused it: the page
                 saved its row while the change ran and may have closed since, so its
                 rows go here, the lamp's own and, for a migrated lamp, the role row
-                that discovery names (asked before the room lock). The caller must
-                not hold ``rooms.editing``."""
+                that discovery names (asked before the room lock). A lamp the core
+                lists now (another page connected it), or whose state is unknown,
+                keeps its rows: the row of a connected lamp is never wrong. The caller
+                must not hold ``rooms.editing``."""
                 if not data.get("placed"):
                     return
                 rows = [light] + [row["layout_id"] for row in discovery()["devices"]
                                   if row["id"] == light and row.get("layout_id")]
+                connected = enrolled_lights()
+                if connected is None or any(row in connected for row in rows):
+                    return
                 with rooms.editing:
                     for row in rows:
                         try:
@@ -1402,10 +1407,17 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             print(f"light change: layout row of {row} not removed: "
                                   f"{type(error).__name__}", flush=True)
 
+            # Set when the worker takes the change: one that never started (queue full,
+            # not sent) only answers, with no cleanup.
+            started = threading.Event()
+
+            def start():
+                started.set()
+
             if "room" not in data:
                 def removed(status, answer):
                     if route == "/lights/enroll":
-                        if turned_down(status, answer):
+                        if started.is_set() and turned_down(status, answer):
                             drop_placed_rows(None)
                         return
                     if not (
@@ -1432,7 +1444,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             print(f"light change: room of {light} not cleared: "
                                   f"{type(error).__name__}", flush=True)
 
-                return self.respond(*changes.submit(route, light, on_end=removed))
+                return self.respond(*changes.submit(route, light, on_start=start,
+                                                    on_end=removed))
             # Staged by the worker when it takes the change, after the change before it
             # ended (a removal of this light clears its room then); a change refused at
             # once or never sent leaves the rooms untouched.
@@ -1472,12 +1485,15 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     rooms.unplace(light, data["room"], before["index"]["lights"].get(light))
 
             def enrolled(status, answer):
+                """Make the room records follow the change; return the answer to give
+                instead, if any."""
                 if not staged:
-                    return
+                    return None
                 before, after = staged["before"], staged["after"]
                 if turned_down(status, answer):
                     # Also when the request answered in time: the page may be gone.
                     drop_placed_rows(data["room"])
+                move = False
                 # The change may wait for Sync to stop: the room edit lock is not held
                 # then, so other edits can land meanwhile and must survive a refusal.
                 with rooms.editing:
@@ -1490,15 +1506,32 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                                 print(f"light change: room of {answer['id']} not "
                                       f"recorded: {type(error).__name__}", flush=True)
                     elif status == 409 and answer.get("reason") == "enrolled":
-                        # Already connected: the placement stands. The staged room goes
-                        # back only when it is new to the lamp and no saved row needs it.
-                        if (rooms.room_of(light, before["index"]) != data["room"]
-                                and layout_row(light, data["room"])[1] is None):
-                            take_back(before, after)
+                        # Already connected: the placement stands. Placed by the owner
+                        # in another room, it moves there by the room rules (below);
+                        # a retry's staged room goes back when it is new to the lamp
+                        # and no saved row needs it.
+                        if rooms.room_of(light, before["index"]) != data["room"]:
+                            if data.get("placed"):
+                                take_back(before, after)
+                                move = True
+                            elif layout_row(light, data["room"])[1] is None:
+                                take_back(before, after)
                     else:
                         # Refused: a lamp placed before keeps its row (dropped above
                         # for a new placement); the staged room goes back.
                         take_back(before, after)
+                if not move:
+                    return None
+                # The owner's room move, as /api/rooms/move makes it: its row and
+                # corrections go along, and a Hue light's area follows. A refused move
+                # answers the connect with its refusal, so the page takes the row out.
+                try:
+                    moved = change_rooms("move", {"light": light, "room": data["room"]})
+                except (OSError, ValueError, TypeError) as error:
+                    print(f"light change: {light} not moved: {type(error).__name__}",
+                          flush=True)
+                    return 503, {"accepted": False, "reason": "unavailable"}
+                return None if moved[0] == 200 else moved
 
             return self.respond(*changes.submit(route, light, on_start=stage,
                                                 on_end=enrolled))

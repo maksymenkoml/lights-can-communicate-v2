@@ -192,8 +192,10 @@ class LightChanges:
             except Exception as error:
                 command.error = error
             finally:
-                self._command.release()
+                # Before the worker can take the lock: a resume it planned while this
+                # Stop was on its way is cancelled when it reads it.
                 self.cancel_resume()
+                self._command.release()
         finally:
             with self._cond:
                 if self._stop is command:
@@ -210,7 +212,8 @@ class LightChanges:
         before it ended; it returns None to go on or an answer that ends the change
         unsent. ``on_end(status, answer)`` runs once when the change ends, with its real
         final answer: before this call returns when it ends in time, later from the
-        worker when it ran past its deadline."""
+        worker when it ran past its deadline. It may return another (status, answer)
+        for the request to answer with."""
         job = _Job(route, light_id, on_start, on_end, time.monotonic() + self._limit)
         with self._cond:
             running = self._thread is not None and not self._stopping
@@ -249,9 +252,12 @@ class LightChanges:
         return job.answer
 
     def _end(self, job, answer):
-        """The change ended: run its callback, then answer a request still waiting."""
+        """The change ended: run its callback, then answer a request still waiting,
+        with the answer the callback returned instead, if any."""
         if job.on_end is not None:
-            self._call(job.on_end, None, *answer)
+            replaced = self._call(job.on_end, None, *answer)
+            if isinstance(replaced, tuple) and len(replaced) == 2:
+                answer = replaced
         job.finish(answer)
 
     def _run(self):

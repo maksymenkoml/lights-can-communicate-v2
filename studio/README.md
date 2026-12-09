@@ -372,7 +372,8 @@ server cancels the planned restart both before and after it passes the owner's S
 to the box, so a Stop that races the worker's own stop also keeps Sync stopped. The
 worker's decision to restart Sync and its Start go to the box as one step with the
 owner's Stop: a Stop either cancels a restart not yet sent, or is sent after a Start
-already on its way, so the box ends stopped. Owner Stops that arrive while one waits
+already on its way, so the box ends stopped; the planned restart is cancelled
+before a worker waiting to restart can decide. Owner Stops that arrive while one waits
 to be sent share it, and get its answer. Up to 4 requests wait, each for at most
 30 s; any other Stop answers 503 `{"error": "sync command busy"}` at once, and so
 does one whose wait ran out (its Stop was not sent; it may be sent again). The
@@ -411,11 +412,20 @@ an Undo of a removal or a Redo of a placement). The page saves the new row while
 change runs and may close before the answer, so a refused placed enrollment takes
 its rows out of the saved layout the same way, whether its request answered in time
 or timed out: the lamp's own row is deleted, and the role row of a migrated lamp
-that discovery names stays with `"enabled": false`. Without `placed` the enrollment
-retries a lamp already placed (when its room opens), and its row stays after a
-refusal. A 409 `enrolled` is not a refusal: the placement and its rows stay, and the
-room recorded for the change goes back only when the lamp had another room and no
-saved row needs the new one.
+that discovery names stays with `"enabled": false`. A lamp that the core lists as
+connected at that moment (another page connected it), or whose state the adapter
+cannot tell, keeps its rows. Without `placed` the enrollment retries a lamp already
+placed (when its room opens), and its row stays after a refusal. A change that never
+started (queue full, not sent) only answers: it changes no room record or row.
+
+A 409 `enrolled` is not a refusal: the lamp is connected and its rows stay. When
+the owner placed it (`placed`) in another room than its own, that is a room move:
+the server moves it as `POST /api/rooms/move` does (its row and corrections go
+along, and a Hue light's area follows). A move those rules refuse answers the
+enrollment with their refusal instead (409 `{"accepted": false, "reason"}`, for
+example `layout_full`, or 503), and the lamp stays in its room. Without `placed`,
+the room recorded for the change goes back when it is new to the lamp and no saved
+row needs it.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
 every answer, the unavailable one included. `sync_paused` is true while the worker

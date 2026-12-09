@@ -466,6 +466,59 @@ class LightChangesTest(unittest.TestCase):
             changes.owner_stop(stop)
         self.assertEqual(changes.owner_stop(lambda: (200, {})), (200, {}))
 
+    def test_an_owner_stop_keeps_sync_stopped_when_the_worker_is_ready_to_resume(self):
+        core = Core(sync=True)
+        changes = self.make(core)
+        worker_waits, worker_took = threading.Event(), threading.Event()
+        lock = threading.Lock()
+
+        class GapLock:
+            """The command lock; the worker takes it as soon as the owner lets go."""
+
+            def acquire(self, *args, **kwargs):
+                worker = threading.current_thread().name == "light-changes"
+                if worker:
+                    worker_waits.set()
+                taken = lock.acquire(*args, **kwargs)
+                if taken and worker:
+                    worker_took.set()
+                return taken
+
+            def release(self):
+                lock.release()
+                if threading.current_thread().name != "light-changes":
+                    worker_took.wait(0.3)
+
+            def __enter__(self):
+                self.acquire()
+
+            def __exit__(self, *_):
+                self.release()
+
+        changes._command = GapLock()
+        change = []
+
+        def stop():
+            # While the owner's Stop is on its way, the worker sees the box syncing,
+            # stops it for a change and is ready to resume when the Stop returns.
+            thread = threading.Thread(target=lambda: change.append(
+                changes.submit(ENROLL, LAMP_A)))
+            thread.start()
+            self.assertTrue(worker_waits.wait(5))
+            return core.set_sync(False)
+
+        self.assertEqual(changes.owner_stop(stop), (200, {}))
+        self.settle(changes)
+        self.assertEqual(change[0][0], 200)
+        self.assertEqual(core.sync_calls, [False, False])
+        self.assertFalse(core.sync)
+
+    def test_an_ending_change_may_answer_with_another_answer(self):
+        core = Core(sync=False)
+        changes = self.make(core)
+        refusal = (409, {"accepted": False, "reason": "layout_full"})
+        self.assertEqual(changes.submit(ENROLL, LAMP_A, on_end=lambda *_: refusal), refusal)
+
     def test_an_owner_stop_before_the_resume_decision_starts_nothing(self):
         core = Core(sync=True)
         holder = []

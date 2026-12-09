@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_layout import SHAPES, validate_layout  # noqa: E402
-from rooms import Rooms  # noqa: E402
+from rooms import EditLock, Rooms  # noqa: E402
 from test_desk_layout import layout  # noqa: E402
 from test_light_registry import sample  # noqa: E402
 from test_setup_live_status import status  # noqa: E402
@@ -73,6 +73,7 @@ class StudioLightChangeTests(unittest.TestCase):
         self.reached, self.gate = threading.Event(), None
         self.rooms_at_post = []
         self.catalog = None
+        self.discoveries = 0
         self.answers = {"/lights/rooms": (200, {"accepted": True, "restarting": False,
                                                 "changes": {}}),
                         "/lights/enroll": (200, {"accepted": True, "restarting": True}),
@@ -116,7 +117,7 @@ class StudioLightChangeTests(unittest.TestCase):
             self.state / "missing-token", self.state, lights_post=self.post_fn,
             live_fetch=self.live_fn, source_fetch=lambda: True, sync_box=self.box,
             light_change_timing=timing,
-            **({"catalog_fetch": lambda: self.catalog} if self.catalog is not None else {}))
+            catalog_fetch=self.discover)
         self.handler = handler
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         worker = threading.Thread(target=server.serve_forever)
@@ -130,6 +131,12 @@ class StudioLightChangeTests(unittest.TestCase):
             worker.join(2)
 
         self.addCleanup(close)
+
+    def discover(self):
+        self.discoveries += 1
+        if self.catalog is None:
+            raise OSError("no discovery")
+        return self.catalog
 
     def request(self, path, body=None, headers=None):
         request = urllib.request.Request(
@@ -728,6 +735,87 @@ class StudioLightChangeTests(unittest.TestCase):
         self.assertEqual(answer, (503, {"error": "room storage unavailable"}))
         self.assertNotIn(NEW, self.rooms_index())
         self.assertEqual(self.calls, [])
+
+    def test_a_refused_placement_keeps_the_row_of_a_lamp_another_page_connected(self):
+        room = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        # Two pages place the same lamp; the first connects it and saves its row.
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": room, "placed": True})[0], 200)
+        self.page_saves_row(room)
+        # The second is refused: Sync cannot be paused for it.
+        self.serve({**FAST, "stop_wait": 0.1})
+        self.box.syncing = True
+        box_stop = self.box.set_sync
+
+        def refuse_stop(active):
+            if not active:
+                return 503, self.box.status()
+            return box_stop(active)
+
+        self.box.set_sync = refuse_stop
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": room, "placed": True}),
+                         (409, {"accepted": False, "reason": "sync_active"}))
+        self.assertIn(NEW, self.room_rows(room))
+        self.assertEqual(self.rooms_index().get(NEW), room)
+
+    def connected_with_row(self):
+        """NEW connected in a first room with its saved row; return it and a second."""
+        first = self.request("/api/rooms/create", {"name": "Bedroom"})[1]["rooms"][1]["id"]
+        second = self.request("/api/rooms/create", {"name": "Kitchen"})[1]["rooms"][2]["id"]
+        self.connected_in(first)
+        self.answers["/lights/enroll"] = (409, {"accepted": False, "reason": "enrolled"})
+        return first, second
+
+    def test_placing_a_connected_lamp_in_another_room_moves_it(self):
+        first, second = self.connected_with_row()
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": second, "placed": True}),
+                         (409, {"accepted": False, "reason": "enrolled"}))
+        self.assertEqual(self.rooms_index().get(NEW), second)
+        self.assertIn(NEW, self.room_rows(second), "its row moved with it")
+        self.assertNotIn(NEW, self.room_rows(first))
+        self.assertEqual(self.save_room_layout(second), 200)
+        self.assertEqual(self.save_room_layout(first), 200)
+
+    def test_a_move_the_room_rules_refuse_answers_with_their_refusal(self):
+        first, second = self.connected_with_row()
+        self.save_rows(second, lambda devices: devices.extend(
+            {"id": f"virtual-{index}", "scale": 100, "orientation": "horizontal",
+             "positionCm": {"x": 10 + 5 * index, "height": 60, "depth": 30},
+             "shape": SHAPE, "name": "Lamp"} for index in range(12 - len(devices))))
+        self.assertEqual(self.request("/api/lights/enroll",
+                                      {"id": NEW, "room": second, "placed": True}),
+                         (409, {"accepted": False, "reason": "layout_full"}))
+        self.assertEqual(self.rooms_index().get(NEW), first)
+        self.assertIn(NEW, self.room_rows(first))
+        self.assertEqual(self.save_room_layout(first), 200)
+
+    def test_a_placement_never_started_does_no_cleanup(self):
+        self.serve({**FAST, "queue_limit": 1})
+        thread, result, gate = self.held_enroll(
+            {"id": "device-" + "d" * 32}, (200, {"accepted": True, "restarting": True}))
+        waiting = threading.Thread(target=lambda: self.request(
+            "/api/lights/enroll", {"id": "device-" + "e" * 32}))
+        waiting.start()
+        self.queued(1)
+        locks, discoveries = [], self.discoveries
+        enter = EditLock.__enter__
+
+        def counted(lock):
+            locks.append(threading.current_thread().name)
+            return enter(lock)
+
+        with mock.patch.object(EditLock, "__enter__", counted):
+            for body in ({"id": NEW, "placed": True},
+                         {"id": NEW, "room": self.request("/api/rooms")[1]["rooms"][0]["id"],
+                          "placed": True}):
+                self.assertEqual(self.request("/api/lights/enroll", body),
+                                 (503, {"error": "light change queue full"}))
+        self.assertEqual((locks, self.discoveries), ([], discoveries))
+        gate.set()
+        thread.join(5)
+        waiting.join(5)
 
 
 if __name__ == "__main__":
