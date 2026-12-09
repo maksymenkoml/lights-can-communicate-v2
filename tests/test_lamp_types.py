@@ -119,8 +119,23 @@ class GoveeProfileTests(unittest.TestCase):
         self.assertEqual(govee_catalog.profile("H1771")["kelvin"], (1000, 10000))
         self.assertFalse(govee_catalog.profile("H7012")["rgb"])
 
-    def test_cap_only_sku_has_no_type(self):
-        self.assertIsNone(govee_catalog.profile("H1232")["type"])
+    def test_a_sku_without_a_row_has_the_default_profile(self):
+        self.assertEqual(govee_catalog.profile("H1232"),
+                         {"type": None, "kelvin": (2700, 6500), "rgb": True})
+        self.assertNotIn("H1232", govee_catalog._MODELS)
+
+    def test_no_row_repeats_the_default(self):
+        default = (None, govee_catalog.SAFE_KELVIN, True)
+        self.assertEqual([sku for sku, row in govee_catalog._MODELS.items() if row == default],
+                         [])
+
+    def test_plug_models_are_not_lights(self):
+        for sku in ("H5080", " h5080 "):
+            with self.subTest(sku):
+                self.assertTrue(govee_catalog.is_plug(sku))
+        for sku in ("H6076", "H5000", "", None, 5):
+            with self.subTest(sku):
+                self.assertFalse(govee_catalog.is_plug(sku))
 
     def test_unknown_sku(self):
         for sku in ("H9999", "", None, 5):
@@ -130,7 +145,7 @@ class GoveeProfileTests(unittest.TestCase):
         self.assertEqual(govee_catalog.profile(" h60b0 ")["type"], "uplighter")
 
     def test_every_entry_is_well_formed(self):
-        self.assertGreater(len(govee_catalog._MODELS), 250)
+        self.assertGreater(len(govee_catalog._MODELS), 50)
         self.assertEqual(list(govee_catalog._MODELS), sorted(govee_catalog._MODELS))
         for sku, (lamp_type, kelvin, rgb) in govee_catalog._MODELS.items():
             with self.subTest(sku):

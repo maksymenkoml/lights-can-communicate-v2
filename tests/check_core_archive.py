@@ -51,6 +51,7 @@ CONTRACTS = [
 RUNTIME = [
     "live_adapter",
     "lights_can_communicate_v2",
+    "core_path",
     "desk_layout",
     "entertainment_stream",
     "govee_segments",

@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 
+from .govee_catalog import is_plug as govee_is_plug
 from .govee_catalog import profile as govee_profile
 from .lamp_types import PLUG, TYPES, hue_type
 
@@ -98,6 +99,8 @@ def _describe(entry):
     """
     provider, model = entry["provider"], entry["model"]
     if provider == "govee":
+        if govee_is_plug(model):
+            return None
         found = govee_profile(model)
         lamp_type, zones, color = found["type"], 1, found["rgb"]
     else:
@@ -322,7 +325,8 @@ class DeviceCatalog:
             entry = self._entries.get(identifier)
             if (entry is None or entry["provider"] != "govee"
                     or self._providers["govee"] != "ready" or not self._fresh(entry["seen"], now)
-                    or not entry["model"] or not govee_profile(entry["model"])["rgb"]
+                    or not entry["model"] or govee_is_plug(entry["model"])
+                    or not govee_profile(entry["model"])["rgb"]
                     or (entry["provider"], entry["physical_id"]) in self._legacy_roles
                     or self._govee_blocked_until >= now or entry["blocked_until"] >= now
                     or len(entry["addresses"]) != 1):

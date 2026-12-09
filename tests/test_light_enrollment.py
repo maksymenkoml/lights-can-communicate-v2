@@ -89,6 +89,19 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.restarts, [])
 
+    def test_a_govee_plug_is_refused_and_leaves_the_registry_unchanged(self):
+        catalog = DeviceCatalog(clock=self.clock, ttl=20)
+        catalog.observe_govee({"device": NEW_DEVICE, "sku": "H5080"}, "192.168.10.53")
+        (plug,) = catalog._entries  # the snapshot does not list it, so take the id here
+        lights = LightEnrollment(self.path, self.registry, catalog, busy=lambda: False,
+                                 restart=lambda: self.restarts.append(True))
+        before = self.path.read_bytes()
+        with self.assertRaises(adapter.LightRefused) as refused:
+            lights.enroll(plug)
+        self.assertEqual(refused.exception.reason, "unavailable")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.restarts, [])
+
     def test_a_migrated_lamp_is_removed_and_rejoins_with_its_migrated_id(self):
         device = "AA:BB:CC:DD:EE:FF:00:01"  # a Govee device id as discovery reports it
         self.lights.registry = self.registry.with_govee_targets(

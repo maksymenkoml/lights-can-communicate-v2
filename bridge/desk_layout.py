@@ -6,13 +6,14 @@ import json
 import math
 import os
 import re
-import sys
 import tempfile
 import threading
 import time
 import unicodedata
 import uuid
 from pathlib import Path
+
+from core_path import add_core_to_path
 
 ROLES = {
     "govee-left": "left",
@@ -98,13 +99,7 @@ def _lamp_types():
     try:
         from lights_can_communicate_v2_core import lamp_types
     except ModuleNotFoundError:
-        here = Path(__file__).resolve().parent
-        archive, package = "lights-can-communicate-v2.pyz", "lights_can_communicate_v2_core"
-        for path, present in ((here / archive, (here / archive).is_file()),
-                              (here, (here / package).is_dir()),
-                              (here.parent, (here.parent / package).is_dir())):
-            if present and str(path) not in sys.path:
-                sys.path.append(str(path))
+        add_core_to_path()
         from lights_can_communicate_v2_core import lamp_types
     return lamp_types
 

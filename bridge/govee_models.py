@@ -9,8 +9,8 @@ a live test.
 
 import copy
 import math
-import sys
-from pathlib import Path
+
+from core_path import add_core_to_path
 
 # Tested values per model. H6076 is the seven-segment floor lamp: its anchor is
 # 60 cm above the base, and the segments span 128 cm starting 6 cm above the base.
@@ -80,13 +80,7 @@ def _catalog():
     try:
         from lights_can_communicate_v2_core import govee_catalog
     except ModuleNotFoundError:
-        here = Path(__file__).resolve().parent
-        archive, package = "lights-can-communicate-v2.pyz", "lights_can_communicate_v2_core"
-        for path, present in ((here / archive, (here / archive).is_file()),
-                              (here, (here / package).is_dir()),
-                              (here.parent, (here.parent / package).is_dir())):
-            if present and str(path) not in sys.path:
-                sys.path.append(str(path))
+        add_core_to_path()
         from lights_can_communicate_v2_core import govee_catalog
     return govee_catalog
 

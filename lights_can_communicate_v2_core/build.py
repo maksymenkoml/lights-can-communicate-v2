@@ -10,6 +10,7 @@ from . import __version__
 
 RUNTIME_MODULES = (
     "live_adapter",
+    "core_path",
     "desk_layout",
     "rooms",
     "room_groups",

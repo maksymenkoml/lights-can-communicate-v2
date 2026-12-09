@@ -8,14 +8,11 @@ and are handled by role elsewhere; a Hue light enrolled later is planned here
 driven, so a rejoin finds the same light and its scenes.
 """
 
-import sys
 from pathlib import Path
 
+from core_path import add_core_to_path
 from govee_models import target_capabilities
 
-# The core archive, which the release mounts read-only next to the gateway modules.
-ARCHIVE = "lights-can-communicate-v2.pyz"
-PACKAGE = "lights_can_communicate_v2_core"
 REGISTRY_FILE = "lights.json"
 # Without a registry the gateway keeps the migrated lamps.
 LEGACY = (
@@ -29,20 +26,8 @@ MIGRATED_HUE_SLOTS = {"3": "hue-monitor", "4": "play-left", "5": "play-center",
                       "6": "play-right"}
 
 
-def _core_path():
-    # The release mounts the archive next to this module. The development
-    # Compose file mounts the package there, and a source checkout has it one
-    # level up.
-    here = Path(__file__).resolve().parent
-    for path, present in ((here / ARCHIVE, (here / ARCHIVE).is_file()),
-                          (here, (here / PACKAGE).is_dir()),
-                          (here.parent, (here.parent / PACKAGE).is_dir())):
-        if present and str(path) not in sys.path:
-            sys.path.append(str(path))
-
-
 def _registry_class():
-    _core_path()
+    add_core_to_path()
     from lights_can_communicate_v2_core.light_registry import LightRegistry
 
     return LightRegistry
@@ -96,7 +81,7 @@ def hue_plan(data):
     """
     if data is None:
         return []
-    _core_path()
+    add_core_to_path()
     from lights_can_communicate_v2_core.discovery import known_zones
 
     lights = []

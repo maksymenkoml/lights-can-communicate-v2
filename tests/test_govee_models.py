@@ -73,7 +73,7 @@ class WhiteRangeTests(unittest.TestCase):
 
     def test_every_dictionary_model_gets_a_usable_range_inside_the_limits(self):
         catalog = govee_models._catalog()
-        self.assertGreater(len(catalog._MODELS), 100)
+        self.assertGreater(len(catalog._MODELS), 50)
         for model in catalog._MODELS:
             with self.subTest(model=model):
                 low, high = white_range({"light": "a", "model": model})

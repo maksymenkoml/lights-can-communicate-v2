@@ -18,6 +18,7 @@ GATEWAY_MODULES = (
     "hue_resource_compat",
     "hue_names",
     "lamp_names",
+    "core_path",
     "desk_layout",
     "rooms",
     "room_groups",

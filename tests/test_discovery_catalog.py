@@ -226,6 +226,16 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(item["selectable"])
         self.assertIsNone(self.catalog.govee_enrollment(item["id"]))
 
+    def test_a_govee_plug_is_not_listed_or_enrollable(self):
+        for sku in ("H5080", " h5080 "):
+            with self.subTest(sku=sku):
+                catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
+                catalog.observe_govee({"device": MAC, "sku": sku}, "192.168.1.10")
+                self.assertEqual(catalog.snapshot()["devices"], [])
+                for identifier in catalog._entries:
+                    self.assertIsNone(catalog.govee_enrollment(identifier))
+                self.assertTrue(catalog._entries)  # observed, yet never offered
+
     def test_hue_plugs_are_not_listed_or_enrollable(self):
         for reported in ({"archetype": "plug", "product_archetype": "plug", "color": False},
                          # The owner says which lamp is plugged in; it is still a plug.
