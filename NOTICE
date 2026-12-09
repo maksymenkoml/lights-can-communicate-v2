@@ -34,7 +34,8 @@ contains the following software, each under its own license:
   BlueOak-1.0.0 and Apache-2.0 licenses, as listed in
   homekit/package-lock.json.
 - Node.js (https://nodejs.org), MIT License and the licenses of its bundled
-  components.
+  components. The image carries the full text as
+  /usr/share/doc/lights-can-communicate-v2/node-LICENSE.
 
 Trademarks
 ----------

@@ -15,6 +15,9 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY homebridge/package.json /opt/homekit/plugins/homebridge-lights-can-communicate-v2/
 COPY homebridge/index.js /opt/homekit/plugins/homebridge-lights-can-communicate-v2/
 COPY homebridge/lib/ /opt/homekit/plugins/homebridge-lights-can-communicate-v2/lib/
+# The Node image carries no license text for the node binary: fetch the LICENSE of
+# the exact release tag (the same version on every platform of the pinned image).
+RUN node -e 'fetch(`https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`).then(async (r) => { const t = await r.text(); if (!r.ok || !t.startsWith("Node.js is licensed for use as follows")) throw new Error(`Node.js LICENSE ${r.status}`); require("fs").writeFileSync("/node-LICENSE", t); })'
 
 FROM ${NODE} AS node
 
@@ -30,13 +33,14 @@ COPY --from=build /release/gateway/ /probe/
 COPY --from=build /release/lights-can-communicate-v2.pyz /probe/lights-can-communicate-v2.pyz
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=homekit /opt/homekit/ /opt/homekit/
-# The project license and the third-party notice travel with the image.
+# The project license, the third-party notice and the Node.js license travel with
+# the image.
 COPY LICENSE NOTICE /usr/share/doc/lights-can-communicate-v2/
+COPY --from=homekit /node-LICENSE /usr/share/doc/lights-can-communicate-v2/node-LICENSE
 WORKDIR /data
 VOLUME /data
 STOPSIGNAL SIGTERM
 LABEL org.opencontainers.image.source="https://github.com/maksymenkoml/lights-can-communicate-v2" \
-      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.description="Lights Can Communicate v2 core: virtual Hue bridge, Govee adapter and Light Studio, HomeKit bridge"
 ENTRYPOINT ["python3", "-I", "-B", "/probe/lights-can-communicate-v2.pyz", "container"]
 CMD []
