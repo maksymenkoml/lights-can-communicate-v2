@@ -280,10 +280,15 @@ class StudioLightChangeTests(unittest.TestCase):
             thread = threading.Thread(target=lambda: result.append(
                 self.request("/api/lights/enroll", {"id": NEW})))
             thread.start()
-            self.wait_until(lambda: self.calls)
+            self.assertTrue(self.reached.wait(5))
 
+        # The change waits in the adapter until the owner's Stop has answered, so the
+        # worker cannot reach its resume before the owner's handler is done.
+        self.gate = threading.Event()
+        self.addCleanup(self.gate.set)
         self.box.on_stop = worker_stops_first
         self.assertEqual(self.request("/api/sync-box/sync", {"active": False})[0], 200)
+        self.gate.set()
         self.wait_until(lambda: result)
         self.assertEqual(result[0][0], 200)
         self.wait_until(lambda: not self.light_changes()["sync_paused"])
