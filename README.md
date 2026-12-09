@@ -109,6 +109,32 @@ Homebridge** and the backup file. Then remove the plugin from Homebridge. The
 built-in bridge starts a minute after the plugin stops, with the same identity, so
 Apple Home needs no new setup.
 
+## What leaves your LAN
+
+Nothing while the core runs. It needs no account and no cloud service, and it sends
+no telemetry. The only internet traffic is the image download when you install or
+update: Container Manager or Docker pulls it from `ghcr.io`.
+
+The core is built on diyHue. diyHue has an online discovery service, remote access
+and update checks; the core switches all of them off, so the Hue app's **Check for
+updates** never reaches the internet either.
+
+On the home network the core talks only to private addresses:
+
+| With | How |
+| --- | --- |
+| Govee lamps | The Govee LAN API: UDP 4001 to search, 4002 for answers, 4003 for commands |
+| Your Hue Bridge | HTTPS, and Entertainment streaming on UDP 2100 |
+| The Sync Box | HTTPS, to start and stop Sync |
+| The Hue app and the Sync Box | They connect to the virtual Hue bridge: HTTP 80, HTTPS 443 and Entertainment on UDP 2100. They find it through SSDP and mDNS |
+| Apple Home | HomeKit on TCP 51826. Apple Home finds it through mDNS |
+| Light Studio | HTTP 19881, from a browser on your network |
+
+The Hue app and the Home app keep their own cloud features. That traffic goes between
+your phone and Philips or Apple, not through the core.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
 ## Troubleshooting
 
 | Problem | What to do |

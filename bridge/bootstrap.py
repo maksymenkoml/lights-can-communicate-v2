@@ -610,6 +610,27 @@ def hold_probe_capability_versions():
 updateManager.startupCheck = hold_probe_capability_versions
 
 
+def keep_bundled_runtime():
+    """The image pins diyHue and the declared bridge version. The bridge never asks
+    Philips or GitHub for updates and never installs one: not from the daily scheduler
+    and not when the Hue app checks for or installs a bridge update."""
+
+
+for name in ("versionCheck", "githubCheck", "githubInstall"):
+    setattr(updateManager, name, keep_bundled_runtime)
+    # restful imports these names, so its own bindings are replaced too.
+    setattr(restful, name, keep_bundled_runtime)
+
+# An earlier start may have found a diyHue update; the Hue app must not offer it.
+software_update = settings.get("swupdate2")
+if software_update is not None:
+    software_update.update(checkforupdate=False, install=False, state="noupdates")
+    if isinstance(software_update.get("bridge"), dict):
+        software_update["bridge"]["state"] = "noupdates"
+    if isinstance(software_update.get("autoinstall"), dict):
+        software_update["autoinstall"]["on"] = False
+
+
 def reject_physical_output(*args, **kwargs):
     raise RuntimeError("Physical output is disabled in the compatibility probe")
 
