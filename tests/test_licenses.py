@@ -1,14 +1,14 @@
 """The license files the repository and the container image carry."""
 
 import hashlib
-import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC_DIR = "/usr/share/doc/lights-can-communicate-v2/"
 # The reviewed LICENSE file of each Node.js release the image has pinned. A new pin
-# needs its release's LICENSE in third_party/node/ and its digest here.
+# needs its release in third_party/node/VERSION, its LICENSE next to it and its
+# digest here.
 NODE_LICENSE_SHA256 = {
     "24.22.3": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
 }
@@ -28,10 +28,10 @@ class LicenseFilesTest(unittest.TestCase):
 
     def test_the_vendored_node_license_matches_the_pinned_node_release(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        pinned = re.search(r"^ARG NODE_VERSION=(\d+\.\d+\.\d+)$", dockerfile, re.M)
-        self.assertIsNotNone(pinned)
-        version = pinned.group(1)
-        self.assertIn('RUN test "$(node --version)" = "v${NODE_VERSION}"', dockerfile)
+        version = (ROOT / "third_party/node/VERSION").read_text().strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertIn("COPY third_party/node/VERSION /tmp/node-version\n", dockerfile)
+        self.assertIn('RUN test "$(node --version)" = "v$(cat /tmp/node-version)"', dockerfile)
         self.assertIn(version, NODE_LICENSE_SHA256)
         data = (ROOT / "third_party/node/LICENSE").read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(), NODE_LICENSE_SHA256[version])

@@ -5,15 +5,15 @@ ARG BASE=diyhue/core@sha256:392c1c39a5b46168d1d6d8582abd266586bdd45d61fb3459fa95
 # Node.js for the built-in HomeKit bridge (Homebridge running only this plugin).
 # See docs/design/2026-11-29-built-in-homekit-bridge.md.
 ARG NODE=node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
-# The Node.js release in the NODE image. The build stops when they differ, so a new
-# pin also updates this version and third_party/node/LICENSE (see tests/test_licenses.py).
-ARG NODE_VERSION=24.22.3
 
 # Homebridge and its dependencies are plain JavaScript: installed once on the build
 # platform from the pinned lockfile, without install scripts.
 FROM --platform=$BUILDPLATFORM ${NODE} AS homekit
-ARG NODE_VERSION
-RUN test "$(node --version)" = "v${NODE_VERSION}"
+# third_party/node/ holds the release and the LICENSE that the image ships for node.
+# The build stops when the NODE image carries another release, so a new pin also
+# updates both files (see tests/test_licenses.py).
+COPY third_party/node/VERSION /tmp/node-version
+RUN test "$(node --version)" = "v$(cat /tmp/node-version)"
 WORKDIR /opt/homekit
 COPY homekit/package.json homekit/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
