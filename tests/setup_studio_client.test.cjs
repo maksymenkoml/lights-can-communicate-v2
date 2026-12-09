@@ -194,6 +194,8 @@ function canonical(layout){
  return result;
 }
 const discovered=(overrides={})=>({id:'device-'+'a'.repeat(32),provider:'govee',name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,supported:true,online:true,selectable:true,ambiguous:false,layout_id:null,height_cm:136,width_cm:null,...overrides});
+// The light change server: it takes every enrollment and removal (a placed lamp connects at once).
+const acceptLight=()=>({status:200,body:{accepted:true,restarting:true}});
 const liveOk=(overrides={})=>({version:1,connected:true,mode:'sync',sync:{state:'active',reason:'frames_received',blockers:[]},lamps:{},...overrides});
 const lit=(colors,extra={})=>({online:true,on:true,brightness:80,colors,source:'sync-output',stale:false,included:true,...extra});
 const json=(app,source)=>JSON.parse(app.run('JSON.stringify('+source+')'));
@@ -679,7 +681,7 @@ test('valid saved positions far from the desk load unchanged and widen the room'
 });
 
 test('placing a found lamp adds a configuration-only device row with its canonical fields',async()=>{
- const app=await harness({live:liveOk({lamps:{'govee-left':lit([[255,0,0]])}})});
+ const app=await harness({live:liveOk({lamps:{'govee-left':lit([[255,0,0]])}}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
  await app.click(app.$('#list-toggle'));
  await app.click(app.$('#lamp-panel').querySelector('[data-place]'));
  assert.equal(app.$('#lamp-panel').hidden,true);assert.ok(app.$('#app').classList.contains('placing'));
@@ -693,7 +695,7 @@ test('placing a found lamp adds a configuration-only device row with its canonic
  const placed=app.lamp(discovered().id);
  assert.equal(placed.querySelector('[data-sync-power]').getAttribute('opacity'),'0','not connected rows stay neutral');
  await app.click(app.$('#list-toggle'));
- assert.ok(app.$('#lamp-panel').querySelector('[data-list-lamp="'+discovered().id+'"] [data-connect]'),'a lamp that is not connected offers Connect');
+ assert.match(app.$('#lamp-panel').querySelector('[data-list-lamp="'+discovered().id+'"]').textContent,/Connecting…/,'the lamp connects at once');
  assert.equal(app.$('#lamp-panel').querySelector('[data-place]'),null);
 });
 
@@ -730,7 +732,7 @@ test('a layout type the page does not know loads as Other and draws a placeholde
 
 test('a found lamp without a type asks for one before it is placed',async()=>{
  const lamp=discovered({id:'device-'+'7'.repeat(32),name:'Corner uplighter',model:'H60B9',shape:null,zones:1,height_cm:null});
- const app=await harness({discovery:{connected:true,devices:[lamp],providers:{}}});
+ const app=await harness({discovery:{connected:true,devices:[lamp],providers:{}},lights:acceptLight});
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  await app.click(panel.querySelector('[data-place="'+lamp.id+'"]'));
@@ -861,7 +863,7 @@ test('found lights that cannot be added are greyed with the reason; a light with
 
 test('a table lamp stands on the desk by default, keeps its shape and draws a shade',async()=>{
  const table=discovered({model:'H6022',shape:'table',zones:1,height_cm:26,width_cm:16,name:'Bedroom Lamp'});
- const app=await harness({discovery:{connected:true,devices:[table],providers:{govee:'ready',hue:'ready'}}});
+ const app=await harness({discovery:{connected:true,devices:[table],providers:{govee:'ready',hue:'ready'}},lights:acceptLight});
  await app.click(app.$('#list-toggle'));
  const found=app.$('#lamp-panel').querySelector('[data-place]');
  assert.ok(found,'a table lamp can be placed');
@@ -882,25 +884,37 @@ test('a table lamp stands on the desk by default, keeps its shape and draws a sh
  assert.equal(json(app,"sampleHeight(lamps.find(l=>l.id==='"+table.id+"'))"),17,'Sync samples its shade');
 });
 test('removing asks inline, keeps the place, and Found returns the lamp',async()=>{
- const app=await harness();
+ // A migrated lamp leaves the core when it is removed and joins it again when it returns.
+ const calls=[],device='device-'+'b'.repeat(32);
+ let lights=['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'].map(id=>enrolledRow(id,{migrated:true}));
+ const found=discovered({id:device,name:'Hue Play',provider:'hue',layout_id:'play-center'});
+ const app=await harness({live:()=>liveOk({lights}),discovery:{connected:true,devices:[found],providers:{govee:'ready',hue:'ready'}},
+  lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true,...(url.endsWith('enroll')?{id:'play-center'}:{})}}}});
+ await app.advance(1500);
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  await app.click(panel.querySelector('[data-remove="play-center"]'));
  assert.match(panel.querySelector('.lp-row.confirm').textContent,/Remove Hue Play Center\?/);
  await app.click(panel.querySelector('[data-remove-cancel]'));
- assert.equal(panel.querySelector('.lp-row.confirm'),null);await app.advance(300);assert.equal(app.posts.length,0);
+ assert.equal(panel.querySelector('.lp-row.confirm'),null);await app.advance(300);assert.equal(app.posts.length,0);assert.deepEqual(calls,[]);
  await app.click(panel.querySelector('[data-remove="play-center"]'));
  await app.click(panel.querySelector('[data-remove-ok="play-center"]'));
- await app.advance(300);
+ assert.deepEqual(calls,[['/api/lights/remove',{id:'play-center'}]]);
+ lights=lights.filter(r=>r.id!=='play-center');await app.advance(1500);
  assert.deepEqual(app.posts.at(-1).body.devices[4],{id:'play-center',scale:50,sceneScale:50,positionCm:{x:100,height:40,depth:20},orientation:'horizontal',enabled:false});
  assert.equal(app.lamp('play-center'),null);assert.equal(app.$('#count').textContent,'5');
+ assert.equal(app.$('#toast').textContent,'Removed Hue Play Center');
  await app.click(app.$('#list-toggle'));
  await app.click(app.$('#lamp-panel').querySelector('[data-restore="play-center"]'));
- await app.advance(300);
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:device,room:'room-00000001'}],'it returns through the found device');
+ lights=[...lights,enrolledRow('play-center',{migrated:true})];await app.advance(1500);
  assert.equal(app.posts.at(-1).body.devices[4].enabled,undefined);assert.ok(app.lamp('play-center'));
+ assert.equal(app.run('lamps.find(l=>l.id==="play-center").unbound'),false);
+ assert.equal(app.$('#toast').textContent,'Added Hue Play Center');
 });
 
-test('removing a placed found lamp deletes its row so the slot is free again',async()=>{
+test('removing a placed found lamp that is not connected deletes its row so the slot is free again',async()=>{
+ // The core does not list it: nothing is disconnected (the harness refuses any light change).
  const remote=saved();remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
  const app=await harness({layout:remote,discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}}});
  await app.click(app.$('#list-toggle'));
@@ -909,6 +923,7 @@ test('removing a placed found lamp deletes its row so the slot is free again',as
  await app.click(panel.querySelector('[data-remove-ok="'+discovered().id+'"]'));
  await app.advance(300);
  assert.equal(app.posts.at(-1).body.devices.length,6,'the optional row is gone');
+ assert.match(app.$('#toast').textContent,/Third <lamp> removed/);
  assert.equal(app.lamp(discovered().id),null);
  await app.click(app.$('#list-toggle'));
  assert.ok(app.$('#lamp-panel').querySelector('[data-place="'+discovered().id+'"]'),'the lamp is back in Found');
@@ -928,7 +943,8 @@ test('the lamp card closes from its corner button',async()=>{
 });
 
 test('the lamp card removes with a confirmation and sets Own light during Sync',async()=>{
- const app=await harness({layout:flat()});
+ const calls=[];let lights=['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'].map(id=>({id,provider:'hue',migrated:true}));
+ const app=await harness({layout:flat(),live:()=>liveOk({lights}),lights:(url,body)=>{calls.push([url,body]);return acceptLight()}});
  app.dispatch(app.lamp('play-right').querySelector('.hit'),'pointerdown',{clientX:599,clientY:608});app.dispatch(app.stage,'pointerup');await app.settle();
  assert.equal(app.run('selected'),'play-right');
  const more=app.stage.querySelector('[data-chip-action="more"]');assert.ok(more);
@@ -947,6 +963,8 @@ test('the lamp card removes with a confirmation and sets Own light during Sync',
  await app.click(app.$('#object-menu').querySelector('[data-menu="remove"]'));
  assert.match(app.$('#object-menu').querySelector('.confirm').textContent,/Remove Hue Play Right\?/);
  await app.click(app.$('#object-menu').querySelector('[data-menu="remove-ok"]'));await app.advance(300);
+ assert.deepEqual(calls,[['/api/lights/remove',{id:'play-right'}]],'a connected lamp is disconnected');
+ lights=lights.filter(r=>r.id!=='play-right');await app.advance(1500);
  assert.equal(app.posts.at(-1).body.devices[5].enabled,false);
 });
 
@@ -1383,7 +1401,7 @@ test('a test stops when Sync starts',async()=>{
 test('the correction without Sync is the lamp\'s own value, never the Sync one',async()=>{
  const remote=saved();remote.devices.find(r=>r.id==='play-left').scale=70;
  for(const r of remote.devices)delete r.sceneScale;
- const app=await harness({layout:remote,syncBox:fakeBox(BOX).api});
+ const app=await harness({layout:remote,syncBox:fakeBox(BOX).api,lights:acceptLight});
  const lamp=id=>json(app,'lamps.find(l=>l.id==="'+id+'")');
  assert.equal(lamp('play-left').sceneScale,70,'a row without it starts from a copy of the Sync correction');
  await startSync(app);
@@ -2406,103 +2424,190 @@ async function placeFound(app){
  app.dispatch(app.stage,'pointerdown',{clientX:500+100*3.3,clientY:600});await app.settle();
  await app.advance(40);
 }
-test('placing a found lamp asks to connect it; Not now leaves it in the layout only',async()=>{
- const calls=[];
- const app=await harness({lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true}}}});
- await placeFound(app);
- const menu=app.$('#object-menu');
- assert.equal(menu.hidden,false,'the prompt opens beside the new lamp');
- assert.match(menu.textContent,/Connect Third <lamp>\?/);
- // The prompt says what connecting gives; a Govee lamp also reaches Apple Home through the bridge.
- assert.deepEqual([...menu.querySelectorAll('.card-gains li')].map(li=>li.textContent),['Follows your Light Studio scenes','Takes color from the screen during Sync','Appears in Apple Home']);
- assert.match(menu.textContent,/Until then it is only drawn in the room\./);
- assert.doesNotMatch(app.$('#toast')?.textContent||'',/Added to layout/,'no toast with the prompt');
- await app.click(menu.querySelector('[data-menu="connect-later"]'));
- assert.equal(calls.length,0);
- assert.equal(app.run('lamps.find(l=>l.id==="'+discovered().id+'").unbound'),true,'still not connected');
- await app.advance(300);
- assert.equal(app.$('#object-menu').hidden,true);
- assert.equal(app.posts.at(-1).body.devices.at(-1).id,discovered().id,'the row is saved');
-});
-
-test('a found Hue lamp is in Apple Home through Hue, so its prompt does not promise it',async()=>{
- const app=await harness({discovery:{connected:true,devices:[discovered({provider:'hue',name:'Hue Go',model:'LLC020',shape:'bulb',zones:1})],providers:{hue:'ready'}}});
- await placeFound(app);
- const items=[...app.$('#object-menu').querySelectorAll('.card-gains li')].map(li=>li.textContent);
- assert.deepEqual(items,['Follows your Light Studio scenes','Takes color from the screen during Sync']);
-});
-
-test('Connect enrolls the lamp; it is Connected once the core lists it',async()=>{
+const acceptLights=calls=>(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true}}};
+const chipText=app=>app.stage.querySelector('.obj-chip')?.textContent||'';
+const rowText=(app,id)=>app.$('#lamp-panel').querySelector('[data-list-lamp="'+id+'"]').textContent;
+// A device row the core lists, in the saved layout.
+function withThird(){const remote=saved();remote.devices.push({id:discovered().id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});return remote}
+async function openLampMenu(app,id){
+ app.run('select("'+id+'")');await app.settle();
+ await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
+ return app.$('#object-menu');
+}
+test('placing a found lamp connects it at once and says Added',async()=>{
  const id=discovered().id,calls=[];let lights=[];
- const app=await harness({live:()=>liveOk({lights}),lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true}}}});
+ const app=await harness({live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await app.advance(100);const steps=app.run('past.length');
  await placeFound(app);
- await app.click(app.$('#object-menu [data-menu="connect-now"]'));await app.advance(40);
+ assert.equal(app.$('#object-menu').hidden,true,'no card opens beside the new lamp');
  assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]]);
- assert.match(app.$('#object-menu').textContent,/Connecting…/);
- const sw=app.$('#object-menu [data-menu="connected"]');assert.ok(sw.disabled,'no second request while connecting');
+ assert.match(chipText(app),/Connecting…/);
  await app.click(app.$('#list-toggle'));
- assert.match(app.$('#lamp-panel').querySelector('[data-list-lamp="'+id+'"]').textContent,/Connecting…/);
+ assert.match(rowText(app,id),/Connecting…/);
+ assert.equal(app.$('#lamp-panel').querySelector('[data-connect]'),null,'no Connect button');
  lights=[enrolledRow(id)];await app.advance(1500);
  assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
  assert.equal(app.run('linking.size'),0);
- assert.match(app.$('#toast').textContent,/Connected Third <lamp>/);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ assert.equal(app.run('past.length'),steps+1,'the placement is one undo step');
+ assert.equal(app.posts.at(-1).body.devices.at(-1).id,id,'the row is saved');
 });
 
-test('Connected off asks inline, then removes the lamp from the core',async()=>{
- const id=discovered().id,calls=[],remote=saved();let lights=[enrolledRow(id)];
- remote.devices.push({id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});
- const app=await harness({layout:remote,live:()=>liveOk({lights}),lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true}}}});
- await app.advance(1500);
- app.run('select("'+id+'")');await app.settle();
- await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
- const menu=app.$('#object-menu');
- assert.equal(menu.querySelector('[data-menu="connected"]').getAttribute('aria-checked'),'true');
- await app.click(menu.querySelector('[data-menu="connected"]'));
- assert.match(menu.querySelector('.confirm').textContent,/Disconnect Third <lamp>\?/);
- await app.click(menu.querySelector('[data-menu="disconnect-cancel"]'));
- assert.equal(calls.length,0);assert.equal(menu.querySelector('.confirm'),null);
- await app.click(menu.querySelector('[data-menu="connected"]'));
- await app.click(menu.querySelector('[data-menu="disconnect-ok"]'));
- assert.deepEqual(calls,[['/api/lights/remove',{id}]]);
- lights=[];await app.advance(1500);
- assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),true,'not connected again');
- assert.match(app.$('#toast').textContent,/Disconnected Third <lamp>/);
-});
-
-test('a refused or failed connect says why and can be tried again',async()=>{
- let answer={status:409,body:{accepted:false,reason:'sync_active'}};
- const app=await harness({lights:()=>answer});
- await placeFound(app);
- await app.click(app.$('#object-menu [data-menu="connect-now"]'));await app.advance(40);
- assert.match(app.$('#toast').textContent,/Stop Sync to connect or disconnect a lamp/);
+test('a refused placement leaves the room and says why',async()=>{
+ const id=discovered().id;let release,answer={status:409,body:{accepted:false,reason:'area_full'}};
+ const app=await harness({live:()=>liveOk({lights:[]}),lights:()=>new Promise(done=>{release=()=>done(answer)})});
+ await app.advance(100);const steps=app.run('past.length');
+ await placeFound(app);await app.advance(300);
+ assert.equal(app.posts.at(-1).body.devices.at(-1).id,id,'drawn and saved while it connects');
+ release();await app.advance(400);
+ assert.equal(app.lamp(id),null);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row leaves the saved layout');
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.equal(app.run('past.length'),steps,'no undo step');
  assert.equal(app.run('linking.size'),0);
- answer={status:409,body:{accepted:false,reason:'channels_shared'}};
- await app.click(app.$('#object-menu [data-menu="connected"]'));await app.advance(40);
- assert.match(app.$('#toast').textContent,/same channels as another lamp/);
- answer={status:503,body:{accepted:false}};
- await app.click(app.$('#object-menu [data-menu="connected"]'));
- assert.match(app.$('#toast').textContent,/Connect failed: the adapter is not responding/);
+ await app.click(app.$('#list-toggle'));
+ assert.ok(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'),'Found offers it again');
+ // Every refusal and failure says why in words.
+ for(const [next,words] of [[{status:409,body:{accepted:false,reason:'channels_shared'}},'Hue gives this lamp the same channels as another lamp'],
+  [{status:409,body:{accepted:false,reason:'sync_active'}},'stop Sync to connect or disconnect a lamp'],
+  [{status:409,body:{accepted:false,reason:'odd'}},'the adapter refused it'],
+  [{status:503,body:{accepted:false}},'the adapter is not responding']]){
+  answer=next;await app.click(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'));
+  app.dispatch(app.stage,'pointerdown',{clientX:500+100*3.3,clientY:600});await app.settle();
+  release();await app.advance(300);
+  assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · '+words);
+  assert.equal(app.lamp(id),null);
+  await app.click(app.$('#list-toggle'));
+ }
 });
 
-test('a connect the core never confirms gives up and says so',async()=>{
+test('a placement the core never confirms gives up and leaves the room',async()=>{
+ const id=discovered().id;
  const app=await harness({live:()=>liveOk({lights:[]}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
  await placeFound(app);
- await app.click(app.$('#object-menu [data-menu="connect-now"]'));
  await app.advance(95000);
  assert.equal(app.run('linking.size'),0);
- assert.match(app.$('#toast').textContent,/Connecting Third <lamp> did not finish/);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the lamps did not restart in time');
 });
 
-test('the connect deadline holds while live status is unavailable',async()=>{
- let fail=false;
- const app=await harness({live:()=>fail?new Error('offline'):liveOk({lights:[]}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
+test('the deadline starts when the server answers and holds while live status is unavailable',async()=>{
+ const id=discovered().id;let release,fail=false;
+ const app=await harness({live:()=>fail?new Error('offline'):liveOk({lights:[]}),lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
  await placeFound(app);
- await app.click(app.$('#object-menu [data-menu="connect-now"]'));
- fail=true;await app.advance(95000);
+ // The server may take long to pause Sync and send the change.
+ await app.advance(100000);
+ assert.equal(app.run('linking.size'),1,'still waiting for the server');
+ assert.ok(app.lamp(id));
+ release();fail=true;await app.advance(85000);
+ assert.equal(app.run('linking.size'),1,'90 s from the answer');
+ await app.advance(10000);
  assert.equal(app.run('linking.size'),0);
- assert.match(app.$('#toast').textContent,/Connecting Third <lamp> did not finish/);
+ assert.equal(app.lamp(id),null);
+ assert.match(app.$('#toast').textContent,/^Third <lamp> could not be added · /);
 });
 
+test('the label says Pausing Sync while the server pauses it',async()=>{
+ const id=discovered().id;let release,live=liveOk({lights:[]});
+ const app=await harness({live:()=>live,lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
+ await placeFound(app);
+ assert.match(chipText(app),/Pausing Sync…/,'Sync ran when the change was sent');
+ await app.click(app.$('#list-toggle'));
+ assert.match(rowText(app,id),/Pausing Sync…/);
+ release();await app.advance(100);
+ assert.match(rowText(app,id),/Connecting…/,'the server answered');
+ // Without Sync at the send, the server's pause shows the same words.
+ live=liveOk({mode:'idle',lights:[enrolledRow(id)]});await app.advance(1500);
+ assert.equal(app.run('linking.size'),0);
+ const other=discovered({id:'device-'+'e'.repeat(32),name:'Fourth'});
+ app.run('placeDevice('+JSON.stringify({...other,form:'lamp'})+',{x:-150,h:0})');await app.advance(40);
+ assert.doesNotMatch(rowText(app,other.id),/Pausing Sync…/);
+ assert.match(rowText(app,other.id),/Connecting…/);
+ live=liveOk({mode:'idle',lights:[enrolledRow(id)],light_changes:{sync_paused:true,sync_resume_failed:false}});await app.advance(100);
+ assert.match(rowText(app,other.id),/Pausing Sync…/);
+ release();await app.advance(100);
+ assert.match(rowText(app,other.id),/Connecting…/);
+});
+
+test('a failed Sync resume is said once',async()=>{
+ let failed=false;
+ const app=await harness({live:()=>liveOk({light_changes:{sync_paused:false,sync_resume_failed:failed}})});
+ await app.advance(200);
+ assert.doesNotMatch(app.$('#toast')?.textContent||'',/Sync did not start again/);
+ failed=true;await app.advance(60);
+ assert.equal(app.$('#toast').textContent,'Sync did not start again · start it in Sync Box');
+ app.run('tell("Other")');await app.advance(300);
+ assert.equal(app.$('#toast').textContent,'Other','said once across polls');
+ failed=false;await app.advance(100);failed=true;await app.advance(100);
+ assert.equal(app.$('#toast').textContent,'Sync did not start again · start it in Sync Box','a new failure is said again');
+});
+
+test('the lamp card has no Connected switch and no Connect prompt',async()=>{
+ const id=discovered().id;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[enrolledRow(id)]})});
+ await app.advance(1500);
+ const menu=await openLampMenu(app,id);
+ assert.equal(menu.hidden,false);
+ assert.equal(menu.querySelector('[data-menu="connected"]'),null);
+ assert.equal(menu.querySelector('[data-menu="connect-now"]'),null);
+ assert.doesNotMatch(menu.textContent,/Connected|Connect /);
+});
+
+test('removing a connected lamp disconnects it first',async()=>{
+ const id=discovered().id,calls=[];let lights=[enrolledRow(id)];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await app.advance(1500);const steps=app.run('past.length');
+ const menu=await openLampMenu(app,id);
+ await app.click(menu.querySelector('[data-menu="remove"]'));
+ await app.click(menu.querySelector('[data-menu="remove-ok"]'));await app.advance(40);
+ assert.deepEqual(calls,[['/api/lights/remove',{id}]]);
+ assert.ok(app.lamp(id),'drawn until the core lets it go');
+ assert.match(chipText(app),/Disconnecting…/);
+ await app.click(app.$('#list-toggle'));
+ assert.match(rowText(app,id),/Disconnecting…/);
+ lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null);
+ assert.equal(app.$('#toast').textContent,'Removed Third <lamp>');
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'the row is gone');
+ assert.equal(app.run('past.length'),steps+1,'one undo step');
+});
+
+test('a refused removal keeps the lamp',async()=>{
+ const id=discovered().id;let answer={status:409,body:{accepted:false,reason:'unavailable'}};
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>answer});
+ await app.advance(1500);const steps=app.run('past.length');
+ const menu=await openLampMenu(app,id);
+ await app.click(menu.querySelector('[data-menu="remove"]'));
+ await app.click(menu.querySelector('[data-menu="remove-ok"]'));await app.advance(40);
+ assert.ok(app.lamp(id));
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the lamp does not respond');
+ assert.equal(app.run('past.length'),steps,'the undo step is taken back');
+ // From the Lamps panel, a failed request says so as well.
+ answer={status:503,body:{accepted:false}};
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));await app.advance(40);
+ assert.ok(app.lamp(id));
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the adapter is not responding');
+});
+
+test('a removal the core never confirms keeps the lamp and says so',async()=>{
+ const id=discovered().id;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
+ await app.advance(1500);const steps=app.run('past.length');
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));
+ await app.click(panel.querySelector('[data-remove-ok="'+id+'"]'));
+ await app.advance(95000);
+ assert.equal(app.run('linking.size'),0);
+ assert.ok(app.lamp(id));
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the lamps did not restart in time');
+ assert.equal(app.run('past.length'),steps);
+});
 // -------------------------------------------------------- any set of lamps --
 function screenLayout(keep){
  const layout=canonical(saved());
@@ -2558,42 +2663,51 @@ test('the screen keeps the place of a moved monitor strip after the strip row go
  assert.deepEqual(json(app,'pack().screen.positionCm'),{x:120,height:110,depth:15});
 });
 
-test('a migrated lamp disconnects with a HomeKit note and reconnects through its found device',async()=>{
- const calls=[],device='device-'+'b'.repeat(32);
+test('removing a migrated lamp says HomeKit keeps it, then disconnects it and keeps its row',async()=>{
+ const calls=[];
  let lights=['govee-left','govee-right','hue-monitor','play-left','play-center','play-right'].map(id=>enrolledRow(id,{migrated:true}));
- const found=discovered({id:device,name:'Hue Play',provider:'hue',layout_id:'play-center'});
- const app=await harness({live:()=>liveOk({lights}),discovery:{connected:true,devices:[found],providers:{govee:'ready',hue:'ready'}},
-  lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true,...(url.endsWith('enroll')?{id:'play-center'}:{})}}}});
+ const app=await harness({live:()=>liveOk({lights}),lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true,restarting:true}}}});
  await app.advance(1500);
- app.run('select("play-center")');await app.settle();
- await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
- const menu=app.$('#object-menu');
- await app.click(menu.querySelector('[data-menu="connected"]'));
- assert.match(menu.querySelector('.confirm').textContent,/Disconnect Hue Play Center\?HomeKit will show it as not responding/);
- await app.click(menu.querySelector('[data-menu="disconnect-ok"]'));
+ const menu=await openLampMenu(app,'play-center');
+ await app.click(menu.querySelector('[data-menu="remove"]'));
+ assert.match(menu.querySelector('.confirm').textContent,/Remove Hue Play Center\?HomeKit will show it as not responding/);
+ await app.click(menu.querySelector('[data-menu="remove-ok"]'));
  assert.deepEqual(calls,[['/api/lights/remove',{id:'play-center'}]]);
  lights=lights.filter(r=>r.id!=='play-center');await app.advance(1500);
- assert.equal(app.lamp('play-center')!==null,true,'the row stays in the layout');
- assert.equal(app.run('lamps.find(l=>l.id==="play-center").unbound'),true);
- // Reconnecting enrolls the found device that discovery names after the row.
- await app.click(app.$('#list-toggle'));await app.advance(40);
- await app.click(app.$('#lamp-panel').querySelector('[data-connect="play-center"]'));await app.advance(40);
- assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:device,room:'room-00000001'}]);
- lights=[...lights,enrolledRow('play-center',{migrated:true})];await app.advance(1500);
- assert.equal(app.run('lamps.find(l=>l.id==="play-center").unbound'),false);
- assert.match(app.$('#toast').textContent,/Connected Hue Play Center/);
+ assert.equal(app.lamp('play-center'),null);
+ assert.deepEqual(json(app,'lamps.filter(l=>l.id==="play-center").map(l=>[l.enabled,l.unbound])'),[[false,true]],'the row stays, excluded');
+ await app.advance(300);
+ assert.equal(app.posts.at(-1).body.devices[4].enabled,false);
 });
 
-test('a disconnected migrated lamp that is not discovered cannot reconnect',async()=>{
- const calls=[];
+test('a removed migrated lamp that is not discovered cannot return connected',async()=>{
+ const calls=[],remote=saved();remote.devices[4].enabled=false;
  const lights=['govee-left','govee-right','hue-monitor','play-left','play-right'].map(id=>enrolledRow(id,{migrated:true}));
- const app=await harness({live:()=>liveOk({lights}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}},lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true}}}});
- await app.advance(1500);
- assert.equal(app.run('lamps.find(l=>l.id==="play-center").unbound'),true);
+ const app=await harness({layout:remote,live:()=>liveOk({lights}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}},lights:(url,body)=>{calls.push([url,body]);return {status:200,body:{accepted:true}}}});
+ await app.advance(1500);const steps=app.run('past.length');
  await app.click(app.$('#list-toggle'));await app.advance(40);
- await app.click(app.$('#lamp-panel').querySelector('[data-connect="play-center"]'));await app.advance(40);
+ await app.click(app.$('#lamp-panel').querySelector('[data-restore="play-center"]'));await app.advance(40);
  assert.deepEqual(calls,[]);
- assert.match(app.$('#toast').textContent,/The lamp does not respond/);
+ assert.equal(app.$('#toast').textContent,'Hue Play Center could not be added · the lamp does not respond');
+ assert.equal(app.lamp('play-center'),null,'it stays out of the room');
+ assert.equal(app.run('lamps.find(l=>l.id==="play-center").enabled'),false);
+ assert.equal(app.run('past.length'),steps,'no undo step');
+});
+
+test('linkLamp resolves once the core lists the change, or false when it is refused',async()=>{
+ const id=discovered().id;let lights=[],answer={status:200,body:{accepted:true,restarting:true}};
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:()=>answer});
+ await app.advance(1500);
+ app.run('globalThis.linked=[];linkLamp(lamps.find(l=>l.id==="'+id+'"),"connect").then(ok=>linked.push(ok))');await app.advance(100);
+ assert.deepEqual(json(app,'linked'),[],'not before the core lists it');
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.deepEqual(json(app,'linked'),[true]);
+ // A lamp already in the wanted state needs no request.
+ answer=null;app.run('linkLamp(lamps.find(l=>l.id==="'+id+'"),"connect").then(ok=>linked.push(ok))');await app.advance(100);
+ assert.deepEqual(json(app,'linked'),[true,true]);
+ answer={status:409,body:{accepted:false,reason:'unavailable'}};
+ app.run('linkLamp(lamps.find(l=>l.id==="'+id+'"),"disconnect").then(ok=>linked.push(ok))');await app.advance(100);
+ assert.deepEqual(json(app,'linked'),[true,true,false]);
 });
 
 // ---------------------------------------------------------------- rooms --
@@ -2645,7 +2759,7 @@ test('Found leaves out lamps of other rooms, and placing a lamp from the first r
  const other=discovered({id:'device-'+'c'.repeat(32),name:'Spare'});
  const rooms=twoRooms({placed:{'govee-right':BEDROOM,[discovered().id]:OFFICE}});
  const app=await harness({rooms,storage:new Map([['light-studio-room-v1',BEDROOM]]),discovery:{connected:true,devices:[discovered(),other],providers:{govee:'ready',hue:'ready'}},
-  roomPost:(action,body,server)=>{if(action==='move'){server.index.assigned[body.light]=body.room;return null}return {status:404,body:{}}}});
+  roomPost:(action,body,server)=>{if(action==='move'){server.index.assigned[body.light]=body.room;return null}return {status:404,body:{}}},lights:acceptLight});
  await app.advance(100);
  await app.click(app.$('#list-toggle'));await app.advance(0);
  const panel=app.$('#lamp-panel');
@@ -3438,28 +3552,32 @@ test('every import refusal has its own text',async()=>{
  }
 });
 
-test('disconnecting a Govee lamp warns that it leaves Apple Home',async()=>{
- const id=discovered().id,remote=saved();
- remote.devices.push({id,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:45,positionCm:{x:150,height:60}});
+test('removing a connected Govee lamp warns that it leaves Apple Home',async()=>{
+ const id=discovered().id;
  let status={state:'not-added',...notAdded};
- const app=await harness({layout:remote,live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>assert.fail('nothing is removed'),
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[enrolledRow(id)]}),lights:()=>assert.fail('nothing is removed'),
   appleHome:()=>status});
  await app.advance(1500);
  // The lamps were added after the last status Light Studio fetched: the warning asks again.
  status={state:'added'};
- app.run('select("'+id+'")');await app.settle();
- await app.click(app.stage.querySelector('[data-chip-action="more"]'));await app.advance(40);
- const menu=app.$('#object-menu');
- await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
- assert.match(menu.querySelector('.confirm').textContent,/Disconnect Third <lamp>\?It also leaves Apple Home with its rooms and scenes/);
+ const menu=await openLampMenu(app,id);
+ await app.click(menu.querySelector('[data-menu="remove"]'));await app.settle();
+ assert.match(menu.querySelector('.confirm').textContent,/Remove Third <lamp>\?It also leaves Apple Home with its rooms and scenes/);
  status={state:'external'};
- await app.click(menu.querySelector('[data-menu="disconnect-cancel"]'));
- await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
+ await app.click(menu.querySelector('[data-menu="remove-cancel"]'));
+ await app.click(menu.querySelector('[data-menu="remove"]'));await app.settle();
  assert.match(menu.querySelector('.confirm').textContent,/leaves Apple Home/,'through Homebridge too');
  status={state:'not-added',...notAdded};
- await app.click(menu.querySelector('[data-menu="disconnect-cancel"]'));
- await app.click(menu.querySelector('[data-menu="connected"]'));await app.settle();
+ await app.click(menu.querySelector('[data-menu="remove-cancel"]'));
+ await app.click(menu.querySelector('[data-menu="remove"]'));await app.settle();
  assert.doesNotMatch(menu.querySelector('.confirm').textContent,/Apple Home/);
+ await app.click(menu.querySelector('[data-menu="remove-cancel"]'));
+ // The Lamps panel asks with the same warning.
+ status={state:'added'};
+ await app.click(app.$('#list-toggle'));await app.settle();
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-remove="'+id+'"]'));await app.settle();
+ assert.match(panel.querySelector('.lp-row.confirm').textContent,/Remove Third <lamp>\?It also leaves Apple Home/);
 });
 
 test('a Hue bridge stopped by a changed runtime is the corner status, with or without a box',async()=>{
@@ -3941,7 +4059,7 @@ test('a nightstand follows the pointer by the face it grabs',async()=>{
 
 test('a found lamp is placed on the floor or the top under the pointer',async()=>{
  const table=discovered({id:'device-'+'b'.repeat(32),model:'H6022',shape:'table',zones:1,name:'Table'});
- const app=await harness({layout:flat(),discovery:{connected:true,devices:[discovered(),table],providers:{govee:'ready',hue:'ready'}}});
+ const app=await harness({layout:flat(),discovery:{connected:true,devices:[discovered(),table],providers:{govee:'ready',hue:'ready'}},lights:acceptLight});
  const place=async(id,p)=>{
   await app.click(app.$('#list-toggle'));await app.click(app.$('#lamp-panel').querySelector('[data-place="'+id+'"]'));
   app.dispatch(app.stage,'pointermove',{clientX:p.x,clientY:p.y});
@@ -5333,13 +5451,15 @@ test('the setup window places the chosen lamps and connects them one after anoth
  state.card.have=['govee'];
  const app=await start(),card=app.$('#setup'),add=()=>app.click(card.querySelector('[data-setup-lamp]'));
  assert.match(card.textContent,/AH6076 · 7 zonesAdd/);
- await add();await add();await app.advance(500);
- assert.deepEqual(sent,[id('a')],'the core restarts for each lamp');
+ // One change at a time: a core still restarting is asked again, and the next lamp waits.
+ busy=true;await add();await add();await app.advance(500);
+ assert.deepEqual(sent,[id('a')],'one request at a time');
  const places=json(app,'lamps.map(l=>l.x)');assert.equal(new Set(places).size,2,'each has its own place');
  assert.equal(app.run('menuOpen'),false,'no card opens behind the window');
- // The core may still be restarting when it lists the first lamp: the next one waits.
- busy=true;on.push(id('a'));await app.advance(500);assert.deepEqual(sent,[id('a'),id('b')]);
- busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('b'),id('b')]);
+ // The server queues the changes, so the next one goes as soon as the last is answered.
+ busy=false;await app.advance(3500);assert.deepEqual(sent,[id('a'),id('a'),id('b')]);
+ assert.equal(card.querySelectorAll('.lp-status.ok').length,0);
+ on.push(id('a'));await app.advance(500);
  assert.equal(card.querySelectorAll('.lp-status.ok').length,1);
  await setupAction(app,'skip');assert.match(card.textContent,/Ready.*LampsConnecting 1…/,'a lamp counts once the core has it');
  on.push(id('b'));await app.advance(500);

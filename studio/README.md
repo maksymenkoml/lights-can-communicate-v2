@@ -105,8 +105,8 @@ owner closed the window (`bridge/first_run.py`).
   another room the page shows the view without Sync and the lamp card has no
   "During Sync" choice.
 - Found lists the discovered lamps that no other room holds. Placing a lamp that
-  belongs to the first room in another room moves it there first; Connect
-  connects a lamp in the room it is in.
+  belongs to the first room in another room moves it there first, then
+  connects it in the room it is in.
 - "Move to room ›" on a lamp card moves a lamp to another room with its
   corrections. The page saves its edits first and reads the room again
   afterwards, so undo does not bring the lamp back.
@@ -275,23 +275,26 @@ lamps are always connected. A connected lamp shows its live light and Sync
 problems and can blink and be calibrated; a connected Govee lamp also takes
 Warmth, Tint and Low light, stored in its layout row.
 
-Connecting is always the owner's choice; placing a found lamp only adds its
-layout row. After placing it, a prompt beside the lamp asks "Connect <name>?"
-(Not now / Connect) and lists what connecting gives: it follows the Light
-Studio scenes, takes color from the screen during Sync and, for a Govee lamp,
-appears in Apple Home (a Hue lamp is there through the Hue bridge). Until then
-it is only drawn in the room. A row that is not connected offers Connect in the Lamps
-panel, and the card of a `device-` row or a migrated lamp has a Connected
-switch; switching it off asks "Disconnect <name>?" inline (for a migrated lamp
-with the note that HomeKit will show it as not responding). Connect sends
-`POST /api/lights/enroll` with `{"id": "device-<32 hex>"}`; a disconnected
+A lamp in a room is a connected lamp. Placing a found lamp adds its layout row and
+connects it at once, without a prompt; removing a connected lamp disconnects it
+first (a migrated lamp then keeps its row, excluded, and its HomeKit accessory shows
+as not responding; the Remove confirmation says so). Returning a removed migrated
+lamp connects it again. The lamp card has no Connected switch and the Lamps panel
+no Connect button; a row that is not connected still shows "Not connected".
+Connecting sends `POST /api/lights/enroll` with `{"id": "device-<32 hex>", "room"}`; a disconnected
 migrated lamp connects through the found device that discovery names after its
-row (`layout_id`), and the core gives it its migrated id back. Disconnect sends
+row (`layout_id`), and the core gives it its migrated id back. Disconnecting sends
 `POST /api/lights/remove` with the row id. Both have the local-origin protections
 of layout writes. The core restarts with the new
-light set: the lamp shows "Connecting…" or "Disconnecting…" until `/api/live`
-lists it (or no longer lists it), then "Connected <name>" or "Disconnected
-<name>"; after 90 s without that change it says the change did not finish. A
+light set: the lamp shows "Pausing Sync…" while the server pauses Sync for it,
+then "Connecting…" or "Disconnecting…" until `/api/live` lists it (or no longer
+lists it), then "Added <name>" or "Removed <name>". The page sends one change at
+a time, the next as soon as the last is answered, so changes close together share
+one Sync pause. A placement that is refused, fails or is not listed within 90 s of
+the answer leaves the room again ("<name> could not be added · <reason>", no undo
+step); a removal that does keeps the lamp ("<name> could not be removed ·
+<reason>"). A `sync_resume_failed` in `/api/live` is said once: "Sync did not start
+again · start it in Sync Box". A
 refusal is said in words: `sync_active` (stop Sync first), `restarting`,
 `enrolled`, `not_enrolled`, `unavailable`, `area_full` (the Hue entertainment
 area is full) and `channels_shared` (Hue gives the lamp the same channels as
@@ -304,7 +307,7 @@ need not stop Sync by hand; `sync_active` is then answered only when Sync could 
 the unavailable one included. The answers are 200 `{"accepted": true, "restarting": true}` (an enrollment
 adds the registry `"id"`), 409
 `{"accepted": false, "reason"}`, 400 for a malformed body and 503 when the adapter
-is not reachable. Removing a row from the layout does not disconnect its light.
+is not reachable.
 
 ## Objects panel
 
@@ -540,7 +543,7 @@ from it, and the card asks to remove the plugin from Homebridge. The
 built-in bridge starts once the plugin has stopped for a minute, so the old and
 the new bridge never run together. A refused backup says why; **Add as new**
 gives Apple Home the lamps again without their rooms and scenes. While the
-lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
+lamps are in Apple Home, removing a connected Govee lamp warns that it also leaves
 Apple Home with its rooms and scenes.
 
 ## Hardware notes
