@@ -1037,6 +1037,29 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             return None
         return {row["id"] for row in result["lights"]}
 
+    def drop_layout_row(light, room):
+        """Take ``light``'s row out of ``room``'s saved layout; the caller holds
+        ``rooms.editing``, as a layout save does. A role row (a migrated lamp's slot)
+        stays as removed (``enabled: false``): its place survives, and the page offers
+        to return it. Any other row is deleted.
+
+        Return whether the light keeps a row there: it then keeps its room record too,
+        since a row belongs to its light's room and the room saves only then."""
+        store = rooms.store(room)
+        data = store.snapshot() if store is not None else None
+        row = next((row for row in (data or {}).get("devices", ()) if row["id"] == light),
+                   None)
+        if row is None:
+            return False
+        if light in ROLES:
+            if row.get("enabled", True) is not False:
+                row["enabled"] = False
+                rooms.save(room, data)
+            return True
+        data["devices"] = [item for item in data["devices"] if item["id"] != light]
+        rooms.save(room, data)
+        return False
+
     # One worker runs every enrollment and removal, with Sync paused around them.
     changes = LightChanges(change_lights, sync_driving, set_sync, enrolled_lights,
                            box_syncing=lambda: box.status().get("syncing") is True,
@@ -1350,33 +1373,82 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     if route != "/lights/remove" or not (
                             status == 200 or answer.get("reason") == "not_enrolled"):
                         return
-                    # A disconnected light is in no room: every room offers it again.
                     with rooms.editing:
-                        room = rooms.index()["lights"].get(light)
+                        index = rooms.index()
+                        # Its saved row goes as a layout write: an open page sees a
+                        # newer revision. A row that stays (a role row kept as removed,
+                        # or one that could not be written) keeps the light's room.
+                        kept = True
                         try:
-                            if room is not None:
+                            kept = drop_layout_row(light, rooms.room_of(light, index))
+                        except (OSError, ValueError, TypeError, KeyError) as error:
+                            print(f"light change: layout row of {light} not removed: "
+                                  f"{type(error).__name__}", flush=True)
+                        # A disconnected light without a row is in no room: every room
+                        # offers it again.
+                        room = index["lights"].get(light)
+                        try:
+                            if room is not None and not kept:
                                 rooms.unplace(light, room, None)
                         except (OSError, ValueError) as error:
                             print(f"light change: room of {light} not cleared: "
                                   f"{type(error).__name__}", flush=True)
 
                 return self.respond(*changes.submit(route, light, on_end=removed))
-            with rooms.editing:
-                before = rooms.state()
-                try:
-                    # The adapter reads the light's room to decide its area membership.
-                    rooms.place(light, data["room"])
-                except RoomRefused as refused:
-                    return self.respond(409, {"accepted": False, "reason": refused.reason})
-                except NamesUnavailable:
-                    return self.respond(503, {"error": "names unavailable"})
-                after = rooms.state()
+            # Staged by the worker when it takes the change, after the change before it
+            # ended (a removal of this light clears its room then); a change refused at
+            # once or never sent leaves the rooms untouched.
+            staged = {}
+            # Set when the request answered "timed out" before the change ended.
+            late = threading.Event()
+
+            def stage():
+                with rooms.editing:
+                    before = rooms.state()
+                    try:
+                        # The adapter reads the light's room to decide its area
+                        # membership.
+                        rooms.place(light, data["room"])
+                    except RoomRefused as refused:
+                        return 409, {"accepted": False, "reason": refused.reason}
+                    except NamesUnavailable:
+                        return 503, {"error": "names unavailable"}
+                    except OSError:
+                        return 503, {"error": "room storage unavailable"}
+                    try:
+                        after = rooms.state()
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        # Without the state to compare later, take the placement back
+                        # now: the change is not sent.
+                        print(f"light change: room of {light} not staged: "
+                              f"{type(error).__name__}", flush=True)
+                        rooms.unplace(light, data["room"],
+                                      before["index"]["lights"].get(light))
+                        return 503, {"error": "room storage unavailable"}
+                    staged.update(before=before, after=after)
+                return None
 
             def enrolled(status, answer):
+                if not staged:
+                    return
+                before, after = staged["before"], staged["after"]
+                # A request that timed out left the page with its row, which it may have
+                # saved. Its rows go too: the lamp's own row, and the role row of a
+                # migrated lamp that discovery names (asked outside the room lock).
+                rows = []
+                if status != 200 and late.is_set():
+                    rows = [light] + [row["layout_id"] for row in discovery()["devices"]
+                                      if row["id"] == light and row.get("layout_id")]
                 # The change may wait for Sync to stop: the room edit lock is not held
                 # then, so other edits can land meanwhile and must survive a refusal.
                 with rooms.editing:
                     if status != 200:
+                        for row in rows:
+                            try:
+                                drop_layout_row(row, data["room"])
+                            except (OSError, ValueError, TypeError, KeyError) as error:
+                                print(f"light change: layout row of {row} not removed: "
+                                      f"{type(error).__name__}", flush=True)
                         if rooms.state() == after:
                             rooms.restore(before)
                         else:
@@ -1390,7 +1462,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             print(f"light change: room of {answer['id']} not recorded: "
                                   f"{type(error).__name__}", flush=True)
 
-            return self.respond(*changes.submit(route, light, on_end=enrolled))
+            return self.respond(*changes.submit(route, light, on_start=stage,
+                                                on_end=enrolled, on_timeout=late.set))
 
         def calibrate(self, route):
             try:
@@ -1423,15 +1496,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                         # A light change holds Sync stopped; it starts Sync after it.
                         return self.respond(409, {"accepted": False, "reason": "light_change"})
                     if not data["active"]:
-                        # Stopped by the owner during a light change: it stays stopped.
-                        # Cancel again once the box answered, so a worker stop that
-                        # looked at the box before this stop reached it resumes nothing.
-                        changes.cancel_resume()
-                        try:
-                            answer = set_sync(False)
-                        finally:
-                            changes.cancel_resume()
-                        return self.respond(*answer)
+                        # Stopped by the owner during a light change: it stays stopped,
+                        # and is sent after an automatic Start already on its way.
+                        return self.respond(*changes.owner_stop(lambda: set_sync(False)))
                     return self.respond(*set_sync(data["active"]))
                 if data:
                     raise ValueError("Expected an empty object")
