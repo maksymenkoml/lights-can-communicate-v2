@@ -2921,11 +2921,11 @@ function removeLampById(id){
  // the saved layout at once; the removal is one undo step. A refusal takes the step back
  // and saves the lamp again. Once the adapter took the change the row goes even if the
  // core does not show it in time.
- remember();const step=past.at(-1),ticket={},shown=l.enabled;
+ remember();const step=holdStep(),ticket={},shown=l.enabled;
  leaving.add(id);
  linkLamp(l,'disconnect',ticket).then(ok=>{
   leaving.delete(id);
-  if(ok||ticket.accepted){drop();return}
+  if(ok||ticket.accepted){releaseStep(step);drop();return}
   forgetStep(step);
   // A merge with a layout saved elsewhere may have taken the unsaved row out meanwhile.
   const row=lamps.find(x=>x.id===id);if(row)row.enabled=shown;else lamps.push(l);
@@ -2933,16 +2933,22 @@ function removeLampById(id){
  });
  render();
 }
+// The undo step of a light change still on its way. A merge with a layout saved
+// elsewhere rewrites every history step, and the held one with it, so a refusal still
+// finds its step.
+const heldSteps=new Set();
+function holdStep(s=past.at(-1)){const step={s};heldSteps.add(step);return step}
+function releaseStep(step){heldSteps.delete(step)}
 // An undo step recorded for a change the core refused.
-function forgetStep(step){const i=past.lastIndexOf(step);if(i>=0)past.splice(i,1);renderHistory()}
+function forgetStep(step){releaseStep(step);const i=past.lastIndexOf(step.s);if(i>=0)past.splice(i,1);renderHistory()}
 // A returned lamp is connected again; if the core refuses it, it stays out of the room.
 function restoreLamp(id){
  const l=lamps.find(l=>l.id===id&&l.enabled===false);if(!l)return;remember();const step=past.at(-1);l.enabled=true;clampFixture(l);selected=l.id;render();
  if(!linkable(id)||!l.unbound){tell(l.name+' is back in the layout');return}
- const ticket={};
+ const ticket={},held=holdStep(step);
  linkLamp(l,'connect',ticket).then(ok=>{
-  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row)return;
-  forgetStep(step);takeOut(id,true);
+  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row){releaseStep(held);return}
+  forgetStep(held);takeOut(id,true);
  });
 }
 function askRemove(id){
@@ -3046,10 +3052,10 @@ function placeDevice(entry,position,link=false){
  if(!l.unbound||!linkable(l.id)){if(!link)tell('Added '+l.name);return}
  // After the adapter took it, a lamp the core does not show in time stays drawn, not
  // connected: the adapter has it, so it keeps its room.
- const ticket={};
+ const ticket={},held=holdStep(step);
  linkLamp(l,'connect',ticket).then(ok=>{
-  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id))return;
-  forgetStep(step);takeOut(l.id,false);
+  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id)){releaseStep(held);return}
+  forgetStep(held);takeOut(l.id,false);
  });
 }
 
@@ -3186,8 +3192,11 @@ function reconcile(saved,base=serverBaseline){
  if(drag){({lamps,environment}=JSON.parse(drag.before));drag=null;endDragView()}
  // A history step and the page's model keep a lamp being disconnected: a refusal keeps
  // the lamp, and so must Undo.
- const remap=s=>{const m=fromLayout(mergeLayouts(base,pack({...JSON.parse(s),room},{withLeaving:true}),saved.layout));return m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s};
- past=past.map(remap);future=future.map(remap);
+ const remapped=new Map(),remap=s=>{
+  if(!remapped.has(s)){const m=fromLayout(mergeLayouts(base,pack({...JSON.parse(s),room},{withLeaving:true}),saved.layout));remapped.set(s,m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s)}
+  return remapped.get(s);
+ };
+ past=past.map(remap);future=future.map(remap);for(const step of heldSteps)step.s=remap(step.s);
  applyModel(fromLayout(mergeLayouts(base,pack(undefined,{withLeaving:true}),saved.layout))||fromLayout(saved.layout)||defaults());
  acceptBaseline(saved);store.set(KEY,JSON.stringify(pack()));render();
 }
