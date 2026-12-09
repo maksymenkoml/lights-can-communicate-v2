@@ -469,7 +469,18 @@ lamp by its Govee device ID: `GET` answers `{"version": 4, "core": "<core
 version>", "lights": {deviceId: {...}}}` and `POST` takes `{"device": deviceId,
 ...}`. Each lamp carries `model` (or null) and `label`, the name for a new
 accessory: the owner name, else the model and the last four digits of the
-device ID (`H6076 1A2B`), else `Govee 1A2B`.
+device ID (`H6076 1A2B`), else `Govee 1A2B`. `color_temperature_range` is the
+model's white range in mired (`[min, max]`, inside HomeKit's 50-500), which the
+accessory advertises.
+
+White range: a Govee lamp turns dark on a white outside its model's range
+(the H60B0 below 2700 K). The range comes from the core's Govee dictionary
+(`govee_catalog.py`), narrowed to the 2000-9000 K the adapter sends at all; an
+unknown model gets 2700-6500 K and the two migrated lamps without a model are
+H6076 (2200-6500 K). The adapter moves every white into it: a Hue-emulation `ct`
+and the lamp's own reading before a fade, a Home color temperature (`GET
+/homekit` then reads back the clamped value) and, as the last step before the
+transport, every `colorwc` with a nonzero `colorTemInKelvin`.
 
 Pairing the Homebridge plugin (`bridge/homebridge_pairing.py`): Light Studio's
 `POST /api/homebridge/code` gives a one-time code (8 characters, 10 minutes,

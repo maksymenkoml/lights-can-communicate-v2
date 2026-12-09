@@ -56,6 +56,10 @@ def _label(value, limit, fallback=""):
     return "".join(char for char in value[:limit] if char.isprintable()).strip() or fallback
 
 
+# The archetype Hue reports for a light whose own icon is not set.
+UNKNOWN_ARCHETYPE = "unknown_archetype"
+
+
 def _archetype(value):
     """Return the lamp type of a Hue archetype (see lamp_types.hue_type), or None."""
     return hue_type(_label(value, 64) or None)
@@ -285,10 +289,15 @@ class DeviceCatalog:
                     if isinstance(metadata, dict) else "Hue light"
                 entry["model"] = models.get(owner_id, "")
                 # The owner's choice in the Hue app, else the product's own archetype.
+                # A light's ``unknown_archetype`` is no choice: the product decides,
+                # and only without a product archetype is the light ``other``.
                 # A plug stays a plug whatever lamp the owner says is plugged into it.
                 device_type = archetypes.get(owner_id)
                 light_type = _archetype(metadata.get("archetype")) \
                     if isinstance(metadata, dict) else None
+                if device_type is not None and isinstance(metadata, dict) and _label(
+                        metadata.get("archetype"), 64).lower() == UNKNOWN_ARCHETYPE:
+                    light_type = None
                 entry["type"] = PLUG if PLUG in (light_type, device_type) \
                     else light_type or device_type
                 entry["zones"] = _hue_zones(light)

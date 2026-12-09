@@ -231,7 +231,9 @@ class CatalogTests(unittest.TestCase):
                          # The owner says which lamp is plugged in; it is still a plug.
                          {"archetype": "table_shade", "product_archetype": "plug",
                           "color": False},
-                         {"archetype": "plug"}):
+                         {"archetype": "plug"},
+                         {"archetype": "unknown_archetype", "product_archetype": "plug",
+                          "color": False}):
             with self.subTest(reported=reported):
                 catalog = DeviceCatalog(clock=lambda: self.now, ttl=20)
                 catalog.observe_hue(BRIDGE, *hue("LOM001", "Plug", **reported))
@@ -256,7 +258,13 @@ class CatalogTests(unittest.TestCase):
             ({"product_archetype": "sultan_bulb"}, "bulb"),
             ({"archetype": "", "product_archetype": "pendant_round"}, "pendant"),
             ({"archetype": "hue_something_new"}, "other"),
-            ({"archetype": "unknown_archetype", "product_archetype": "hue_go"}, "other"),
+            # A light without its own icon takes the product's archetype.
+            ({"archetype": "unknown_archetype", "product_archetype": "hue_go"}, "table"),
+            ({"archetype": " Unknown_Archetype ", "product_archetype": "pendant_round"},
+             "pendant"),
+            ({"archetype": "unknown_archetype"}, "other"),
+            ({"archetype": "unknown_archetype", "product_archetype": "unknown_archetype"},
+             "other"),
             ({"archetype": ["not", "text"]}, None),
             ({}, None),
         ):

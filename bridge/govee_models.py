@@ -8,6 +8,9 @@ a live test.
 """
 
 import copy
+import math
+import sys
+from pathlib import Path
 
 # Tested values per model. H6076 is the seven-segment floor lamp: its anchor is
 # 60 cm above the base, and the segments span 128 cm starting 6 cm above the base.
@@ -59,3 +62,75 @@ def target_capabilities(target):
     if model is None and tier is None and target.get("light") in LEGACY_LIGHTS:
         return capabilities(LEGACY_MODEL)
     return capabilities(model, tier)
+
+
+# HomeKit limits of the ColorTemperature characteristic, in mired.
+HOMEKIT_MIRED = (50, 500)
+# Kelvin the adapter sends at all: the limits of its color math and of the
+# preview. A model's own white range is narrowed to these limits.
+WHITE_LIMITS = (2000, 9000)
+
+
+def _catalog():
+    """Import the core's Govee model dictionary wherever this module runs.
+
+    The adapter has the core on its path. The gateway imports this module before
+    the core is on its path, so the import waits until a white range is needed.
+    """
+    try:
+        from lights_can_communicate_v2_core import govee_catalog
+    except ModuleNotFoundError:
+        here = Path(__file__).resolve().parent
+        archive, package = "lights-can-communicate-v2.pyz", "lights_can_communicate_v2_core"
+        for path, present in ((here / archive, (here / archive).is_file()),
+                              (here, (here / package).is_dir()),
+                              (here.parent, (here.parent / package).is_dir())):
+            if present and str(path) not in sys.path:
+                sys.path.append(str(path))
+        from lights_can_communicate_v2_core import govee_catalog
+    return govee_catalog
+
+
+def white_range(target):
+    """Return the ``(min, max)`` kelvin of an adapter target's white.
+
+    The range comes from the model in the core's Govee dictionary, inside
+    ``WHITE_LIMITS``; an unknown or missing model gets the safe range there. The
+    two migrated lamps without a model are H6076 lamps.
+    """
+    model = target.get("sku") or target.get("model")
+    if model is None and target.get("light") in LEGACY_LIGHTS:
+        model = LEGACY_MODEL
+    low, high = _catalog().profile(model)["kelvin"]
+    return max(low, WHITE_LIMITS[0]), min(high, WHITE_LIMITS[1])
+
+
+def clamp_kelvin(kelvin, bounds):
+    """``kelvin`` moved into ``bounds``: the white the lamp can show."""
+    low, high = bounds
+    return max(low, min(high, round(kelvin)))
+
+
+def mired_range(bounds):
+    """The ``(min, max)`` mired of a kelvin range, inside the HomeKit limits."""
+    low, high = bounds
+    return (max(HOMEKIT_MIRED[0], round(1e6 / high)),
+            min(HOMEKIT_MIRED[1], round(1e6 / low)))
+
+
+def white_guard(send):
+    """Wrap a Govee sender so that no white command leaves the lamp's range.
+
+    Every writer clamps its own white already; this is the last step before the
+    transport, so a new writer cannot send a white the lamp turns dark on.
+    """
+    def guarded(device, command, data):
+        if command == "colorwc" and isinstance(data, dict):
+            kelvin = data.get("colorTemInKelvin")
+            if type(kelvin) in (int, float) and math.isfinite(kelvin) and kelvin != 0:
+                clamped = clamp_kelvin(kelvin, white_range(device))
+                if clamped != kelvin:
+                    data = {**data, "colorTemInKelvin": clamped}
+        return send(device, command, data)
+
+    return guarded

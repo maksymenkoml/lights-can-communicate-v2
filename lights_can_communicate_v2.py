@@ -414,6 +414,21 @@ def target_for(light, side, elapsed=0, brightness_scale=1):
     return target
 
 
+def in_white_range(device, target):
+    """The target with its white moved into the configured Govee model's range.
+
+    The lamp turns dark outside its range. A device without a model gets the safe
+    range of the core's Govee dictionary.
+    """
+    if "kelvin" not in target:
+        return target
+    from lights_can_communicate_v2_core.govee_catalog import profile
+
+    model = device.get("sku") or device.get("model")
+    low, high = profile(model)["kelvin"]
+    return {**target, "kelvin": max(low, min(high, target["kelvin"]))}
+
+
 def govee_commands(target):
     if not target["on"]:
         return []
@@ -438,7 +453,8 @@ def animate_frame(light, devices, elapsed, previous, statuses=None):
         if status is None or status.get("onOff") != 1:
             previous.pop(key, None)
             continue
-        target = target_for(light, device["side"], elapsed, device.get("brightness_scale", 1))
+        target = in_white_range(device, target_for(
+            light, device["side"], elapsed, device.get("brightness_scale", 1)))
         if target["on"] and target != previous.get(key):
             sent = False
             for command, data in govee_commands(target):
@@ -574,12 +590,12 @@ def run_sync(config, once=False, dry_run=False, interval=2):
         active_devices = []
         for device in config["targets"]:
             key = device_key(device)
-            target = target_for(
+            target = in_white_range(device, target_for(
                 light,
                 device["side"],
                 time.monotonic() - animation_started,
                 device.get("brightness_scale", 1),
-            )
+            ))
             if not target["on"]:
                 previous.pop(key, None)
                 continue
