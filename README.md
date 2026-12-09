@@ -63,12 +63,14 @@ settings.
 
 ## Install on another Linux host
 
-Any always-on Linux computer with Docker Compose works, amd64 or arm64.
+Any always-on Linux computer with Docker Compose works, amd64 or arm64, connected
+to the home network by cable: the core gets its own address on the network
+(macvlan), which most Wi-Fi connections do not pass.
 
 1. Create a folder and save [deploy/synology/compose.yaml](deploy/synology/compose.yaml)
    in it as `compose.yaml`.
 2. Change the values marked `CHANGE`. `parent` is the host's network interface, for
-   example `eth0` (`ip route` shows it after `dev`). `STUDIO_HOSTS` is the address you
+   example `eth0` (`ip route show default` shows it after `dev`). `STUDIO_HOSTS` is the address you
    open Light Studio with.
 3. Run `docker compose up -d` in that folder.
 4. Open Light Studio at `http://<host address>:19881` and follow the setup.
@@ -138,12 +140,12 @@ remove the code before you share the log.
 ## License
 
 Lights Can Communicate v2 is licensed under the [Apache License 2.0](LICENSE).
-The container image also carries third-party software under its own licenses,
-listed in [NOTICE](NOTICE).
+A few vendored files and the third-party software in the container image keep
+their own licenses, listed in [NOTICE](NOTICE).
 
-Philips Hue and Hue Sync are trademarks of Signify. Govee is a trademark of its
-owner. This project is not affiliated with, endorsed by or sponsored by Signify,
-Philips or Govee.
+Philips Hue, Hue Sync, Govee, Apple Home and HomeKit are trademarks of their
+respective owners. This project is not affiliated with, endorsed by or sponsored
+by Signify, Philips, Govee or Apple.
 
 ## Development
 
