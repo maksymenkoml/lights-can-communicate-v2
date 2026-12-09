@@ -2481,14 +2481,21 @@ test('a refused placement leaves the room and says why',async()=>{
  }
 });
 
-test('a placement the core never confirms gives up and leaves the room',async()=>{
- const id=discovered().id;
- const app=await harness({live:()=>liveOk({lights:[]}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
+test('an accepted placement the core never confirms keeps its row and says it did not finish',async()=>{
+ const id=discovered().id;let lights=[];
+ const app=await harness({live:()=>liveOk({lights}),lights:()=>({status:200,body:{accepted:true,restarting:true}})});
+ await app.advance(100);const steps=app.run('past.length');
  await placeFound(app);
  await app.advance(95000);
  assert.equal(app.run('linking.size'),0);
- assert.equal(app.lamp(id),null);
- assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the lamps did not restart in time');
+ assert.ok(app.lamp(id),'the adapter took it: it keeps its room');
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),true,'not connected until the core lists it');
+ assert.equal(app.$('#toast').textContent,'Connecting Third <lamp> did not finish');
+ assert.equal(app.run('past.length'),steps+1,'the placement stays an undo step');
+ assert.equal(app.posts.at(-1).body.devices.at(-1).id,id,'the row stays saved');
+ // The core lists it later: it is connected.
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
 });
 
 test('the deadline starts when the server answers and holds while live status is unavailable',async()=>{
@@ -2503,8 +2510,8 @@ test('the deadline starts when the server answers and holds while live status is
  assert.equal(app.run('linking.size'),1,'90 s from the answer');
  await app.advance(10000);
  assert.equal(app.run('linking.size'),0);
- assert.equal(app.lamp(id),null);
- assert.match(app.$('#toast').textContent,/^Third <lamp> could not be added · /);
+ assert.ok(app.lamp(id),'accepted: the row stays');
+ assert.equal(app.$('#toast').textContent,'Connecting Third <lamp> did not finish');
 });
 
 test('the label says Pausing Sync while the server pauses it',async()=>{
@@ -2605,7 +2612,7 @@ test('a removal the core never confirms keeps the lamp and says so',async()=>{
  await app.advance(95000);
  assert.equal(app.run('linking.size'),0);
  assert.ok(app.lamp(id));
- assert.equal(app.$('#toast').textContent,'Third <lamp> could not be removed · the lamps did not restart in time');
+ assert.equal(app.$('#toast').textContent,'Disconnecting Third <lamp> did not finish');
  assert.equal(app.run('past.length'),steps);
 });
 // -------------------------------------------------------- any set of lamps --

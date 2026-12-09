@@ -290,10 +290,12 @@ light set: the lamp shows "Pausing Sync…" while the server pauses Sync for it,
 then "Connecting…" or "Disconnecting…" until `/api/live` lists it (or no longer
 lists it), then "Added <name>" or "Removed <name>". The page sends one change at
 a time, the next as soon as the last is answered, so changes close together share
-one Sync pause. A placement that is refused, fails or is not listed within 90 s of
-the answer leaves the room again ("<name> could not be added · <reason>", no undo
-step); a removal that does keeps the lamp ("<name> could not be removed ·
-<reason>"). A `sync_resume_failed` in `/api/live` is said once: "Sync did not start
+one Sync pause. A placement that is refused or whose request fails leaves the room
+again ("<name> could not be added · <reason>", no undo step); a removal that is
+refused or fails keeps the lamp ("<name> could not be removed · <reason>"). A
+change the adapter accepted but the core does not show within 90 s of the answer
+says "Connecting <name> did not finish" (or "Disconnecting …"); the lamp stays
+drawn in its room. A `sync_resume_failed` in `/api/live` is said once: "Sync did not start
 again · start it in Sync Box". A
 refusal is said in words: `sync_active` (stop Sync first), `restarting`,
 `enrolled`, `not_enrolled`, `unavailable`, `area_full` (the Hue entertainment

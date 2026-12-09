@@ -2116,13 +2116,15 @@ function changeLabel(l){
 function enrollId(l){return realDevice(l.id)?l.id:catalogRows().find(d=>d.layout_id===l.id)?.id||null}
 // Connects or disconnects a lamp and says how it went. Resolves true once the core
 // lists the change (or nothing had to change), false when it was refused, failed or
-// the core never showed it. Changes go one after another.
-function linkLamp(l,kind){
+// the core never showed it. Changes go one after another. ticket.accepted turns true
+// when the adapter took the change: a lamp the core then never shows did not finish,
+// but it was not refused.
+function linkLamp(l,kind,ticket={}){
  return new Promise(resolve=>{
   if(!linkable(l.id)||linkState(l)){resolve(false);return}
   const name=()=>(lamps.find(x=>x.id===l.id)??l).name,verb=kind==='connect'?'added':'removed';
-  const finish=(ok,reason)=>{tell(ok?(kind==='connect'?'Added ':'Removed ')+name():name()+' could not be '+verb+' · '+reason);resolve(ok)};
-  linkQueue.push({id:l.id,kind,lamp:l,resolve,finish});paintLink();linkNext();
+  const finish=(ok,reason)=>{tell(ok?(kind==='connect'?'Added ':'Removed ')+name():ticket.accepted?(kind==='connect'?'Connecting ':'Disconnecting ')+name()+' did not finish':name()+' could not be '+verb+' · '+reason);resolve(ok)};
+  linkQueue.push({id:l.id,kind,lamp:l,resolve,finish,ticket});paintLink();linkNext();
  });
 }
 // The server queues the changes and keeps one Sync pause for changes close together,
@@ -2146,7 +2148,7 @@ async function linkNext(){
  if(status===200&&body.accepted===true||done){
   // The deadline starts with the answer: the server may take long to pause Sync. It
   // holds even when /api/live stops answering.
-  link.answered=performance.now();linkQueue.shift();setTimeout(settleLinks,LINK_TIMEOUT_MS+50);
+  link.answered=performance.now();q.ticket.accepted=true;linkQueue.shift();setTimeout(settleLinks,LINK_TIMEOUT_MS+50);
   paintLink();settleLinks();linkNext();return;
  }
  linking.delete(q.id);
@@ -2164,7 +2166,7 @@ function settleLinks(){
   if(link.answered===null)continue;
   const done=link.kind==='connect'?enrolled.has(id):!enrolled.has(id);
   if(done){linking.delete(id);changed=true;link.finish(true)}
-  else if(performance.now()-link.answered>LINK_TIMEOUT_MS){linking.delete(id);changed=true;link.finish(false,'the lamps did not restart in time')}
+  else if(performance.now()-link.answered>LINK_TIMEOUT_MS){linking.delete(id);changed=true;link.finish(false)}
  }
  if(changed){paintLink();linkNext()}
 }
@@ -2835,8 +2837,9 @@ function forgetStep(step){const i=past.lastIndexOf(step);if(i>=0)past.splice(i,1
 function restoreLamp(id){
  const l=lamps.find(l=>l.id===id&&l.enabled===false);if(!l)return;remember();const step=past.at(-1);l.enabled=true;clampFixture(l);selected=l.id;render();
  if(!linkable(id)||!l.unbound){tell(l.name+' is back in the layout');return}
- linkLamp(l,'connect').then(ok=>{
-  const row=lamps.find(x=>x.id===id);if(ok||!row)return;
+ const ticket={};
+ linkLamp(l,'connect',ticket).then(ok=>{
+  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row)return;
   forgetStep(step);row.enabled=false;if(selected===id){if(menuOpen)closeObjectMenu();selected=null}render();paintPanel();
  });
 }
@@ -2915,8 +2918,8 @@ function placedDepth(shape,position,furniture=[deskPiece(),...(environment.cabin
  }
  return DEPTH_DEFAULTS.free;
 }
-// A placed lamp is connected at once; if the core refuses it, it leaves the room again
-// and the placement is no undo step. The first setup places without selecting (link);
+// A placed lamp is connected at once; if the core refuses it (or the request fails), it
+// leaves the room again and the placement is no undo step. The first setup places without selecting (link);
 // the owner moves the lamp later.
 function placeDevice(entry,position,link=false){
  if(lamps.length>=MAX_ROWS||lamps.some(l=>l.id===entry.id))return;
@@ -2936,8 +2939,11 @@ function placeDevice(entry,position,link=false){
  cancelPlacement();render();
  // A lamp the core already drives is simply added.
  if(!l.unbound||!linkable(l.id)){if(!link)tell('Added '+l.name);return}
- linkLamp(l,'connect').then(ok=>{
-  if(ok||!lamps.some(x=>x.id===l.id))return;
+ // After the adapter took it, a lamp the core does not show in time stays drawn, not
+ // connected: the adapter has it, so it keeps its room.
+ const ticket={};
+ linkLamp(l,'connect',ticket).then(ok=>{
+  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id))return;
   forgetStep(step);lamps=lamps.filter(x=>x.id!==l.id);
   if(selected===l.id){if(menuOpen)closeObjectMenu();selected=null}
   render();paintPanel();
