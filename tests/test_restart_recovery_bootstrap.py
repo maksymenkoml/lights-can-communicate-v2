@@ -60,6 +60,23 @@ def fixture_request(g):
     assert selected == {"1", "2", "3", "4", "5", "6"}
     client = g["app"].test_client()
     headers = {"hue-application-key": g["api_key"]}
+    # The bootstrap clears update requests that an earlier start saved (seed saves the
+    # request below), and a Hue app update check or install never leaves the LAN.
+    software_update = g["settings"]["swupdate2"]
+    assert software_update["checkforupdate"] is False and software_update["install"] is False
+    assert software_update["state"] == "noupdates", software_update
+    assert software_update["autoinstall"]["on"] is False
+    vendor_updates = sys.modules["services.updateManager"]
+    class NoNetwork:
+        def __getattr__(self, name):
+            raise AssertionError("diyHue update code reached " + name)
+    vendor_updates.requests = vendor_updates.subprocess = NoNetwork()
+    for name in ("versionCheck", "githubCheck", "githubInstall"):
+        getattr(vendor_updates, name)()
+    response = client.put("/api/" + g["api_key"] + "/config",
+                          json={"swupdate2": {"checkforupdate": True, "install": True}})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert software_update["state"] == "noupdates", software_update
     if phase == "seed":
         for lamp in lights.values():
             lamp.state["on"] = False

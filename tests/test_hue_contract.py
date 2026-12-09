@@ -154,6 +154,9 @@ class ContractTests(unittest.TestCase):
             ("configManager/configHandler.py", "Config.CONFIG_FILES"),
             # Pairing names are chosen through it, never a removed one (hue_identity).
             ("flaskUI/restful.py", "uuid"),
+            # No update check or install leaves the LAN (bootstrap keep_bundled_runtime).
+            *{(file, name) for file in ("services/updateManager.py", "flaskUI/restful.py")
+              for name in ("versionCheck", "githubCheck", "githubInstall")},
         }
         self.assertEqual(sorted(required - named), [])
         # Physical output stays refused only while every protocol keeps set_light.
