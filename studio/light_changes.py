@@ -117,34 +117,48 @@ class LightChanges:
                     return True
             self._sleep(min(self._poll, remaining))
 
-    def _execute(self, job):
-        if self._call(self._sync_active, False):
-            with self._cond:
+    def _pause(self, force=False):
+        """Stop Sync when it drives the lamps (or the adapter said it does)."""
+        if not (force or self._call(self._sync_active, False)):
+            return
+        with self._cond:
+            if not self._paused:
                 self._paused = True
                 self._resume_failed = False
-            self._call(self._set_sync, None, False)
-            self._wait(lambda: not self._call(self._sync_active, False), self._stop_wait)
+                self._expected = {}
+        self._call(self._set_sync, None, False)
+        self._wait(lambda: not self._call(self._sync_active, False), self._stop_wait)
+
+    def _execute(self, job):
         deadline = self._clock() + self._ready_wait
         while True:
             if self._wait_ready(deadline) is None:
                 self._log("light change: adapter not ready")
                 return UNAVAILABLE
+            # Sync may have started since the last look, or while the core was away.
+            self._pause()
             try:
                 status, answer = self._post(job.route, job.light_id)
             except Exception as error:
                 self._log(f"light change post failed: {type(error).__name__}")
                 return UNAVAILABLE
-            restarting = (status == 409 and isinstance(answer, dict)
-                          and answer.get("reason") == "restarting")
-            if not restarting or self._clock() >= deadline:
+            reason = answer.get("reason") if status == 409 and isinstance(answer, dict) else None
+            if reason not in ("restarting", "sync_active") or self._clock() >= deadline:
                 break
+            if reason == "sync_active":
+                self._pause(force=not self._paused)
             self._sleep(self._poll)
         self._log(f"light change {job.route} answered {status}")
-        if status == 200 and isinstance(answer, dict) and answer.get("accepted") is True:
+        if (self._paused and status == 200 and isinstance(answer, dict)
+                and answer.get("accepted") is True):
             answered = answer.get("id")
             self._expected[answered if isinstance(answered, str) else job.light_id] = (
                 job.route.endswith("/enroll"))
         return status, answer
+
+    def _queued(self):
+        with self._cond:
+            return bool(self._queue)
 
     def _resume(self):
         expected = dict(self._expected)
@@ -154,8 +168,12 @@ class LightChanges:
             return lights is not None and all((light in lights) == present
                                               for light, present in expected.items())
 
+        # A change that arrives meanwhile keeps the pause: it runs first.
+        ready = self._wait(lambda: self._queued() or shown(), self._ready_wait)
+        if self._queued():
+            return
         failed = True
-        if self._wait(shown, self._ready_wait):
+        if ready:
             answer = self._call(self._set_sync, None, True)
             failed = not (isinstance(answer, tuple) and answer[0] == 200)
         if failed:
