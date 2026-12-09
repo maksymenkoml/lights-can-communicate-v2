@@ -297,7 +297,10 @@ function fromLayout(source){
 }
 // The seat in layout coordinates, in the server's key order.
 function packSeat(env){const seat=env.seat??defaultSeat(env.screen.x);return {x:seat.x+DESK_CENTER,depth:seat.d,height:seat.h}}
-function pack(m={room,environment,lamps}){
+// What is saved (the server, the browser draft) leaves out a lamp being disconnected;
+// withLeaving keeps it, for history steps and the page's own model that a merge rebuilds.
+function pack(m={room,environment,lamps},{withLeaving=false}={}){
+ const out=l=>!withLeaving&&leaving.has(l.id);
  const env=m.environment;
  const zone=z=>z?{version:1,points:z.map(p=>({u:p.u,h:p.h}))}:null;
  // The strip that wraps the display, when there is one, carries the screen position.
@@ -313,8 +316,8 @@ function pack(m={room,environment,lamps}){
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
   // A lamp being disconnected is not saved: a reload must not connect it again. A role row
   // stays in the layout, removed.
-  devices:m.lamps.filter(l=>!leaving.has(l.id)||isRole(l.id)).map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
-   ...(l.enabled===false||leaving.has(l.id)?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
+  devices:m.lamps.filter(l=>!out(l)||isRole(l.id)).map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
+   ...(l.enabled===false||out(l)?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
 
@@ -2106,6 +2109,9 @@ async function blinkLamp(l){
 // has taken it; the core then restarts with the new light set, so the lamp shows
 // Connecting or Disconnecting until /api/live lists it (or no longer lists it).
 const LINK_TIMEOUT_MS=90000;
+// The server answers a change within about 150 s, or says it timed out; the page stops
+// waiting for an answer a little later.
+const LINK_REQUEST_MS=160000,LINK_TIMED_OUT='light change timed out';
 let linking=new Map(),linkQueue=[],linkSending=false,syncPausedSeen=false,resumeFailedSaid=false;
 // Lamps being disconnected: still drawn (Disconnecting…), but left out of every save.
 const leaving=new Set();
@@ -2159,12 +2165,17 @@ async function linkNext(){
  if(!id){drop();q.finish(false,LIGHT_REFUSED.unavailable);return}
  const link={kind:q.kind,sync:liveSnapshot?.mode==='sync',answered:null,finish:q.finish};
  linkSending=true;linking.set(q.id,link);paintLink();
- let status=0,body={};
- try{const r=await fetch(q.kind==='connect'?'/api/lights/enroll':'/api/lights/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q.kind==='connect'&&roomsInfo?{id,room:currentRoom}:{id})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
+ let status=0,body={},timedOut=false;
+ const controller=new AbortController(),timer=setTimeout(()=>{timedOut=true;controller.abort()},LINK_REQUEST_MS);
+ try{const r=await fetch(q.kind==='connect'?'/api/lights/enroll':'/api/lights/remove',{signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q.kind==='connect'&&roomsInfo?{id,room:currentRoom}:{id})});status=r.status;body=await r.json().catch(()=>({}))}catch{}finally{clearTimeout(timer)}
  linkSending=false;
+ if(!body||typeof body!=='object')body={};
+ // A request that timed out (the server's answer, or no answer at all) was not refused:
+ // the core may still finish the change, so it waits for the core like an accepted one.
+ if(status===503&&body.error===LINK_TIMED_OUT)timedOut=true;
  // A lamp already in the wanted state waits for the core like an accepted change.
  const done=status===409&&body.reason===(q.kind==='connect'?'enrolled':'not_enrolled');
- if(status===200&&body.accepted===true||done){
+ if(status===200&&body.accepted===true||done||timedOut){
   // The deadline starts with the answer: the server may take long to pause Sync. It
   // holds even when /api/live stops answering.
   link.answered=performance.now();q.ticket.accepted=true;linkQueue.shift();setTimeout(settleLinks,LINK_TIMEOUT_MS+50);
@@ -3173,9 +3184,11 @@ function mergeLayouts(base,local,remote){
 }
 function reconcile(saved,base=serverBaseline){
  if(drag){({lamps,environment}=JSON.parse(drag.before));drag=null;endDragView()}
- const remap=s=>{const m=fromLayout(mergeLayouts(base,pack({...JSON.parse(s),room}),saved.layout));return m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s};
+ // A history step and the page's model keep a lamp being disconnected: a refusal keeps
+ // the lamp, and so must Undo.
+ const remap=s=>{const m=fromLayout(mergeLayouts(base,pack({...JSON.parse(s),room},{withLeaving:true}),saved.layout));return m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s};
  past=past.map(remap);future=future.map(remap);
- applyModel(fromLayout(mergeLayouts(base,pack(),saved.layout))||fromLayout(saved.layout)||defaults());
+ applyModel(fromLayout(mergeLayouts(base,pack(undefined,{withLeaving:true}),saved.layout))||fromLayout(saved.layout)||defaults());
  acceptBaseline(saved);store.set(KEY,JSON.stringify(pack()));render();
 }
 async function flushLayout(){
