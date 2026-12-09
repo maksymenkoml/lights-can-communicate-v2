@@ -656,7 +656,7 @@ test('Found shows unavailable lamps after the lamps that can be placed, with the
  await app.click(app.$('#list-toggle'));
  const rows=[...app.$('#lamp-panel').querySelectorAll('.lp-row.found')].map(r=>r.textContent);
  // Unsupported devices (plugs and other kinds) are not listed at all.
- assert.deepEqual(rows,['GoneH6076 · 7 zonesOffline','TwinH6076 · 7 zonesAmbiguous'],'closest to usable first');
+ assert.deepEqual(rows,['GoneH6076 · 7 zonesOffline','TwinH6076 · 7 zonesAddress is ambiguous'],'closest to usable first');
  assert.doesNotMatch(app.$('#lamp-panel').textContent,/Odd|Unsupported/);
  assert.equal(app.$('#lamp-panel').querySelectorAll('[data-place]').length,0);
  const down=await harness({discovery:new Error('down')});await down.click(down.$('#list-toggle'));
@@ -695,6 +695,132 @@ test('placing a found lamp adds a configuration-only device row with its canonic
  await app.click(app.$('#list-toggle'));
  assert.ok(app.$('#lamp-panel').querySelector('[data-list-lamp="'+discovered().id+'"] [data-connect]'),'a lamp that is not connected offers Connect');
  assert.equal(app.$('#lamp-panel').querySelector('[data-place]'),null);
+});
+
+// ---------------------------------------------------------- lamp types --
+const TYPE_IDS=['floor','uplighter','floor-shade','table','strip','bar','bulb','spot','pendant','ceiling','wall','panels','string','other'];
+test('the type vocabulary comes from discovery, with the built-in copy until it answers',async()=>{
+ const types=JSON.parse(fs.readFileSync(path.join(__dirname,'../lights_can_communicate_v2_core/lamp_types.py'),'utf8').match(/^TYPES = (\{[\s\S]*?\n\})/m)[1].replace(/#.*$/gm,'').replace(/None/g,'null').replace(/,(\s*\})/g,'$1'));
+ const served={...types,lantern:{mount:'wall',height_cm:40,width_cm:20,lens_cm:0}};
+ const app=await harness({discovery:{connected:true,devices:[discovered()],providers:{},types:served}});
+ assert.deepEqual(json(app,'SHAPES'),TYPE_IDS,'the copy before discovery answers');
+ assert.deepEqual(json(app,'TYPE_FALLBACK'),types,'the copy is the core vocabulary');
+ await app.click(app.$('#list-toggle'));
+ assert.deepEqual(json(app,'SHAPES'),[...TYPE_IDS,'lantern'],'the served vocabulary');
+ assert.equal(json(app,"typeLabel('lantern')"),'Lantern');
+ assert.equal(json(app,"typeLabel('floor-shade')"),'Floor lamp with shade');
+ // A malformed answer keeps what the page has.
+ assert.equal(json(app,"takeTypes({floor:{mount:'roof',height_cm:1,width_cm:1,lens_cm:0}})"),false);
+ assert.equal(json(app,"takeTypes([])"),false);
+ assert.equal(json(app,'SHAPES.length'),15);
+ // A vocabulary without 'other' still has it.
+ assert.equal(json(app,"takeTypes({floor:"+JSON.stringify(types.floor)+"})&&SHAPES.join()"),'floor,other');
+});
+
+test('a layout type the page does not know loads as Other and draws a placeholder',async()=>{
+ const id='device-'+'e'.repeat(32);
+ const remote=saved();remote.devices.push({id,name:'Odd light',model:'X9',shape:'spaceship',zones:1,scale:80,positionCm:{x:150,height:90}});
+ const app=await harness({layout:remote});await app.advance(100);
+ const lamp=json(app,"(l=>({shape:l.shape,form:l.form,h:l.h}))(lamps.find(l=>l.id==='"+id+"'))");
+ assert.deepEqual(lamp,{shape:'other',form:'lamp',h:90});
+ assert.ok(app.lamp(id),'it is drawn');
+ assert.ok(app.lamp(id).querySelector('rect.lens-off'),'a neutral placeholder with a lens');
+ assert.equal(app.lamp(id).querySelectorAll('[id="lens-'+id+'"] stop').length,3,'one colour');
+});
+
+test('a found lamp without a type asks for one before it is placed',async()=>{
+ const lamp=discovered({id:'device-'+'7'.repeat(32),name:'Corner uplighter',model:'H60B9',shape:null,zones:1,height_cm:null});
+ const app=await harness({discovery:{connected:true,devices:[lamp],providers:{}}});
+ await app.click(app.$('#list-toggle'));
+ const panel=app.$('#lamp-panel');
+ await app.click(panel.querySelector('[data-place="'+lamp.id+'"]'));
+ assert.ok(!app.$('#app').classList.contains('placing'),'no placement without a type');
+ assert.equal(panel.hidden,false);
+ assert.match(panel.querySelector('h2').textContent,/What kind of lamp is this\?/);
+ assert.match(panel.textContent,/Corner uplighter/);
+ const labels=[...panel.querySelectorAll('[data-type-pick]')].map(b=>b.textContent);
+ assert.deepEqual(labels,['Floor lamp','Uplighter','Floor lamp with shade','Table lamp','Light strip','Light bar','Bulb','Spotlight','Pendant','Ceiling light','Wall light','Panels','String lights','Other']);
+ // Back returns to the list; the lamp is still found.
+ await app.click(panel.querySelector('[data-type-back]'));
+ assert.equal(panel.querySelector('[data-type-pick]'),null);assert.ok(panel.querySelector('[data-place="'+lamp.id+'"]'));
+ await app.click(panel.querySelector('[data-place="'+lamp.id+'"]'));
+ await app.click(panel.querySelector('[data-type-pick="uplighter"]'));
+ assert.ok(app.$('#app').classList.contains('placing'));assert.equal(panel.hidden,true);
+ // A floor light stands on the floor wherever the pointer is on the wall.
+ app.dispatch(app.stage,'pointerdown',{clientX:500+100*3.3,clientY:600});await app.settle();await app.advance(300);
+ const row=app.posts.at(-1).body.devices.at(-1);
+ assert.deepEqual([row.id,row.shape,row.zones,row.positionCm],[lamp.id,'uplighter',1,{x:200,height:60,depth:0}],'saved with the chosen type, its base on the floor');
+ const placed=json(app,"(l=>({form:l.form,h:l.h,sample:sampleHeight(l)}))(lamps.find(l=>l.id==='"+lamp.id+"'))");
+ assert.deepEqual(placed,{form:'lamp',h:0,sample:120},'Sync samples its lens above the base');
+ assert.ok(app.lamp(lamp.id).querySelector('rect.lens-off'),'drawn as a placeholder');
+});
+
+test('the Type row changes a lamp type, places it by its mount and saves with undo',async()=>{
+ const id='device-'+'8'.repeat(32);
+ const remote=saved();remote.devices.push({id,name:'Desk light',model:'X2',shape:'bar',zones:1,scale:80,positionCm:{x:100,height:90,depth:30}});
+ const app=await harness({layout:remote});await app.advance(100);
+ const open=async()=>{app.run('select("'+id+'")');await app.settle();app.dispatch(app.stage.querySelector('.chip-main'),'pointerdown');await app.settle()};
+ await open();
+ const menu=app.$('#object-menu'),row=menu.querySelector('[data-menu="type"]');
+ assert.ok(row&&!row.disabled);assert.match(row.textContent,/TypeLight bar/);
+ await app.click(row);await app.advance(20);
+ assert.match(menu.textContent,/What kind of lamp is this\?/);
+ assert.equal(menu.querySelectorAll('[data-menu^="type-to-"]').length,14);
+ assert.equal(menu.querySelector('[data-menu="type-to-bar"]').getAttribute('aria-pressed'),'true','the current type is marked');
+ const lamp=()=>json(app,"(l=>({shape:l.shape,form:l.form,h:l.h}))(lamps.find(l=>l.id==='"+id+"'))");
+ const saved1=()=>app.posts.at(-1).body.devices.find(d=>d.id===id);
+ // A table lamp stands on the desk top under it.
+ await app.click(menu.querySelector('[data-menu="type-to-table"]'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'table',form:'table',h:85});
+ assert.deepEqual([saved1().shape,saved1().positionCm.height],['table',85]);
+ // A floor lamp with a shade stands on the floor: its anchor is 60 cm above its base.
+ await open();await app.click(app.$('#object-menu').querySelector('[data-menu="type"]'));await app.advance(20);
+ await app.click(app.$('#object-menu').querySelector('[data-menu="type-to-floor-shade"]'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'floor-shade',form:'lamp',h:0});
+ assert.deepEqual([saved1().shape,saved1().positionCm.height],['floor-shade',60]);
+ // A pendant hangs under the ceiling.
+ await open();await app.click(app.$('#object-menu').querySelector('[data-menu="type"]'));await app.advance(20);
+ await app.click(app.$('#object-menu').querySelector('[data-menu="type-to-pendant"]'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'pendant',form:'lamp',h:285});
+ assert.match(app.$('#toast').textContent,/Type: Pendant/);
+ // Each change is one undo step.
+ await app.click(app.$('#undo'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'floor-shade',form:'lamp',h:0});assert.equal(saved1().shape,'floor-shade');
+ await app.click(app.$('#undo'));await app.click(app.$('#undo'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'bar',form:'bar',h:90});assert.equal(saved1().shape,'bar');
+ await app.click(app.$('#redo'));await app.advance(300);
+ assert.deepEqual(lamp(),{shape:'table',form:'table',h:85});
+});
+
+test('a floor column with one zone draws and samples one colour; the H6076 keeps seven',async()=>{
+ const one='device-'+'9'.repeat(32),seven=discovered().id;
+ const remote=saved();
+ remote.devices.push({id:one,name:'Signe',model:'',shape:'floor',zones:1,scale:80,positionCm:{x:150,height:60}});
+ remote.devices.push({id:seven,name:'Third <lamp>',model:'H6076',shape:'floor',zones:7,scale:80,positionCm:{x:250,height:60}});
+ const app=await harness({layout:remote});await app.advance(100);
+ assert.equal(app.lamp(one).querySelectorAll('[id="lens-'+one+'"] stop').length,3,'one colour along the column');
+ assert.equal(app.lamp(one).querySelector('[id="wash-'+one+'"]'),null,'one wall light');
+ assert.equal(app.lamp(seven).querySelectorAll('[id="lens-'+seven+'"] stop').length,14,'seven segments');
+ app.run("for(const l of lamps)if(l.id==='"+one+"'||l.id==='"+seven+"')l.unbound=false");
+ assert.equal(app.run("syncProjection(lamps.find(l=>l.id==='"+one+"')).length"),1,'Sync samples it once');
+ assert.equal(app.run("zoneHeight(lamps.find(l=>l.id==='"+one+"'),0)"),70,'at its lens, 70 cm above the base');
+ assert.equal(app.run("syncProjection(lamps.find(l=>l.id==='"+seven+"')).length"),7);
+ assert.equal(app.run('syncProjection(lamps[0]).length'),7,'the Govee role lamps keep their segments');
+});
+
+test('found lights that cannot be added are greyed with the reason; a light without a model shows its zones alone',async()=>{
+ const id=n=>'device-'+String(n).repeat(32);
+ const devices=[discovered({id:id(1),name:'White bulb',provider:'hue',model:'LWB010',shape:'bulb',zones:1,blocked:'white_only',selectable:false}),
+  discovered({id:id(2),name:'Twin',blocked:'ambiguous',ambiguous:true,selectable:false}),
+  discovered({id:id(3),name:'No model',provider:'hue',model:'',shape:'bulb',zones:1})];
+ const app=await harness({discovery:{connected:true,devices,providers:{}}});
+ await app.click(app.$('#list-toggle'));
+ const rows=[...app.$('#lamp-panel').querySelectorAll('.lp-row.found')];
+ assert.deepEqual(rows.map(r=>r.textContent),['No model1 zone','White bulbLWB010 · 1 zoneWhite only','TwinH6076 · 7 zonesAddress is ambiguous']);
+ assert.deepEqual(rows.map(r=>r.classList.contains('unavailable')),[false,true,true]);
+ assert.deepEqual([...app.$('#lamp-panel').querySelectorAll('[data-place]')].map(b=>b.dataset.place),[id(3)],'only the addable light');
+ assert.equal(app.run("beginPlacement('"+id(1)+"');!!pendingDevice"),false,'a blocked light cannot be placed');
+ assert.equal(app.run("lampInfo({model:'',zones:3})"),'3 zones');
 });
 
 test('a table lamp stands on the desk by default, keeps its shape and draws a shade',async()=>{
@@ -1086,7 +1212,9 @@ test('a lamp chip is one button that opens the card, and the scene has no correc
  assert.ok(menu.classList.contains('opening'),'the card grows in');
  assert.equal(chip().getAttribute('aria-expanded'),'true');
  assert.equal(menu.querySelector('[data-menu="reset"]'),null,'Reset correction moved to the Calibrate page');
- assert.deepEqual([...menu.querySelectorAll('.card-row')].map(b=>b.dataset.menu),['blink','calibrate','remove']);
+ assert.deepEqual([...menu.querySelectorAll('.card-row')].map(b=>b.dataset.menu),['blink','type','calibrate','remove']);
+ assert.equal(menu.querySelector('[data-menu="type"]').disabled,true,'a migrated lamp keeps its type');
+ assert.match(menu.querySelector('[data-menu="type"]').textContent,/TypeFloor lamp/);
  app.dispatch(chip(),'pointerdown');await app.settle();
  assert.ok(menu.classList.contains('closing'),'the card fades out first');
  await app.advance(200);assert.equal(menu.hidden,true,'the chip closes the card too');

@@ -481,8 +481,9 @@ class LayoutTests(unittest.TestCase):
                 row = rows["device-" + "d" * 32]
                 self.assertEqual(row["shape"], shape)
                 self.assertEqual(rows["virtual-00000001"]["shape"], shape)
-                # Only the four drawn shapes keep their anchors; the rest are points.
-                expected = {"floor": 60, "table": 0}.get(shape, 5)
+                # A floor-mount type keeps the floor lamp's anchor 60 cm above its base,
+                # a surface type stands on its top; the rest are points.
+                expected = {"floor": 60, "surface": 0}.get(TYPES[shape]["mount"], 5)
                 self.assertEqual(row["positionCm"]["height"], expected)
 
     def test_any_set_of_rows_is_valid_without_the_six_migrated_lamps(self):

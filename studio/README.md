@@ -37,7 +37,7 @@ files and credentials are never served. The page makes no external requests.
   lamp, opens the lamp card beside the lamp, on the side of the nearer screen
   edge. The card shows the lamp, its Sync blocker with a hint, the Power switch, "During Sync:
   Sync / Own light / Off", Blink, "Calibrate ›" with the brightness correction
-  of the current view, Rotate 90° for a Play bar, and Remove. Removal always asks inline; removed lamps
+  of the current view, Rotate 90° for a Play bar, "Type ›" (see Lamp types), and Remove. Removal always asks inline; removed lamps
   return through "Found".
 - The view is not stored: neither in the layout nor in the browser.
 
@@ -124,8 +124,8 @@ draft per room (`light-studio-grid-v3` for the first room and
 every 3 s, and the first load imports a browser draft when the server has none.
 
 Layout version 5 stores centimetres. World x has the desk centre at 100 cm. A
-floor lamp's `height` is its bottom + 60 cm; other lamps and the monitor strip
-store their centre. `scale` is the brightness correction (0-100) and
+floor-mount lamp's `height` is its bottom + 60 cm, a table lamp's the top it
+stands on; other lamps and the monitor strip store their centre. `scale` is the brightness correction (0-100) and
 `syncZone` the optional custom falloff zone (missing or null is Auto).
 Every row is optional: a room holds any set of up to twelve lamps, or none. The
 six migrated lamps are drawn from a fixed table (they store no shape or model),
@@ -338,13 +338,30 @@ on a cabinet is not drawn yet: such a room opens read-only.
 ## Found lamps
 
 The Objects panel polls `/api/discovery` every 3 s only while it is open. Found
-lamps that are supported, online and unambiguous can be placed with "+" and a
-click in the room. They become `device-*` rows with their canonical name, model,
-shape and zones, which the server verifies before saving. These rows are
+lamps that are online and not blocked can be placed with "+" and a click in the
+room. A lamp whose type is unknown first asks "What kind of lamp is this?" with
+one row per type. They become `device-*` rows with their canonical name, model
+and zones, which the server verifies before saving, and the chosen type as
+`shape`. These rows are
 configuration only: they show "Not connected", stay neutral in the room and do
-not enroll any physical output. Unavailable lamps show their reason (Offline,
-Ambiguous); unsupported devices such as plugs are not listed, and Found shows only
-when it lists a lamp or the search fails. Section headings carry no counts, and
+not enroll any physical output. Unavailable lamps are greyed with their reason
+(Offline, White only, Address is ambiguous); plugs are not listed, and Found shows only
+when it lists a lamp or the search fails.
+
+## Lamp types
+
+The type vocabulary (`lights_can_communicate_v2_core/lamp_types.py`) comes with
+`/api/discovery` as `types`; the page keeps a copy for the time before it
+answers, and a saved type it does not know reads as Other. The lamp card's
+"Type ›" row opens the same list as adding a lamp; a new type places the lamp
+again by its mount (floor: on the floor; surface: on the top under it; ceiling:
+under the ceiling; wall and free: where it is) and is one undo step. The six
+migrated lamps keep their type. The floor column, table lamp, light strip and
+light bar have their own drawing; every other type is a neutral placeholder of
+its default size. A floor column draws one segment per zone: the H6076 seven,
+a one-zone column one colour. Sync samples a lamp at its type's `lens_cm` above
+its anchor (above its base for a floor-mount lamp), as `bridge/light_geometry.py`
+does. Section headings carry no counts, and
 lamp rows show no brightness correction.
 
 ## Live colours and Sync status

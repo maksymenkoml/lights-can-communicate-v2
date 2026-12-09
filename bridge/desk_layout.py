@@ -110,10 +110,13 @@ def _lamp_types():
 
 
 # Lamp types (the core vocabulary): the drawing of a lamp, stored as its ``shape``.
-# The floor lamp, light strip, bar (a Play) and table lamp have their own anchors
-# here; every other type is a point light.
+# A floor-mount type (the floor column, an uplighter, a floor lamp with a shade) is
+# anchored FLOOR_ANCHOR_CM above its base, a surface type (a table lamp) at the top it
+# stands on; the light strip and the bar (a Play) keep their own anchors, and every
+# other type is a point light.
 LAMP_TYPES = _lamp_types().TYPES
 SHAPES = tuple(LAMP_TYPES)
+FLOOR_ANCHOR_CM = 60
 # Fade switches are stored only when they differ from these defaults.
 FALLOFF_DEFAULTS = {"syncFalloff": True, "sceneFalloff": False}
 # "off" switches a role lamp off for each Sync session (see sync_off.py); only the
@@ -486,6 +489,12 @@ def row_shape(device):
             else device.get('shape'))
 
 
+def row_mount(device):
+    """The mount of a row's type (floor, surface, wall, ceiling or free), or None."""
+    entry = LAMP_TYPES.get(row_shape(device))
+    return entry["mount"] if entry is not None else None
+
+
 def minimum_anchor_height(device, monitor_inches):
     """Keep the complete schematic body above the floor on the five-cm grid."""
     identifier = device['id']
@@ -493,9 +502,10 @@ def minimum_anchor_height(device, monitor_inches):
         display_height = monitor_inches * 2.54 * 9 / math.hypot(16, 9)
         return math.ceil((display_height / 2 + 4.8) / 5) * 5
     shape = row_shape(device)
-    if shape == 'floor':
-        return 60
-    if shape == 'table':
+    mount = row_mount(device)
+    if mount == 'floor':
+        return FLOOR_ANCHOR_CM
+    if mount == 'surface':
         # A table lamp stands on its foot: the anchor is the surface it stands on.
         return 0
     return 15 if shape == 'bar' and device.get('orientation') == 'vertical' else 5
@@ -517,7 +527,7 @@ def positions(layout, gradient=True):
     for key, channels in (("govee-left", [0, 14, 15]), ("govee-right", [1, 16, 17])):
         position = devices[key]["positionCm"]
         # The schematic's floor-lamp anchor is 60 cm above its base.
-        base = position["height"] - 60
+        base = position["height"] - FLOOR_ANCHOR_CM
         fractions = [0.15, 0.5, 0.85] if gradient else [0.5]
         for channel, fraction in zip(channels, fractions):
             result[channel] = point(position["x"], base + 136 * fraction)

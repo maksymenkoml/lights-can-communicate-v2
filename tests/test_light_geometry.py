@@ -1,20 +1,25 @@
 """Zone geometry of one layout row on the front wall."""
 
+import json
 import math
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-from desk_layout import ROLES  # noqa: E402
+from desk_layout import FLOOR_ANCHOR_CM, LAMP_TYPES, ROLES, minimum_anchor_height  # noqa: E402
 from govee_models import MODELS  # noqa: E402
 from light_geometry import (  # noqa: E402
     GEOMETRIES,
-    TABLE_LENS_CM,
     geometry_for,
+    sample_height,
     segment_spans,
     zone_points,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 SCREEN = {"positionCm": {"x": 100, "height": 110}, "inches": math.hypot(80, 45) / 2.54}
 
@@ -93,7 +98,68 @@ class LightGeometryTests(unittest.TestCase):
     def test_a_table_lamp_is_sampled_at_its_shade_above_the_foot(self):
         table = row("device-" + "c" * 32, model="H6022", x=30, height=75)
         table["shape"] = "table"
-        self.assertEqual(zone_points(table, SCREEN), [(30, 75 + TABLE_LENS_CM)])
+        self.assertEqual(LAMP_TYPES["table"]["lens_cm"], 17)
+        self.assertEqual(zone_points(table, SCREEN), [(30, 75 + 17)])
+
+    def test_every_type_samples_at_its_lens(self):
+        for shape, entry in LAMP_TYPES.items():
+            with self.subTest(shape=shape):
+                light = row("device-" + "d" * 32, model="X1", x=40, height=120, shape=shape)
+                floor = entry["mount"] == "floor"
+                # A floor-mount type's lens is measured from its base, 60 cm below the anchor.
+                base = 120 - FLOOR_ANCHOR_CM if floor else 120
+                self.assertEqual(sample_height(light), base + entry["lens_cm"])
+                self.assertEqual(zone_points(light, SCREEN), [(40, base + entry["lens_cm"])])
+                self.assertEqual(minimum_anchor_height(light, None),
+                                 FLOOR_ANCHOR_CM if floor else
+                                 0 if entry["mount"] == "surface" else 5)
+
+    def test_a_floor_column_of_one_zone_is_one_light_at_its_lens(self):
+        column = row("device-" + "e" * 32, model="LTX001", x=40, height=60, shape="floor")
+        self.assertEqual(geometry_for(column), {"kind": "point"})
+        self.assertEqual(segment_spans(column), [])
+        self.assertEqual(zone_points(column, SCREEN), [(40, LAMP_TYPES["floor"]["lens_cm"])])
+        # The H6076 keeps its seven segments whatever its shape says.
+        h6076 = row("device-" + "e" * 32, model="H6076", x=40, height=60, shape="floor")
+        self.assertEqual(len(zone_points(h6076, SCREEN)), 7)
+
+    @unittest.skipUnless(shutil.which("node"), "parity requires the local Node runtime")
+    def test_light_studio_samples_every_type_where_the_bridge_does(self):
+        rows = [row("device-" + "%032x" % index, model="X1", x=40 + index * 10, height=120,
+                    shape=shape, zones=1)
+                for index, shape in enumerate(LAMP_TYPES)]
+        rows.append(row("device-" + "f" * 32, model="H6076", x=20, height=60, shape="floor",
+                        zones=7))
+        script = """
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const tests=fs.readFileSync('tests/setup_studio_client.test.cjs','utf8');
+const source=tests.split('\\ntest(')[0];
+const rows=JSON.parse(process.argv[1]);
+// The heights Light Studio samples for one layout row, bottom to top.
+const heights=`(row=>{
+ const lamp=fromLayout({version:10,gridStepCm:5,room:'Office',furniture:[],
+  devices:[{...row,name:'Lamp',scale:80,orientation:'horizontal'}]}).lamps[0];
+ const count=segmentedFloor(lamp)?7:1;
+ return JSON.stringify(Array.from({length:count},(_,i)=>zoneHeight(lamp,i)));
+})`;
+vm.runInNewContext(source+`
+harness().then(app=>console.log(JSON.stringify({
+ types:JSON.parse(app.run('JSON.stringify(TYPE_FALLBACK)')),
+ heights:rows.map(row=>JSON.parse(app.run(heights+'('+JSON.stringify(row)+')')))})));`,
+ {require,__dirname:path.join(process.cwd(),'tests'),structuredClone,AbortController,
+  setImmediate,console,rows,heights});
+"""
+        result = subprocess.run(["node", "-e", script, json.dumps(rows)], cwd=ROOT,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = json.loads(result.stdout)
+        self.assertEqual(found["types"], LAMP_TYPES, "the page's copy of the vocabulary")
+        for light, heights in zip(rows, found["heights"]):
+            with self.subTest(shape=light["shape"], model=light["model"]):
+                expected = [height for _, height in zone_points(light, SCREEN)]
+                self.assertEqual(len(heights), len(expected))
+                for client, bridge in zip(heights, expected):
+                    self.assertAlmostEqual(client, bridge)
 
 if __name__ == "__main__":
     unittest.main()

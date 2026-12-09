@@ -5,7 +5,7 @@ zone is a point (x, height) in layout centimeters; a segmented floor lamp also h
 a vertical span per zone, because its visibility is averaged over the segment.
 """
 
-from desk_layout import screen_size
+from desk_layout import FLOOR_ANCHOR_CM, LAMP_TYPES, row_mount, row_shape, screen_size
 from govee_models import MODELS
 
 # Tested values per Govee model come from the capability table (govee_models).
@@ -20,9 +20,6 @@ _ROLE_GEOMETRY = {
     "play-center": POINT,
     "play-right": POINT,
 }
-# A table lamp's position is its foot; Sync samples the screen for the middle of
-# its glowing shade, this high above the foot (Light Studio draws it the same way).
-TABLE_LENS_CM = 17
 # A native light with several channels and no known geometry spreads them evenly
 # along its orientation around its position, this far apart.
 CHANNEL_SPACING_CM = 10
@@ -52,6 +49,19 @@ def segment_spans(row):
             for index in range(zones)]
 
 
+def sample_height(row):
+    """Return the height where Sync samples a light that is one point: its anchor
+    plus its type's ``lens_cm``. A floor-mount type's lens is measured from its base,
+    FLOOR_ANCHOR_CM below the anchor; a table lamp's shade is 17 cm above its foot.
+    Light Studio's ``sampleHeight`` gives the same height."""
+    height = row["positionCm"]["height"]
+    entry = LAMP_TYPES.get(row_shape(row))
+    if entry is None:
+        return height
+    base = height - FLOOR_ANCHOR_CM if row_mount(row) == "floor" else height
+    return base + entry["lens_cm"]
+
+
 def zone_points(row, screen, zones=1):
     """Return one (x, height) point per zone, bottom to top or along the screen edge.
 
@@ -68,9 +78,7 @@ def zone_points(row, screen, zones=1):
         width, height = screen_size({"screen": screen})
         return [(center["x"] + u * width, center["height"] + v * height)
                 for u, v in SCREEN_ANCHORS]
-    x, height = row["positionCm"]["x"], row["positionCm"]["height"]
-    if row.get("shape") == "table":
-        height += TABLE_LENS_CM
+    x, height = row["positionCm"]["x"], sample_height(row)
     offsets = [(index - (zones - 1) / 2) * CHANNEL_SPACING_CM for index in range(zones)]
     if row.get("orientation") == "vertical":
         return [(x, height + offset) for offset in offsets]

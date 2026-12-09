@@ -28,7 +28,7 @@ const draftKey=id=>!id||id===FIRST_ROOM?'light-studio-grid-v3':'light-studio-gri
 let currentRoom=ROOM_ID.test(store.get(ROOM_KEY)||'')?store.get(ROOM_KEY):null,KEY=draftKey(currentRoom);
 // /api/rooms: the rooms in order, the Sync Box's room and where each light is.
 // roomsKnown: the room list answered, or the page fell back to one room without it.
-let roomsKnown=false,roomsInfo=null,roomsOpen=false,roomEditing=null,roomAdding=false,roomConfirm=null,roomNote=null,roomDragged=null,roomLayouts={},moveOpen=false;
+let roomsKnown=false,roomsInfo=null,roomsOpen=false,roomEditing=null,roomAdding=false,roomConfirm=null,roomNote=null,roomDragged=null,roomLayouts={},moveOpen=false,typeOpen=false;
 const SAVE_DELAY_MS=300,RETRY_MS=3000,DISCOVERY_POLL_MS=3000,LAYOUT_POLL_MS=3000;
 // About 20 updates a second: Sync frames arrive at 15-25 Hz and a loopback answer takes a few ms.
 const LIVE_POLL_MS=50,LIVE_DEADLINE_MS=1000,LIVE_FRESH_MS=1500;
@@ -48,9 +48,32 @@ const MIGRATED=[
  {id:'play-center',name:'Hue Play Center',model:'Hue Play',shape:'bar',zones:1,scale:50},
  {id:'play-right',name:'Hue Play Right',model:'Hue Play',shape:'bar',zones:1,scale:100}
 ];
-const SHAPES=['floor','strip','bar','table'];
-// A table lamp stands on its foot; the middle of its glowing shade is this high above it.
-const TABLE_LENS_CM=17;
+// Lamp types (the layout's shape): how a light looks and where it is mounted, from
+// lights_can_communicate_v2_core/lamp_types.TYPES. /api/discovery serves them with the
+// catalog; this copy draws a layout before it answers. lens_cm is the height of the light
+// above its anchor, where Sync samples the screen; a floor-mount light's lens is measured
+// from its base on the floor.
+const TYPE_FALLBACK={"floor":{"mount":"floor","height_cm":136,"width_cm":20,"lens_cm":70},"uplighter":{"mount":"floor","height_cm":150,"width_cm":30,"lens_cm":120},"floor-shade":{"mount":"floor","height_cm":150,"width_cm":40,"lens_cm":120},"table":{"mount":"surface","height_cm":30,"width_cm":18,"lens_cm":17},"strip":{"mount":"wall","height_cm":3,"width_cm":null,"lens_cm":0},"bar":{"mount":"free","height_cm":4,"width_cm":25,"lens_cm":0},"bulb":{"mount":"free","height_cm":12,"width_cm":7,"lens_cm":0},"spot":{"mount":"free","height_cm":10,"width_cm":8,"lens_cm":0},"pendant":{"mount":"ceiling","height_cm":30,"width_cm":30,"lens_cm":0},"ceiling":{"mount":"ceiling","height_cm":8,"width_cm":35,"lens_cm":0},"wall":{"mount":"wall","height_cm":20,"width_cm":15,"lens_cm":0},"panels":{"mount":"wall","height_cm":25,"width_cm":25,"lens_cm":0},"string":{"mount":"wall","height_cm":5,"width_cm":300,"lens_cm":0},"other":{"mount":"free","height_cm":15,"width_cm":15,"lens_cm":0}};
+const MOUNTS=['floor','surface','wall','ceiling','free'];
+const TYPE_LABELS={floor:'Floor lamp',uplighter:'Uplighter','floor-shade':'Floor lamp with shade',table:'Table lamp',strip:'Light strip',bar:'Light bar',bulb:'Bulb',spot:'Spotlight',pendant:'Pendant',ceiling:'Ceiling light',wall:'Wall light',panels:'Panels',string:'String lights',other:'Other'};
+let TYPES=JSON.parse(JSON.stringify(TYPE_FALLBACK)),SHAPES=Object.keys(TYPES);
+// The served vocabulary replaces the copy when every entry is well formed; 'other' always
+// stays. It answers whether the vocabulary changed.
+function takeTypes(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const size=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&v<=400,next={};
+ for(const [id,t] of Object.entries(value)){
+  if(!/^[a-z][a-z0-9-]{0,31}$/.test(id)||!t||typeof t!=='object'||!MOUNTS.includes(t.mount)||!size(t.height_cm)||!(t.width_cm===null||size(t.width_cm))||!(typeof t.lens_cm==='number'&&Number.isFinite(t.lens_cm)&&Math.abs(t.lens_cm)<=400))return false;
+  next[id]={mount:t.mount,height_cm:t.height_cm,width_cm:t.width_cm,lens_cm:t.lens_cm};
+ }
+ next.other??=TYPE_FALLBACK.other;
+ if(JSON.stringify(next)===JSON.stringify(TYPES))return false;
+ TYPES=next;SHAPES=Object.keys(next);return true;
+}
+// A type the page does not know reads as 'other'.
+const knownShape=shape=>SHAPES.includes(shape)?shape:'other';
+const typeOf=shape=>TYPES[shape]??TYPES.other??TYPE_FALLBACK.other;
+const typeLabel=shape=>TYPE_LABELS[shape]??String(shape).replace(/-/g,' ').replace(/^./,c=>c.toUpperCase());
 const realDevice=id=>/^device-[a-f0-9]{32}$/.test(id||'');
 // A lamp the core can drive: a discovered device or one of the six migrated lamps.
 const linkable=id=>realDevice(id)||MIGRATED.some(s=>s.id===id);
@@ -90,8 +113,16 @@ async function refreshNames(){
   const b=await r.json();if(b&&typeof b.names==='object'&&b.names&&!Array.isArray(b.names))takeNames(b.names);
  }catch{}
 }
-// The drawing form: the monitor strip wraps the monitor; other strips draw as bars.
-const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:'bar';
+// The drawing form: the monitor strip wraps the monitor; other strips draw as bars. The floor
+// column and the table lamp have their own drawing; every other type draws a placeholder ('lamp').
+const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:shape==='strip'||shape==='bar'?'bar':'lamp';
+// Where a light stands: the floor column on the floor, a table lamp on a top; strips and bars
+// keep their free placement; a placeholder follows its type's mount.
+const mountOf=l=>l.form==='floor'?'floor':l.form==='table'?'surface':l.form==='lamp'?typeOf(l.shape).mount:'free';
+// A floor-mount light's height (h) is its base on the floor; its saved anchor is FLOOR_ANCHOR above it.
+const onFloor=l=>mountOf(l)==='floor';
+// A surface light (a table lamp) stands on its foot: on a top or the floor.
+const onSurface=l=>mountOf(l)==='surface';
 // The lamp that wraps the monitor: the Monitor Strip, or in a room without it the first
 // connected light strip (a Hue gradient strip is made for a screen). Any other strip
 // draws as a bar.
@@ -118,11 +149,13 @@ function defaults(){
  return {room:'Office',environment,lamps:[]};
 }
 function monitorWidthCm(inches){return inches*2.54*16/Math.hypot(16,9)}
-function minimumHeight(l,env=environment){if(l.form==='floor'||l.form==='table')return 0;if(l.form==='strip')return Math.ceil((env.inches*2.54*9/Math.hypot(16,9)/2+4.8)/5)*5;return l.vertical?15:5}
+function minimumHeight(l,env=environment){if(onFloor(l)||onSurface(l))return 0;if(l.form==='strip')return Math.ceil((env.inches*2.54*9/Math.hypot(16,9)/2+4.8)/5)*5;return l.vertical?15:5}
 // Layout anchors must stay within x -200..400 cm and height 0..300 cm (desk_layout);
 // a floor lamp's anchor is its bottom + 60 cm.
-const X_LIMIT=300;
-function maximumHeight(l){return l.form==='floor'?300-FLOOR_ANCHOR:300}
+const X_LIMIT=300,ROOM_HEIGHT=300;
+function maximumHeight(l){return onFloor(l)?ROOM_HEIGHT-FLOOR_ANCHOR:ROOM_HEIGHT}
+// A ceiling light hangs just below the ceiling, its middle half its height below it.
+function ceilingHeight(l){return Math.floor((ROOM_HEIGHT-Math.max(STEP,typeOf(l.shape).height_cm/2))/STEP)*STEP}
 const clampX=l=>{l.x=clamp(Math.round(l.x/5)*5,-X_LIMIT,X_LIMIT)};
 function clampFixture(l,env=environment){clampX(l);l.d=clamp(Math.round(finite(l.d,0,ROOM_DEPTH,DEPTH_DEFAULTS.free)/5)*5,0,ROOM_DEPTH);l.h=clamp(Math.round(l.h/5)*5,minimumHeight(l,env),maximumHeight(l))}
 const deskPiece=(env=environment)=>env.desk?{kind:'desk',x:env.deskX??0,width:env.width,height:env.height,depth:env.deskDepth??0,deep:env.deskDeep??PIECE_DEEP.desk.fallback}:null;
@@ -241,7 +274,7 @@ function fromLayout(source){
  const place=(lamp,row)=>{
   lamp.x=finite(row.positionCm.x,-400,600,DESK_CENTER)-DESK_CENTER;
   const height=finite(row.positionCm.height,-400,600,0);
-  lamp.h=lamp.form==='floor'?height-FLOOR_ANCHOR:height;
+  lamp.h=onFloor(lamp)?height-FLOOR_ANCHOR:height;
   lamp.d=finite(row.positionCm.depth,0,ROOM_DEPTH,DEPTH_DEFAULTS.free);
   lamp.scale=Math.round(finite(row.scale,0,100,lamp.scale));
   // The correction without Sync is the lamp's own value; a row without it starts from the Sync one.
@@ -256,7 +289,7 @@ function fromLayout(source){
   const real=realDevice(row?.id),virtual=virtualDevice(row?.id),migrated=MIGRATED.find(s=>s.id===row?.id);
   if(!real&&!virtual&&!migrated||!rows.has(row.id)||lamps.some(l=>l.id===row.id))continue;
   if(migrated){lamps.push(place(migratedLamp(migrated),row));continue}
-  const shape=SHAPES.includes(row.shape)?row.shape:'bar';
+  const shape=knownShape(row.shape);
   const zones=real&&Number.isInteger(row.zones)?clamp(row.zones,1,32):shape==='floor'?7:shape==='strip'?9:1;
   lamps.push(place({id:row.id,name:String(row.name??'New lamp').slice(0,real?80:35),model:real?String(row.model||'').slice(0,64):'Layout only',shape,form:formOf(row.id,shape),zones,unbound:true,scale:80},row));
  }
@@ -278,7 +311,7 @@ function pack(m={room,environment,lamps}){
   syncZone:zone(env.zones.sync),sceneZone:zone(env.zones.scene),syncFalloff:env.fade.sync,sceneFalloff:env.fade.scene,
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
-  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
+  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
    ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
@@ -326,7 +359,7 @@ function deepFor(p,v){const [lo,hi]=PIECE_DEEP[p.kind].range;return clamp(onGrid
 function clampMovable(l){
  if(isPiece(l)){clampPiece(l);return}
  if(l===strip()){clampScreen(l);return}
- if(l.kind!=='box'){clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h);return}
+ if(l.kind!=='box'){clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h);return}
  l.x=clampBoxX(l.x);l.h=0;
  if(!environment.box&&l.x!==boxX())environment.box=l;
 }
@@ -344,8 +377,8 @@ const barOn=(p,l)=>l.form==='bar'&&Math.abs(l.x-p.x)<=p.width/2&&(l.d??0)>pieceB
 function surfaceBelow(x,d,h){return Math.max(0,...[deskPiece(),...(environment.cabinets??[])].filter(p=>covers(p,x,d)&&p.height<=h).map(p=>p.height))}
 function ridersOf(get){
  const p0=get();if(!p0)return {list:[]};
- const on=l=>l.form==='table'?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
- return {x0:p0.x,d0:pieceBack(p0),front0:pieceFront(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:l.form==='table'})),
+ const on=l=>onSurface(l)?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
+ return {x0:p0.x,d0:pieceBack(p0),front0:pieceFront(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:onSurface(l)})),
   screen:desk&&environment.display?{x:strip().x,d:strip().d??0}:null,box:desk&&environment.box?{x:environment.box.x}:null,follow:desk?seatStart():null};
 }
 // The seat keeps its place relative to the screen: where the screen and the seat stood when an
@@ -686,18 +719,24 @@ function syncSegment(low,high,upper,fade){
 // strip that wraps the display in its place samples from its own saved place and depth.
 const followsScreen=l=>l.id===MONITOR;
 function syncPlace(l){return l.barAt?{x:l.barAt.x,h:l.barAt.h,d:l.barAt.d??0}:{x:l.x,h:l.h,d:l.d||0}}
-// Where a zone is on the room: a floor light's segment middle, else where Sync samples it.
-function zoneHeight(l,i){const p=syncPlace(l);return l.form==='floor'?p.h+6+(i+.5)*128/7:sampleHeight({form:l.form,h:p.h})}
+// The seven-segment floor lamp (H6076), like light_geometry.geometry_for: the two Govee role
+// lamps and a light of that model. Any other floor column is one light, however many zones.
+const segmentedFloor=l=>l.form==='floor'&&(l.id==='govee-left'||l.id==='govee-right'||l.model==='H6076');
+// Where a zone is on the room: a segmented floor light's segment middle, else where Sync samples it.
+function zoneHeight(l,i){const p=syncPlace(l);return segmentedFloor(l)?p.h+6+(i+.5)*128/7:sampleHeight({form:l.form,shape:l.shape,h:p.h})}
 function syncProjection(l){
  // Sync samples the picture on the display: a room without one has no samples.
  if(!environment.display||l.unbound||l.enabled===false||syncRole(l)!=='sync')return [];
  if(followsScreen(l)){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height),spread:0}))}
  const {x,h:base,d:depth}=syncPlace(l),spread=syncSpread(depth);
- if(l.form==='floor'){const b=syncBounds(x);return Array.from({length:7},(_,i)=>{const lo=base+6+i*128/7,hi=base+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(x,center,depth),gain,spread}})}
+ if(segmentedFloor(l)){const b=syncBounds(x);return Array.from({length:7},(_,i)=>{const lo=base+6+i*128/7,hi=base+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(x,center,depth),gain,spread}})}
  const h=zoneHeight(l,0);return [{point:seenPoint(x,h,depth),gain:syncGain(x,h),spread}];
 }
-// Where Sync samples a one-zone lamp: a table lamp's shade, else the lamp's position.
-function sampleHeight(l){return l.form==='table'?l.h+TABLE_LENS_CM:l.h}
+// Where Sync samples a lamp that is one light: its type's lens above its anchor (a table
+// lamp's shade 17 cm above its foot). A floor-mount light's h is its base and its lens is
+// measured from there. Strips and bars have no lens. light_geometry.zone_points samples
+// at the same height.
+function sampleHeight(l){return l.h+typeOf(l.shape).lens_cm}
 function syncSummary(l){const rows=syncProjection(l);return {rows,active:rows.filter(r=>r.gain>1e-8).length}}
 function zoneColor(l,i){
  const colors=liveColors(l),c=colors?.[Math.min(i,colors.length-1)];return c&&c.some(v=>v>0)?rgbHex(light(c).rgb):NEUTRAL_RAY;
@@ -705,6 +744,22 @@ function zoneColor(l,i){
 
 // ------------------------------------------------------------- drawing --
 const glyph={floor:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11 3v17M6 22h10"/><path d="M11 3v13" stroke-width="3" stroke-linecap="round"/></svg>',bar:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="9" width="18" height="6" rx="3"/></svg>',strip:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 20V5h16v15"/></svg>',table:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 14V7a5 5 0 0 1 10 0v7Z"/><path d="M6 14h10M7 20h8M9 14.5c1 2 1 3.5-1 5.5M13 14.5c-1 2-1 3.5 1 5.5"/></svg>',desk:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 9h20M4 9v12M18 9v12"/></svg>',monitor:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="20" height="14" rx="2"/><path d="M11 18v4M6 22h10"/></svg>'};
+// The type glyphs: one small drawing per lamp type for the lists. An unknown type has the Other one.
+{const g=d=>'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+d+'</svg>';
+ Object.assign(glyph,{
+  uplighter:g('<path d="M11 9v11M7 22h8"/><path d="M6 4h10l-2.5 5h-5Z"/>'),
+  'floor-shade':g('<path d="M11 11v9M7 22h8"/><path d="M8 3h6l3 8H5Z"/>'),
+  bulb:g('<path d="M8 15.5a5.5 5.5 0 1 1 6 0V18H8Z"/><path d="M9 21h4"/>'),
+  spot:g('<path d="M4 9h6l7-4v14l-7-4H4Z"/>'),
+  pendant:g('<path d="M11 2v9"/><path d="M4.5 17a6.5 6.5 0 0 1 13 0Z"/>'),
+  ceiling:g('<path d="M3 5h16"/><path d="M5 5a6 5.5 0 0 0 12 0"/>'),
+  wall:g('<path d="M5 4v16"/><path d="M5 7a5 5 0 0 1 0 10"/>'),
+  panels:g('<path d="M6 4h5l2.5 4.5L11 13H6L3.5 8.5Z"/><path d="M11 13h5l2.5 4.5L16 22h-5l-2.5-4.5Z"/>'),
+  string:g('<path d="M2 6c6 6 12 6 18 0"/><circle cx="6" cy="11" r="1.6"/><circle cx="11" cy="12.5" r="1.6"/><circle cx="16" cy="11" r="1.6"/>'),
+  other:g('<circle cx="11" cy="12" r="6.5"/><circle cx="11" cy="12" r="2"/>')
+ });
+}
+const glyphOf=shape=>glyph[SHAPES.includes(shape)?shape:'other']??glyph.other;
 const closeIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m5 5 10 10M15 5 5 15"/></svg>';
 const trashIcon='<svg viewBox="-7 -7 14 14" aria-hidden="true"><path d="M-4.4 -3H4.4M-2.2 -3V-4.6H2.2V-3M-3.3 -3l.6 7.4H2.7l.6-7.4"/></svg>';
 const plusIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 4v12M4 10h12"/></svg>';
@@ -717,7 +772,8 @@ const chipIcons={
  blink:'<path d="M2 0A2 2 0 1 1 -2 0A2 2 0 1 1 2 0M0 -5.6V-4M0 4V5.6M-5.6 0H-4M4 0H5.6M-4 -4l1.1 1.1M2.9 2.9 4 4M4 -4 2.9 -2.9M-2.9 2.9-4 4"/>',
  reset:'<path d="M-4 -1.5A4.2 4.2 0 1 1 -2.6 3.2M-4 -1.5V-5M-4 -1.5H-0.6"/>',
  remove:'<path d="M-4.4 -3H4.4M-2.2 -3V-4.6H2.2V-3M-3.3 -3l.6 7.4H2.7l.6-7.4"/>',
- room:'<path d="M-4.8 -0.4 0 -4.6 4.8 -0.4M-3.5 -1.5V4.6H3.5V-1.5"/>'
+ room:'<path d="M-4.8 -0.4 0 -4.6 4.8 -0.4M-3.5 -1.5V4.6H3.5V-1.5"/>',
+ type:'<path d="M-3.6 -0.8 -2.2 -5H2.2L3.6 -0.8ZM0 -0.8V4M-2.6 4.8H2.6"/>'
 };
 function iconSvg(id){return '<svg viewBox="-7 -7 14 14" aria-hidden="true">'+chipIcons[id]+'</svg>'}
 function knob(kind,x,y,cursor,label){return '<g class="handle'+(drag?.handle===kind?' active':'')+'" data-handle="'+kind+'" style="cursor:'+cursor+'" data-tooltip="'+label+'" aria-label="'+label+'"><circle cx="'+x+'" cy="'+y+'" r="14" fill="transparent"/><circle class="knob" cx="'+x+'" cy="'+y+'" r="5.5"/></g>'}
@@ -756,6 +812,7 @@ function lampBox(l){
  if(l.form==='floor')return {left:-25,right:25,top:-239,bottom:238};
  if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16;return {left:-w-24,right:w+24,top:-h-24,bottom:h+6}}
  if(l.form==='table')return {left:-32,right:32,top:-94,bottom:6};
+ if(l.form==='lamp'){const f=placeholderFrame(l);return {left:-f.w/2-6,right:f.w/2+6,top:f.top-6,bottom:f.top+f.h+6}}
  return l.vertical?{left:-23,right:23,top:-55,bottom:55}:{left:-55,right:55,top:-23,bottom:23};
 }
 function lampFrame(l){
@@ -986,6 +1043,32 @@ function washBoost(colors){
  const sat=lit.reduce((a,c)=>a+(Math.max(...c)-Math.min(...c))/Math.max(...c),0)/lit.length;
  return +(1+.8*(1-sat)).toFixed(3);
 }
+// A neutral stand-in for a type without its own drawing yet: a rounded body of the type's
+// size (3.3 units a cm, like the room) whose face glows, and a soft wall light round it. A
+// floor or surface light stands on its origin; any other hangs centred on it. The visual
+// library replaces this pair of functions.
+function placeholderFrame(l){
+ const t=typeOf(l.shape),w=clamp((t.width_cm??t.height_cm)*CAMERA_SCALE,20,400),h=clamp(t.height_cm*CAMERA_SCALE,16,500);
+ const grounded=t.mount==='floor'||t.mount==='surface',top=grounded?-h:-h/2;
+ // The light: a grounded type's lens above its foot, inside its body; else its middle.
+ const glow=grounded?-clamp(t.lens_cm*CAMERA_SCALE,h*.15,h*.9):0;
+ return {w,h,top,glow};
+}
+function placeholderArt(l,glowOpacity){
+ const {w,h,top,glow}=placeholderFrame(l),r=num(Math.min(w,h)/2*.6),inset=Math.min(4,w/6,h/6);
+ // The glowing face: all of a small light; on a tall one a window round its light.
+ const fh=h>w*1.6?Math.min(h-2*inset,Math.max(w*1.2,40)):h-2*inset;
+ const fy=clamp(glow-fh/2,top+inset,top+h-inset-fh),fr=num(Math.max(0,Math.min(w-2*inset,fh)/2*.6));
+ const face='x="'+num(-w/2+inset)+'" y="'+num(fy)+'" width="'+num(w-2*inset)+'" height="'+num(fh)+'" rx="'+fr+'"';
+ const rx=num(w/2+90),ry=num(Math.min(h/2,220)+80),a=washShare(Math.PI*rx*ry);
+ return {
+  box:'x="'+num(-w/2-6)+'" y="'+num(top-6)+'" width="'+num(w+12)+'" height="'+num(h+12)+'"',
+  body:'<ellipse class="contact-shadow" cx="3" cy="'+num(top+h+2)+'" rx="'+num(w/2+6)+'" ry="4"/><rect x="'+num(-w/2)+'" y="'+num(top)+'" width="'+num(w)+'" height="'+num(h)+'" rx="'+r+'" fill="url(#body-metal)" stroke="#64738a" stroke-width="1"/>',
+  wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+a+'" cx="0" cy="'+num(glow)+'" rx="'+rx+'" ry="'+ry+'"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(glow)+'" rx="'+num(w/2+30)+'" ry="'+num(Math.min(h/2,160)+30)+'"/>',
+  off:'<rect class="lens-off" '+face+'/>',
+  lens:'<rect '+face+' fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="'+num(Math.min(30,w*.6))+'" opacity=".25" d="M0 '+num(fy+4)+'V'+num(fy+fh-4)+'"/>'
+ };
+}
 function lampSvg(l){
  const colors=liveColors(l),beam=beamColor(colors),power=opacityText(lampLevel(colors));
  let box='',body='',wash='',off='',lens='',hit='';
@@ -1018,6 +1101,8 @@ function lampSvg(l){
   wash='<ellipse class="render-wash" opacity="'+(glowOpacity*1.1)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="-57" rx="110" ry="100"/><ellipse class="render-wash" opacity="'+(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="-57" rx="60" ry="55"/>';
   off='<path class="lens-off solid" d="'+shade+'"/>';
   lens='<path d="'+shade+'" fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="40" opacity=".25" d="M0 -40V-74"/><path class="object-edge" d="M-21 -36V-70"/>';
+ }else if(l.form==='lamp'){
+  ({box,body,wash,off,lens}=placeholderArt(l,glowOpacity));
  }else{
   box=l.vertical?'x="-23" y="-55" width="46" height="110"':'x="-55" y="-23" width="110" height="46"';
   const rotation=l.vertical?-90:0;
@@ -1033,8 +1118,7 @@ function lampSvg(l){
 }
 const BEZEL=5;
 // The room: the front wall, a floor with a 50 cm grid that runs toward the viewer and faint
-// side walls, 600 cm wide (x -300..300), 300 cm high and 300 cm deep.
-const ROOM_HEIGHT=300;
+// side walls, 600 cm wide (x -300..300), 300 cm high (ROOM_HEIGHT) and 300 cm deep.
 // An SVG path point of a room place.
 const spot=(x,h,d)=>{const p=camera.at(x,h,d);return num(p.x)+' '+num(p.y)};
 function roomWallSvg(){
@@ -1163,7 +1247,7 @@ function syncBoxSvg(){
 }
 // What is drawn under the selected light, over the objects: its place on the floor (a dashed
 // ring) and, for a light above the floor, a line down to it. Other lights draw neither.
-const lightRadius=l=>l.form==='floor'?12:l.form==='table'?10:14;
+const lightRadius=l=>l.form==='floor'||l.form==='lamp'?12:l.form==='table'?10:14;
 function lightMarkSvg(l){
  const d=l.d||0,foot=camera.at(l.x,0,d),r=camera.floorRadii(lightRadius(l),d);
  let out='<ellipse class="floor-mark" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(r.rx)+'" ry="'+num(r.ry)+'"/>';
@@ -1193,6 +1277,7 @@ function lampSamples(l){
  const o=lampOrigin(l),pts=[],line=(x0,y0,x1,y1,n)=>{for(let i=0;i<=n;i++)pts.push([x0+(x1-x0)*i/n,y0+(y1-y0)*i/n])},grid=(x0,x1,y0,y1,nx,ny)=>{for(let j=0;j<=ny;j++)line(x0,y0+(y1-y0)*j/ny,x1,y0+(y1-y0)*j/ny,nx)};
  if(l.form==='floor')grid(-6,6,-222,218,2,22);
  else if(l.form==='table')grid(-24,24,-84,-2,4,6);
+ else if(l.form==='lamp'){const f=placeholderFrame(l);grid(-f.w/2+3,f.w/2-3,f.top+3,f.top+f.h-3,4,6)}
  else if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16,X=w+11,T=-h-11;line(-X,h,-X,T,8);line(-X,T,X,T,16);line(X,T,X,h,8)}
  else{grid(-40,40,-11,11,8,2);if(l.vertical)pts.forEach(p=>{const [x,y]=p;p[0]=y;p[1]=-x})}
  return pts.map(([x,y])=>[o.x+x*o.k,o.y+y*o.k]);
@@ -1456,7 +1541,7 @@ function roomBox(){
 function deskBox(){
  const g=sceneGeometry(),lit=activeLamps(),cabinets=environment.cabinets??[],far=x=>Math.abs(x-CAMERA_X);
  const front=p=>(p.depth??0)+(p.deep??0),desk=deskPiece(),pieces=[desk,...cabinets].filter(Boolean);
- const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.vertical?65:35;
+ const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.form==='lamp'?-placeholderFrame(l).top+20:l.vertical?65:35;
  const top=Math.min(90,environment.display?g.cy-g.mh/2-28:90,...lit.map(l=>{const o=lampOrigin(l);return o.base-lift(l)*o.k}),...cabinets.map(c=>camera.at(c.x,c.height,c.depth??0).y-50));
  // Widen the view symmetrically so a lamp placed far from the desk stays visible.
  const reach=Math.max(500,...lit.map(l=>{const f=lampFrame(l);return far(f.x)+90*f.k}),environment.display?far(g.cx)+g.mw/2+90:0,
@@ -1539,7 +1624,7 @@ function renderList(){$('#count').textContent=activeLamps().length}
 function syncScreen(){
  const w=wrapOf(lamps);
  for(const l of lamps){
-  if(l.form==='floor'||l.form==='table')continue;
+  if(l.form==='floor'||l.form==='table'||l.form==='lamp')continue;
   if(l===w&&l.form!=='strip'){l.barAt={x:l.x,h:l.h,d:l.d};l.x=environment.screen.x;l.h=environment.screen.h;l.d=environment.screen.d}
   else if(l!==w&&l.form==='strip'&&l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
   l.form=l===w?'strip':'bar';
@@ -1717,7 +1802,7 @@ function changeField(key,value){
   clampScreen(strip());seatFollow(follow);
  }else if(l?.kind==='cabinet'){
   keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else if(key==='depth'){l.depth=value;clampPiece(l)}else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
- }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
+ }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h)}
  recordChange(before);renderScene();renderHistory();
 }
 function dragHandle(kind,p){
@@ -1736,7 +1821,7 @@ function dragHandle(kind,p){
   // The size is read from the display centre of the press: clearing the tabletop lifts the centre, which must not feed back (the lift is worked out again from that centre at every step).
   const g=drag.size??=Object.assign(sceneGeometry(),{h:s.h}),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),...DISPLAY_INCHES);const follow=seatStart();s.h=g.h;clampScreen(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
- else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
+ else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h)}}
 
  if(snapshot()===before)return;
  drag.moved=true;renderScene();renderInspector();renderHistory();
@@ -1819,11 +1904,11 @@ function ipField(a){return field({inputmode:'decimal',maxlength:15,autocomplete:
 
 // ---------------------------------------------------------- lamp card --
 function zonesText(n){return n+' '+(n===1?'zone':'zones')}
-function lampInfo(l){return l.model+' · '+zonesText(l.zones)}
+function lampInfo(l){return lampSub(l.model,l.zones)}
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 let menuHideTimer=null;
 function closeObjectMenu(){
- if(!menuOpen)return;if(cal)closeCalibrate(false);menuOpen=false;connectPrompt=null;moveOpen=false;
+ if(!menuOpen)return;if(cal)closeCalibrate(false);menuOpen=false;connectPrompt=null;moveOpen=false;typeOpen=false;
  const menu=$('#object-menu'),c=$('#stage').querySelector('[data-chip-action="more"]');c?.classList.remove('open');c?.setAttribute('aria-expanded','false');
  clearTimeout(menuHideTimer);
  if(reduceMotion()){menu.hidden=true;return}
@@ -1874,6 +1959,8 @@ function cardMenu(l){
   +(syncHere()?'<div class="card-field'+(l.unbound?' disabled':'')+'"><span>During Sync</span>'+seg('role-',[['sync','Sync'],['own','Own light']].concat(isRole(l.id)?[['off','Off']]:[]),syncRole(l),l.unbound)+'</div>':'')
   +'<div class="card-list"><button class="card-row" data-menu="blink"'+(l.unbound?' disabled title="Not connected"':'')+'>'+iconSvg('blink')+'<span>Blink</span></button>'
   +(l.shape==='bar'?'<button class="card-row" data-menu="rotate">'+iconSvg('rotate')+'<span>Rotate 90°</span></button>':'')
+  // The six migrated lamps keep their built-in type.
+  +'<button class="card-row" data-menu="type"'+(isRole(l.id)?' disabled title="This lamp keeps its type"':'')+'>'+iconSvg('type')+'<span>Type</span><em>'+esc(typeLabel(l.shape))+'</em>'+iconSvg('next')+'</button>'
   +'<button class="card-row" data-menu="calibrate">'+iconSvg('calibrate')+'<span>Calibrate</span><em>'+calSummary(l)+'</em>'+iconSvg('next')+'</button>'
   +(movable(l)?'<button class="card-row" data-menu="move">'+iconSvg('room')+'<span>Move to room</span>'+iconSvg('next')+'</button>':'')+'</div>'
   +'<div class="card-list card-end"><button class="card-row danger" data-menu="remove">'+iconSvg('remove')+'<span>Remove from layout</span></button></div>';
@@ -2073,6 +2160,9 @@ function menuAction(id){
  if(id==='rotate'){rotateSelected();return true}
  if(id==='calibrate'){openCalibrate(l);return true}
  if(id==='move'){openMovePage(l);return true}
+ if(id==='type'){openTypePage(l);return true}
+ if(id==='type-back'){closeTypePage();return true}
+ if(id.startsWith('type-to-')){setLampType(l,id.slice(8));return true}
  if(id==='move-back'){closeMovePage();return true}
  if(id.startsWith('move-to-')){moveLamp(l,id.slice(8));return true}
  if(!cal)return false;
@@ -2238,7 +2328,7 @@ function openLampCard(id){
 }
 
 // ---------------------------------------------------------- lamp panel --
-let panelKind=null,confirmRemove=null,pendingDevice=null;
+let panelKind=null,confirmRemove=null,pendingDevice=null,typeAsk=null;
 let discovery=null,discoveryTimer=null,discoverySession=0,discoveryLoading=null;
 function catalogRows(){return discovery&&discovery.connected===true&&Array.isArray(discovery.devices)?discovery.devices.filter(d=>d&&realDevice(d.id)):[]}
 // Discovered lamps that are not in the layout. A migrated lamp is found under its
@@ -2246,13 +2336,19 @@ function catalogRows(){return discovery&&discovery.connected===true&&Array.isArr
 function catalogEntries(){
  return catalogRows().map(d=>{const m=MIGRATED.find(s=>s.id===d.layout_id);return m?{...d,id:m.id,shape:m.shape,zones:m.zones,selectable:true}:d})
   .filter(d=>(!d.layout_id||MIGRATED.some(s=>s.id===d.id))&&!lamps.some(l=>l.id===d.id)&&!elsewhere(d.id))}
+// Why a found lamp cannot be added. A lamp without a known type can: the owner chooses it.
+// The core lists no plugs; a row that is not a light is not listed here either.
+const BLOCKED={white_only:'White only',ambiguous:'Address is ambiguous'};
 function catalogReason(d){
- if(d.ambiguous!==false)return 'Ambiguous';
- if(d.supported!==true||!SHAPES.includes(d.shape)||!Number.isInteger(d.zones))return 'Unsupported';
+ if(d.supported!==true||!Number.isInteger(d.zones))return 'Unsupported';
+ if(Object.hasOwn(BLOCKED,d.blocked??''))return BLOCKED[d.blocked];
+ if(d.ambiguous!==false)return BLOCKED.ambiguous;
  if(d.online!==true)return 'Offline';
  if(d.selectable!==true)return 'Unavailable';
  return '';
 }
+// The model and zones under a lamp's name; a light without a model shows its zones alone.
+function lampSub(model,zones){return [model?String(model):'',Number.isInteger(zones)?zonesText(zones):''].filter(Boolean).join(' · ')}
 function removedLamps(){return lamps.filter(l=>l.enabled===false)}
 function lampSwatch(l){
  const colors=liveColors(l);
@@ -2373,7 +2469,7 @@ function addFurniture(kind){
  selected=kind;render();tell(FURNITURE[kind].name+' added');
 }
 function foundRows(){
- const back=removedLamps().map(l=>'<div class="lp-row found"><span class="lp-glyph">'+glyph[l.shape]+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(lampInfo(l))+'</span></span>'+btn(plusIcon,{'data-restore':l.id,'aria-label':'Return '+l.name,'data-tooltip':'Return to its place'},'sm square')+'</div>').join('');
+ const back=removedLamps().map(l=>'<div class="lp-row found"><span class="lp-glyph">'+glyphOf(l.shape)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(lampInfo(l))+'</span></span>'+btn(plusIcon,{'data-restore':l.id,'aria-label':'Return '+l.name,'data-tooltip':'Return to its place'},'sm square')+'</div>').join('');
  // Devices Light Studio cannot place as a lamp (plugs, other kinds) are not listed.
  const items=catalogEntries().map(e=>({e,reason:catalogReason(e)})).filter(i=>i.reason!=='Unsupported');
  if(!items.length&&!back){
@@ -2383,8 +2479,8 @@ function foundRows(){
   return '';
  }
  // Lamps that can be placed come first, then the others by how close they are to usable.
- const rank=i=>['','Offline','Unavailable','Ambiguous'].indexOf(i.reason);
- return back+items.sort((a,b)=>rank(a)-rank(b)).map(({e,reason})=>{return '<div class="lp-row found'+(reason?' unavailable':'')+'"><span class="lp-glyph">'+(glyph[e.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(e.name)+'</span><span class="lp-sub">'+esc(e.model)+(Number.isInteger(e.zones)?' · '+zonesText(e.zones):'')+'</span></span>'+(reason?'<span class="lp-status">'+reason+'</span>':btn(plusIcon,{'data-place':e.id,'aria-label':'Place '+e.name,'data-tooltip':'Place in the room'},'sm square'))+'</div>'}).join('');
+ const rank=i=>['','Offline','Unavailable',BLOCKED.white_only,BLOCKED.ambiguous].indexOf(i.reason);
+ return back+items.sort((a,b)=>rank(a)-rank(b)).map(({e,reason})=>{return '<div class="lp-row found'+(reason?' unavailable':'')+'"'+(reason?' aria-disabled="true"':'')+'><span class="lp-glyph">'+glyphOf(e.shape)+'</span><span><span class="lp-name">'+esc(e.name)+'</span><span class="lp-sub">'+esc(lampSub(e.model,e.zones))+'</span></span>'+(reason?'<span class="lp-status">'+reason+'</span>':btn(plusIcon,{'data-place':e.id,'aria-label':'Place '+e.name,'data-tooltip':'Place in the room'},'sm square'))+'</div>'}).join('');
 }
 // The physical Hue bridge: Light Studio pairs it after its link button is pressed.
 // The keys stay in the core's private state; the page only sees name and address.
@@ -2595,8 +2691,18 @@ function boxRoomClick(e){
  return true;
 }
 const PANEL_FOCUS=['data-furniture-add','data-box-room','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+// A found lamp without a type: the panel asks for it, one row per type, then placement starts.
+function askType(id){typeAsk=id;const p=$('#lamp-panel');paintPanel();if(p){p.scrollTop=0;p.querySelector('[data-type-pick]')?.focus({preventScroll:true})}}
+function typeAskHtml(entry){
+ return '<div class="lp-head lp-ask">'+iconBtn(iconSvg('back'),'Back',{'data-type-back':true,'data-tooltip':'Back · Esc'})+'<h2>What kind of lamp is this?</h2></div>'
+  +'<div class="lp-section"><span>'+esc(entry.name)+'</span></div>'
+  +SHAPES.map(id=>'<button type="button" class="lp-row type-row" data-type-pick="'+esc(id)+'"><span class="lp-glyph">'+glyphOf(id)+'</span><span class="lp-name">'+esc(typeLabel(id))+'</span><span></span></button>').join('');
+}
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
+ const asked=typeAsk&&catalogEntries().find(e=>e.id===typeAsk&&!catalogReason(e));
+ if(typeAsk&&!asked)typeAsk=null;
+ if(asked){const focus=p.contains(document.activeElement)&&document.activeElement.getAttribute('data-type-pick');p.innerHTML=typeAskHtml(asked);p.scrollTop=top;if(focus)p.querySelector('[data-type-pick="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});return}
  const active=p.contains(document.activeElement)?document.activeElement:null;
  const focusAttr=active&&PANEL_FOCUS.find(a=>active.hasAttribute(a)),focusValue=focusAttr&&active.getAttribute(focusAttr);
  const found=foundRows();
@@ -2640,7 +2746,7 @@ function openPanel(kind){
  startDiscovery();
 }
 function closePanel(){
- confirmRemove=null;boxRoomAsk=false;$('#lamp-panel').hidden=true;panelKind=null;markLamp(null);stopDiscovery();
+ confirmRemove=null;boxRoomAsk=false;typeAsk=null;$('#lamp-panel').hidden=true;panelKind=null;markLamp(null);stopDiscovery();
  $('#list-toggle').setAttribute('aria-expanded','false');$('#list-toggle').classList.remove('active');
  if(document.activeElement?.id==='list-toggle')document.activeElement.blur();
 }
@@ -2661,7 +2767,7 @@ function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discove
 async function refreshDiscovery(session){
  if(panelKind!=='list'&&setupShown!=='lamps'||session!==discoverySession||discoveryLoading===session)return;
  discoveryLoading=session;
- try{const response=await fetch('/api/discovery',{cache:'no-store'});if(!response.ok)throw new Error('discovery');const snapshot=await response.json();if(session===discoverySession)discovery=snapshot}
+ try{const response=await fetch('/api/discovery',{cache:'no-store'});if(!response.ok)throw new Error('discovery');const snapshot=await response.json();if(session===discoverySession){discovery=snapshot;if(takeTypes(snapshot?.types)&&!drag)render()}}
  catch{if(session===discoverySession)discovery={connected:false,devices:[],providers:{}}}
  finally{
   if(discoveryLoading===session)discoveryLoading=null;
@@ -2671,29 +2777,42 @@ async function refreshDiscovery(session){
 
 // ------------------------------------------------------------ placement --
 function cancelPlacement(){pendingDevice=null;$('#placement-ghost')?.remove();$('#placement-hint').hidden=true;$('#app').classList.remove('placing')}
-function beginPlacement(id){
- const entry=catalogEntries().find(e=>e.id===id);if(!entry||catalogReason(entry))return;
+// A found lamp without a type asks for one first (askType); the chosen type is the lamp's shape.
+function beginPlacement(id,shape){
+ const found=catalogEntries().find(e=>e.id===id);if(!found||catalogReason(found))return;
  if(lamps.length>=MAX_ROWS){tell('The layout holds up to '+MAX_ROWS+' lamps');return}
- closePanel();cancelPlacement();
+ const chosen=SHAPES.includes(shape)?shape:SHAPES.includes(found.shape)?found.shape:null;
+ if(!chosen){askType(id);return}
+ const entry={...found,shape:chosen};
+ typeAsk=null;closePanel();cancelPlacement();
  pendingDevice={...entry,form:formOf(entry.id,entry.shape)};$('#app').classList.add('placing');
  const hint=$('#placement-hint');hint.textContent='Click in the room to place '+entry.name+' · Esc to cancel';hint.hidden=false;
- paintPlacementGhost({x:entry.shape==='floor'?105:45,h:entry.shape==='floor'?0:entry.shape==='table'?environment.height:65});
+ const ghost={id:entry.id,shape:entry.shape,form:pendingDevice.form,vertical:false},mount=mountOf(ghost);
+ paintPlacementGhost({x:mount==='floor'?105:45,h:mount==='floor'?0:mount==='surface'?environment.height:mount==='ceiling'?ceilingHeight(ghost):65});
+}
+// The height a light of this form and type takes at a place: on the floor, on the top under
+// it, under the ceiling, or (wall and free lights) the height it was given.
+function mountHeight(l,x,d,h){
+ const mount=mountOf(l);
+ return mount==='floor'?0:mount==='surface'?surfaceNear(x,d,h):mount==='ceiling'?ceilingHeight(l):h;
 }
 // A found lamp is placed where the pointer is in the room: a table lamp or a bar on the top of
 // a piece under the pointer, a bar on the wall where the pointer is on it, anything else on
 // the floor under the pointer (at the wall when the pointer is on the wall).
+// A ceiling light goes under the ceiling above the floor place under the pointer (at the wall
+// when the pointer is on the wall).
 function placementPosition(event){
- const p=point(event),form=pendingDevice.form,fit=(x,d)=>({x:clamp(onGrid(x),-X_LIMIT,X_LIMIT),d:clamp(onGrid(d),0,ROOM_DEPTH)});
- if(form!=='floor'){
+ const p=point(event),mount=mountOf(pendingDevice),fit=(x,d)=>({x:clamp(onGrid(x),-X_LIMIT,X_LIMIT),d:clamp(onGrid(d),0,ROOM_DEPTH)});
+ if(mount!=='floor'&&mount!=='ceiling'){
   const pieces=[deskPiece(),...(environment.cabinets??[])].filter(Boolean).sort((a,b)=>b.height-a.height);
   for(const piece of pieces){
    const q=camera.plane(p.x,p.y,piece.height);if(!covers(piece,q.x,q.d))continue;
-   const at=fit(q.x,q.d);return {x:at.x,d:ontoPiece(at.d,piece),h:form==='table'?piece.height:piece.height+STEP};
+   const at=fit(q.x,q.d);return {x:at.x,d:ontoPiece(at.d,piece),h:mount==='surface'?piece.height:piece.height+STEP};
   }
-  if(p.y<FLOOR_Y&&form!=='table')return {x:fit((p.x-CAMERA_X)/CAMERA_SCALE,0).x,d:0,h:clamp(onGrid((FLOOR_Y-p.y)/CAMERA_SCALE),5,160)};
+  if(p.y<FLOOR_Y&&mount!=='surface')return {x:fit((p.x-CAMERA_X)/CAMERA_SCALE,0).x,d:0,h:clamp(onGrid((FLOOR_Y-p.y)/CAMERA_SCALE),5,160)};
  }
  const q=camera.floor(p.x,p.y),at=p.y<FLOOR_Y?fit((p.x-CAMERA_X)/CAMERA_SCALE,0):fit(q.x,q.d);
- return {x:at.x,d:at.d,h:form==='table'?surfaceNear(at.x,at.d,0):form==='floor'?0:5};
+ return {x:at.x,d:at.d,h:mountHeight(pendingDevice,at.x,at.d,mount==='surface'?0:5)};
 }
 function paintPlacementGhost(position){
  if(!pendingDevice)return;let ghost=$('#placement-ghost');
@@ -2764,10 +2883,11 @@ function applyModel(m){
 }
 // The drawing form of a layout row, as fromLayout gives it, and whether the row rides a piece
 // of the same layout, as ridersOf decides for the room on the page.
-function rowForm(row){const m=MIGRATED.find(s=>s.id===row.id);return formOf(row.id,m?m.shape:SHAPES.includes(row.shape)?row.shape:'bar')}
+function rowShapeOf(row){const m=MIGRATED.find(s=>s.id===row.id);return m?m.shape:knownShape(row.shape)}
+function rowForm(row){return formOf(row.id,rowShapeOf(row))}
 function ridesPiece(p,row){
  const form=rowForm(row),{x,height,depth}=row.positionCm;
- return form==='table'?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
+ return onSurface({form,shape:rowShapeOf(row)})?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
 }
 // The merged place (x and depth) of something that rides a piece, from the merged piece, the
 // piece in the base, here and there, and its position in the same three layouts. Its place
@@ -2858,7 +2978,7 @@ function mergeLayouts(base,local,remote){
    if(rows.some(r=>!r)||!rows.every((r,i)=>ridesPiece(pieces[i],r)))continue;
    const pos=target.positionCm;
    Object.assign(pos,ridingPlace(p,pieces,rows.map(r=>r.positionCm)));
-   if(rowForm(target)==='table')pos.height=p.height;
+   if(onSurface({form:rowForm(target),shape:rowShapeOf(target)}))pos.height=p.height;
   }
  }
  return result;
@@ -3241,7 +3361,7 @@ stage.addEventListener('keydown',e=>{
  const move=()=>{
   if(followsMonitor(l)||deep&&!movesInDepth(l))return;
   if(deep){setDepth(l,depthOf(l)+(down?STEP:-STEP));clampMovable(l);return}
-  if(l.form==='table'&&(up||down)){
+  if(onSurface(l)&&(up||down)){
    let next=l.h;
    for(const t of [0,...[deskPiece(),...(environment.cabinets??[])].filter(p=>covers(p,l.x,l.d)).map(p=>p.height)])if(up?t>l.h&&(next===l.h||t<next):t<l.h&&(next===l.h||t>next))next=t;
    l.h=next;return;
@@ -3272,6 +3392,7 @@ window.addEventListener('keydown',event=>{
 },true);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&confirmRemove){e.preventDefault();e.stopImmediatePropagation();confirmRemove=null;paintPanel();return}
+ if(e.key==='Escape'&&typeAsk&&panelKind){e.preventDefault();e.stopImmediatePropagation();typeAsk=null;paintPanel();return}
  if(e.key==='Escape'&&panelKind){e.preventDefault();e.stopImmediatePropagation();closePanel()}
 },true);
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
@@ -3288,6 +3409,8 @@ panel.addEventListener('click',e=>{
  const ok=e.target.closest('[data-remove-ok]');if(ok){e.stopPropagation();confirmRemove=null;removeLampById(ok.dataset.removeOk);return}
  const back=e.target.closest('[data-restore]');if(back){e.stopPropagation();restoreLamp(back.dataset.restore);return}
  const add=e.target.closest('[data-place]');if(add){e.stopPropagation();beginPlacement(add.dataset.place);return}
+ if(e.target.closest('[data-type-back]')){e.stopPropagation();const id=typeAsk;typeAsk=null;paintPanel();panel.querySelector('[data-place="'+CSS.escape(id??'')+'"]')?.focus({preventScroll:true});return}
+ const pick=e.target.closest('[data-type-pick]');if(pick){e.stopPropagation();if(typeAsk)beginPlacement(typeAsk,pick.dataset.typePick);return}
  const link=e.target.closest('[data-connect]');if(link){e.stopPropagation();const l=lamps.find(l=>l.id===link.dataset.connect);if(l)changeLink(l,'connect');return}
  const row=e.target.closest('[data-list-lamp]');if(row){e.stopPropagation();select(row.dataset.listLamp);paintPanel()}
 });
@@ -3802,7 +3925,36 @@ function openMovePage(l){
 function closeMovePage(){
  const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');moveOpen=false;if(!pages)return;
  const [main,page]=pages.children;pages.classList.remove('at-cal');menu.style.height=main.offsetHeight+'px';placeOpenMenu();
- setTimeout(()=>{if(!moveOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+ setTimeout(()=>{if(!moveOpen&&!typeOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+}
+// The Type row opens the same list as adding a lamp without a type; the current type is marked.
+function typePageHtml(l){
+ const rows=SHAPES.map(id=>'<button class="card-row" data-menu="type-to-'+esc(id)+'" aria-pressed="'+(id===l.shape)+'"><span class="type-glyph">'+glyphOf(id)+'</span><span>'+esc(typeLabel(id))+'</span>'+(id===l.shape?'<em>Current</em>':'')+'</button>').join('');
+ return '<div class="card-back">'+iconBtn(iconSvg('back'),'Back',{'data-menu':'type-back'})+'<div><b>What kind of lamp is this?</b><div class="card-sub">'+esc(l.name)+'</div></div></div>'
+  +'<div class="card-list card-types">'+rows+'</div>';
+}
+function openTypePage(l){
+ const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');if(!pages||isRole(l.id))return;
+ const [main,page]=pages.children;page.innerHTML=typePageHtml(l);typeOpen=true;
+ menu.style.height=main.offsetHeight+'px';
+ requestAnimationFrame(()=>{pages.classList.add('at-cal');menu.style.height=page.offsetHeight+'px';placeOpenMenu();page.querySelector('[aria-pressed="true"]')?.focus?.({preventScroll:true})});
+}
+function closeTypePage(){
+ const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');typeOpen=false;if(!pages)return;
+ const [main,page]=pages.children;pages.classList.remove('at-cal');menu.style.height=main.offsetHeight+'px';placeOpenMenu();
+ setTimeout(()=>{if(!moveOpen&&!typeOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+}
+// A new type places the lamp again by its mount: on the floor, on the top under it, under the
+// ceiling, or (wall and free lights) where it is, within the clamps. It is one undo step.
+function setLampType(l,shape){
+ if(isRole(l.id)||!SHAPES.includes(shape)||shape===l.shape)return;
+ setLamp(l,l=>{
+  // A strip that wrapped the monitor takes its own place back.
+  if(l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
+  l.shape=shape;l.form=formOf(l.id,shape);if(shape!=='bar')l.vertical=false;
+  l.h=mountHeight(l,l.x,l.d??DEPTH_DEFAULTS.free,l.h);clampFixture(l);
+  if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h);
+ },'Type: '+typeLabel(shape));
 }
 // The row moves on the server with its corrections, so the page's edits are saved first
 // and the room's layout is read again afterwards; undo cannot bring the row back here.
@@ -3886,15 +4038,17 @@ function setupLampRows(lamps){
  return '<div class="setup-lamps">'+(html||looking)+'</div>';
 }
 function setupLampRow(l){
- return '<div class="lp-row found"><span class="lp-glyph">'+(glyph[l.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
+ return '<div class="lp-row found"><span class="lp-glyph">'+glyphOf(l.shape)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
   +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>';
 }
 // A free place along the wall; the owner drags the lamp to its own place later.
 function addSetupLamp(id){
  const l=lamps.find(l=>l.id===id);if(l){linkQueue.push(id);paintSetup();linkNext();return}
  const e=catalogEntries().find(e=>e.id===id);if(!e||catalogReason(e))return;
- const form=formOf(e.id,e.shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
- placeDevice({...e,form},{x,h:form==='table'?surfaceNear(x,DEPTH_DEFAULTS.free,0):form==='floor'?0:STEP},true);
+ // A lamp without a type starts as Other; its card changes the type.
+ const shape=SHAPES.includes(e.shape)?e.shape:'other',form=formOf(e.id,shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
+ const lamp={...e,shape,form};
+ placeDevice(lamp,{x,h:mountHeight(lamp,x,DEPTH_DEFAULTS.free,onSurface(lamp)?0:STEP)},true);
 }
 async function refreshSetup(){
  // A choice made from here on is newer than what this reads.
