@@ -2211,8 +2211,11 @@ function settleLinks(){
 }
 // A snapshot without a lamp: a row that stays in the layout is excluded, any other row is
 // deleted. A snapshot without the lamp is returned as it is.
-function removeFromSnapshot(snapshot,id,exclude){
- const m=JSON.parse(snapshot),row=m.lamps.find(x=>x.id===id);if(!row)return snapshot;
+// With `outOnly`, a snapshot where the lamp is already absent or excluded comes back
+// unchanged, so a history walk can stop there.
+function removeFromSnapshot(snapshot,id,exclude,outOnly){
+ const m=JSON.parse(snapshot),row=m.lamps.find(x=>x.id===id);
+ if(!row||(outOnly&&row.enabled===false))return snapshot;
  if(exclude)row.enabled=false;else m.lamps=m.lamps.filter(x=>x.id!==id);
  return JSON.stringify(m);
 }
@@ -2979,9 +2982,9 @@ function forgetStep(entry){const i=past.indexOf(entry);if(i>=0)past.splice(i,1);
 // one has the lamp through an edit of its own (placed again, returned), which stays.
 function leaveEntries(entries,id,exclude){
  for(const entry of entries){
-  const row=JSON.parse(entry.s).lamps.find(x=>x.id===id);
-  if(!row||row.enabled===false)return;
-  entry.s=removeFromSnapshot(entry.s,id,exclude);
+  const s=removeFromSnapshot(entry.s,id,exclude,true);
+  if(s===entry.s)return;
+  entry.s=s;
  }
 }
 // A lamp that left the room through a light change also leaves the history entries
