@@ -310,9 +310,11 @@ or "<name> could not be removed · <reason>".
   bring it back and connect it again.
 - A lamp that cannot be disconnected stays in the room.
 - After undo or redo, a failed change is taken back the same way, with no new
-  history step. A lamp that undo or redo could not connect also leaves the undo steps
-  of edits made while it was connecting.
-- At open, only a definite refusal takes the row out of the room. A `restarting`
+  history step. A lamp that could not be connected also leaves the undo steps of
+  edits made while it was connecting and every redo step, which keep their other
+  edits.
+- At open, only a definite refusal takes the row out of the room (and out of the
+  room's undo and redo steps). A `restarting`
   or `sync_active` answer, a full queue (503 "light change queue full"), or no
   answer keeps the row for the next try. Elsewhere a full queue is a refusal:
   "too many light changes at once; try again in a moment".
@@ -423,9 +425,11 @@ the owner placed it (`placed`) in another room than its own, that is a room move
 the server moves it as `POST /api/rooms/move` does (its row and corrections go
 along, and a Hue light's area follows). A move those rules refuse answers the
 enrollment with their refusal instead (409 `{"accepted": false, "reason"}`, for
-example `layout_full`, or 503), and the lamp stays in its room. Without `placed`,
-the room recorded for the change goes back when it is new to the lamp and no saved
-row needs it.
+example `layout_full`, or 503), and the lamp stays in its room. A row of the lamp
+that the page saved in the new room while the change ran (the room had none when
+it started) is taken out again, so the new room still saves. Without `placed`, the
+room recorded for the change goes back when it is new to the lamp and no saved row
+needs it.
 
 `/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
 every answer, the unavailable one included. `sync_paused` is true while the worker

@@ -2281,7 +2281,10 @@ async function connectUnbound(){
   l.unbound=true;const ticket={quiet:true};
   linkLamp(l,'connect',ticket).then(ok=>{
    if(ok||ticket.accepted||!ticket.refused||LINK_LATER.includes(ticket.refused))return;
-   tell((lamps.find(x=>x.id===l.id)??l).name+' could not be added · '+ticket.reason);takeOut(l.id,isRole(l.id));
+   tell((lamps.find(x=>x.id===l.id)??l).name+' could not be added · '+ticket.reason);
+   // The row leaves the room and every history entry of the room (all of them were
+   // recorded since the room was entered), so Undo or Redo does not connect it again.
+   if(generation===roomGeneration)refuseConnect(null,l.id,isRole(l.id));else takeOut(l.id,isRole(l.id));
   });
  }
 }
@@ -2976,9 +2979,14 @@ function leaveHistory(entry,id,exclude){
  for(const later of past.slice(i+1))later.s=removeFromSnapshot(later.s,id,exclude);
  renderHistory();
 }
-// A connection the core refused: the lamp leaves the room (a kept row is excluded) and the
-// entries recorded while it connected, so Undo cannot bring it back and connect it again.
-function refuseConnect(entry,id,exclude){leaveHistory(entry,id,exclude);takeOut(id,exclude)}
+// A connection the core refused: the lamp leaves the room (a kept row is excluded), the
+// entries recorded while it connected, and every Redo entry (a Redo that connected it leaves
+// later ones that still have it), so neither Undo nor Redo brings it back and connects it
+// again. Each entry keeps its other edits.
+function refuseConnect(entry,id,exclude){
+ for(const later of future)later.s=removeFromSnapshot(later.s,id,exclude);
+ leaveHistory(entry,id,exclude);takeOut(id,exclude);
+}
 // A refused placement or return: its own undo step goes too.
 function forgetConnect(entry,id,exclude){refuseConnect(entry,id,exclude);forgetStep(entry)}
 // A returned lamp is connected again; if the core refuses it, it stays out of the room.

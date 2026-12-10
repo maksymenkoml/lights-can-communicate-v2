@@ -3402,6 +3402,35 @@ test('a placement both the page and the server take out after a refusal saves on
  assert.equal(app.posts.length,sent+after.length,'no conflict loop');
 });
 
+test('Redo of an edit after a refused Redo of a placement does not bring the lamp back',async()=>{
+ const id=discovered().id,calls=[];let lights=[],answer=acceptLight();
+ const app=await harness({live:()=>liveOk({lights}),lights:(url,body)=>{calls.push([url,body]);return url==='/api/lights/remove'?acceptLight():answer}});
+ await app.advance(100);
+ await placeFound(app);
+ lights=[enrolledRow(id)];await app.advance(1500);
+ assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
+ const desk=()=>app.run('environment.deskX??0'),start=desk();
+ const node=()=>app.stage.querySelector('[data-select="desk"][tabindex]');
+ node().focus();await app.press(node(),'ArrowRight');await app.advance(300);
+ const moved=desk();assert.notEqual(moved,start);
+ // Undo the desk move, then the placement (the lamp disconnects).
+ app.run('undo()');await app.advance(300);assert.equal(desk(),start);
+ app.run('undo()');await app.advance(40);lights=[];await app.advance(1500);
+ assert.equal(app.lamp(id),null);
+ // Redo of the placement is refused.
+ answer={status:409,body:{accepted:false,reason:'area_full'}};
+ app.run('redo()');await app.advance(400);
+ assert.equal(app.lamp(id),null,'the refused lamp left the room');
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.ok(app.run('future.every(e=>!JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(id)+'))'),'no Redo entry has the refused lamp');
+ // Redo of the desk move keeps the move, without the lamp.
+ const sent=calls.length;
+ app.run('redo()');await app.advance(400);
+ assert.equal(desk(),moved,'Redo moves the desk again');
+ assert.equal(app.lamp(id),null,'and does not bring the lamp back');
+ assert.equal(calls.length,sent,'no new connection is asked');
+});
+
 test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
  const id=discovered().id;let release,lights=[];
  const app=await harness({live:()=>liveOk({lights}),lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
@@ -3442,6 +3471,33 @@ test('a connect the owner made is sent as placed; a retry at room open is not',a
  lights=[enrolledRow(id)];await app.advance(1500);
  app.run('placeDevice('+JSON.stringify({...other,form:'lamp'})+',{x:-150,h:0})');await app.advance(40);
  assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id:other.id,room:'room-00000001',placed:true}],'a placement is placed');
+});
+
+test('a row refused at room open leaves the room history too',async()=>{
+ const id=discovered().id,calls=[];let release=null;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),
+  lights:(url,body)=>{calls.push(body);return calls.length===1?{status:409,body:{accepted:false,reason:'restarting'}}:new Promise(done=>{release=()=>done({status:409,body:{accepted:false,reason:'area_full'}})})}});
+ await app.advance(1500);
+ assert.equal(calls.length,1);assert.ok(app.lamp(id),'kept for the next entry');
+ // The room is entered again; the desk moves while the retry runs, so that undo step has the row.
+ app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
+ assert.deepEqual(calls.at(-1),{id,room:'room-00000001'},'a retry, not a placement');
+ const desk=()=>app.run('environment.deskX??0'),start=desk();
+ const node=app.stage.querySelector('[data-select="desk"][tabindex]');
+ node.focus();await app.press(node,'ArrowRight');await app.advance(300);
+ assert.notEqual(desk(),start);
+ assert.ok(app.run('past.some(e=>JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(id)+'))'),'the step has the row');
+ release();await app.advance(400);
+ assert.equal(app.lamp(id),null,'refused: the row leaves');
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.ok(app.run('past.every(e=>!JSON.parse(e.s).lamps.some(l=>l.id==='+JSON.stringify(id)+'))'),'no step has it');
+ const sent=calls.length;
+ await app.click(app.$('#undo'));await app.advance(400);
+ assert.equal(desk(),start,'Undo takes the desk back');
+ assert.equal(app.lamp(id),null,'and not the refused row');
+ assert.equal(calls.length,sent,'no new connection is asked');
+ await app.advance(300);
+ assert.ok(!app.posts.at(-1).body.devices.some(r=>r.id===id),'not saved again');
 });
 
 test('open connects only lamps the core does not list and discovery offers',async()=>{
