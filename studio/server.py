@@ -20,8 +20,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+# This file is also loaded by path (the launcher, the tests): its siblings must import.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import homekit_bridge  # noqa: E402
-from desk_layout import LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
+from desk_layout import LAMP_TYPES, LAYOUT_VERSION, ROLES, SHAPES  # noqa: E402
 from first_run import FirstRun  # noqa: E402
 from homebridge_pairing import HomebridgePairing, PairingRefused, external_active, external_paired  # noqa: E402
 from hue_bridge_pairing import (  # noqa: E402
@@ -32,6 +35,7 @@ from hue_bridge_pairing import (  # noqa: E402
 )
 from hue_bridge_pairing import discover as discover_hue_bridges  # noqa: E402
 from lamp_names import GOVEE_LIMIT, HUE_LIMIT, LampNames  # noqa: E402
+from light_changes import LightChanges  # noqa: E402
 from rooms import NamesUnavailable, RoomRefused, Rooms  # noqa: E402
 from sync_box import BoxError, SyncBox  # noqa: E402
 from sync_box import discover as discover_sync_boxes  # noqa: E402
@@ -97,25 +101,43 @@ def hap_reachable(address):
         return False
 SYNC_BOX_ROUTES = ("/api/sync-box/find", "/api/sync-box/pair", "/api/sync-box/cancel",
                    "/api/sync-box/sync", "/api/sync-box/forget")
-CANONICAL_FIELDS = ("name", "model", "shape", "zones")
+# A new placement repeats these catalog values. Its lamp type (``shape``) is the
+# owner's choice: the catalog type is only the default, and a light may have none.
+CANONICAL_FIELDS = ("name", "model", "zones")
 # Enrolled lights shown at once: the registry and layout limits stay below this.
 MAX_LAMPS = 32
 DISCOVERY_FIELDS = (
     "id", "provider", "name", "model", "shape", "zones", "supported", "online",
-    "selectable", "ambiguous", "layout_id", "height_cm", "width_cm",
+    "selectable", "ambiguous", "blocked", "layout_id", "height_cm", "width_cm",
 )
+# Why a listed light cannot be added (see the core's discovery catalog).
+BLOCKED_REASONS = ("white_only", "ambiguous")
+
+
+def lamp_types():
+    """The lamp type vocabulary Light Studio draws and places lights with."""
+    return {key: dict(value) for key, value in LAMP_TYPES.items()}
 
 
 def public_catalog(data):
-    """Project only bounded discovery metadata; adapter internals stay server-side."""
+    """Project only bounded discovery metadata; adapter internals stay server-side.
+
+    Every listed row is a light (``supported``). Its type (``shape``) is a known
+    type id or None when the owner has to choose one; ``blocked`` says why a light
+    cannot be added. The response carries the type vocabulary as ``types``.
+    """
     devices = []
     for row in data.get("devices", [])[:128]:
         if not isinstance(row, dict) or not DEVICE_ID.fullmatch(str(row.get("id", ""))):
             continue
         if row.get("provider") not in ("govee", "hue"):
             continue
-        if any(not isinstance(row.get(key), str) or not 1 <= len(row[key]) <= bound
-               for key, bound in (("name", 80), ("model", 64))):
+        if not isinstance(row.get("name"), str) or not 1 <= len(row["name"]) <= 80:
+            continue
+        # A Hue device can report no model id; its light is listed with an empty
+        # model. A Govee light is driven by its model, so it still needs one.
+        if (not isinstance(row.get("model"), str) or len(row["model"]) > 64
+                or (row["provider"] == "govee" and not row["model"])):
             continue
         if row.get("shape") is not None and row["shape"] not in SHAPES:
             continue
@@ -125,7 +147,11 @@ def public_catalog(data):
         if any(type(row.get(key)) is not bool
                for key in ("supported", "online", "selectable", "ambiguous")):
             continue
-        if row["supported"] and (row["shape"] is None or zones is None):
+        if row["supported"] and zones is None:
+            continue
+        if row.get("blocked") is not None and row["blocked"] not in BLOCKED_REASONS:
+            continue
+        if row["selectable"] and row.get("blocked") is not None:
             continue
         if row.get("layout_id") is not None and not _light_id(row["layout_id"]):
             continue
@@ -143,6 +169,7 @@ def public_catalog(data):
             ("discovering", "ready", "unavailable", "not_configured", "stale")
             else "unavailable" for key in ("govee", "hue")
         },
+        "types": lamp_types(),
     }
 
 
@@ -509,7 +536,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 bridge_url="http://127.0.0.1", identify_post=None, calibration_post=None,
                 sync_box=None, hosts=(), lights_post=None, hue_bridge=None,
                 hue_config=None, power_post=None, pairing=None, homekit=None,
-                homekit_reachable=hap_reachable, bridge_address=None, clock=time.time):
+                homekit_reachable=hap_reachable, bridge_address=None, clock=time.time,
+                light_change_timing=None):
     state_dir = Path(state_dir) if state_dir is not None else Path(token_file).parent
 
     # One staging at a time: the pending check and the staged files go together.
@@ -677,7 +705,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         # stay, only Sync reports why nothing comes through the Hue bridge.
         result = adapter_live()
         stopped = hue_runtime_stop(state_dir)
-        return result if stopped is None else {**result, "sync": stopped}
+        if stopped is not None:
+            result = {**result, "sync": stopped}
+        return {**result, "light_changes": changes.status()}
 
     def adapter_live():
         if (state_dir / "live-output-hold").exists():
@@ -715,7 +745,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
             return {"connected": False, "devices": [],
-                    "providers": {"govee": "unavailable", "hue": "unavailable"}}
+                    "providers": {"govee": "unavailable", "hue": "unavailable"},
+                    "types": lamp_types()}
 
     def identify(role):
         """Forward an owner Blink to the adapter; return (status, public body)."""
@@ -990,7 +1021,54 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
         code, status = box.set_sync(active)
         if code == 200:
             (guard.started if active else guard.stopped)()
+            if active:
+                changes.sync_started()
         return code, {**status, **guard.public()}
+
+    def sync_driving():
+        """True while Sync drives the lamps or the box says it is syncing (it may not
+        have sent frames yet)."""
+        return sync_busy() is True or box.status().get("syncing") is True
+
+    def enrolled_lights():
+        """The ids the adapter lists as enrolled, None while it is unreachable."""
+        result = adapter_live()
+        if not result["connected"]:
+            return None
+        return {row["id"] for row in result["lights"]}
+
+    def layout_row(light, room):
+        """``room``'s saved layout and ``light``'s row in it (None when it has none)."""
+        store = rooms.store(room)
+        data = store.snapshot() if store is not None else None
+        row = next((row for row in (data or {}).get("devices", ()) if row["id"] == light),
+                   None)
+        return data, row
+
+    def drop_layout_row(light, room):
+        """Take ``light``'s row out of ``room``'s saved layout; the caller holds
+        ``rooms.editing``, as a layout save does. A role row (a migrated lamp's slot)
+        stays as removed (``enabled: false``): its place survives, and the page offers
+        to return it. Any other row is deleted.
+
+        Return whether the light keeps a row there: it then keeps its room record too,
+        since a row belongs to its light's room and the room saves only then."""
+        data, row = layout_row(light, room)
+        if row is None:
+            return False
+        if light in ROLES:
+            if row.get("enabled", True) is not False:
+                row["enabled"] = False
+                rooms.save(room, data)
+            return True
+        data["devices"] = [item for item in data["devices"] if item["id"] != light]
+        rooms.save(room, data)
+        return False
+
+    # One worker runs every enrollment and removal, with Sync paused around them.
+    changes = LightChanges(change_lights, sync_driving, set_sync, enrolled_lights,
+                           box_syncing=lambda: box.status().get("syncing") is True,
+                           **(light_change_timing or {}))
 
     def validate_bindings(data, store):
         if not isinstance(data, dict) or not isinstance(data.get("devices"), list):
@@ -1284,31 +1362,197 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 # one too, can be removed.
                 known = (_light_id if route == "/lights/remove"
                          else lambda value: DEVICE_ID.fullmatch(value) is not None)
-                # An enrollment may name the room the light joins (#78).
-                fields = ({"id"}, {"id", "room"}) if route == "/lights/enroll" else ({"id"},)
+                # An enrollment may name the room the light joins (#78), and say that
+                # the owner just placed it there ("placed").
+                fields = ([{"id"}, {"id", "room"}, {"id", "placed"}, {"id", "room", "placed"}]
+                          if route == "/lights/enroll" else [{"id"}])
                 if (not isinstance(data, dict) or set(data) not in fields
-                        or not isinstance(data["id"], str) or not known(data["id"])):
+                        or not isinstance(data["id"], str) or not known(data["id"])
+                        or type(data.get("placed", False)) is not bool):
                     raise ValueError("Expected a light id")
             except (ValueError, TypeError):
                 return self.respond(400, {"error": "invalid light request"})
+            changes.start()
+            # The room records follow the change when it ends, with its real answer: a
+            # request that timed out answers before a change that may still finish.
+            light = data["id"]
+
+            def turned_down(status, answer):
+                """A definitive refusal of the enrollment: an "enrolled" answer means
+                the lamp is connected already."""
+                return status != 200 and not (status == 409
+                                              and answer.get("reason") == "enrolled")
+
+            def drop_placed_rows(room):
+                """The owner just placed the lamp, and the core refused it: the page
+                saved its row while the change ran and may have closed since, so its
+                rows go here, the lamp's own and, for a migrated lamp, the role row
+                that discovery names (asked before the room lock). A lamp the core
+                lists now (another page connected it), or whose state is unknown,
+                keeps its rows: the row of a connected lamp is never wrong. The caller
+                must not hold ``rooms.editing``."""
+                if not data.get("placed"):
+                    return
+                connected = enrolled_lights()
+                if connected is None or light in connected:
+                    return
+                # Discovery only names a migrated lamp's role row (its alias).
+                rows = [light] + [row["layout_id"] for row in discovery()["devices"]
+                                  if row["id"] == light and row.get("layout_id")]
+                if any(row in connected for row in rows):
+                    return
+                with rooms.editing:
+                    for row in rows:
+                        try:
+                            drop_layout_row(row, rooms.room_of(light) if room is None
+                                            else room)
+                        except (OSError, ValueError, TypeError, KeyError) as error:
+                            print(f"light change: layout row of {row} not removed: "
+                                  f"{type(error).__name__}", flush=True)
+
             if "room" not in data:
-                return self.respond(*change_lights(route, data["id"]))
-            with rooms.editing:
-                before = rooms.state()
-                try:
-                    # The adapter reads the light's room to decide its area membership.
-                    rooms.place(data["id"], data["room"])
-                except RoomRefused as refused:
-                    return self.respond(409, {"accepted": False, "reason": refused.reason})
-                except NamesUnavailable:
-                    return self.respond(503, {"error": "names unavailable"})
-                status, answer = change_lights(route, data["id"])
-                if status != 200:
+                # True once the worker takes the enrollment: one that never started
+                # (queue full, not sent) only answers, with no cleanup.
+                started = False
+
+                def start():
+                    nonlocal started
+                    started = True
+
+                def removed(status, answer):
+                    if route == "/lights/enroll":
+                        if started and turned_down(status, answer):
+                            drop_placed_rows(None)
+                        return
+                    if not (
+                            status == 200 or answer.get("reason") == "not_enrolled"):
+                        return
+                    with rooms.editing:
+                        index = rooms.index()
+                        # Its saved row goes as a layout write: an open page sees a
+                        # newer revision. A row that stays (a role row kept as removed,
+                        # or one that could not be written) keeps the light's room.
+                        kept = True
+                        try:
+                            kept = drop_layout_row(light, rooms.room_of(light, index))
+                        except (OSError, ValueError, TypeError, KeyError) as error:
+                            print(f"light change: layout row of {light} not removed: "
+                                  f"{type(error).__name__}", flush=True)
+                        # A disconnected light without a row is in no room: every room
+                        # offers it again.
+                        room = index["lights"].get(light)
+                        try:
+                            if room is not None and not kept:
+                                rooms.unplace(light, room, None)
+                        except (OSError, ValueError) as error:
+                            print(f"light change: room of {light} not cleared: "
+                                  f"{type(error).__name__}", flush=True)
+
+                return self.respond(*changes.submit(
+                    route, light, on_start=start if route == "/lights/enroll" else None,
+                    on_end=removed))
+            # Staged by the worker when it takes the change, after the change before it
+            # ended (a removal of this light clears its room then); a change refused at
+            # once or never sent leaves the rooms untouched.
+            staged = {}
+
+            def stage():
+                with rooms.editing:
+                    before = rooms.state()
+                    try:
+                        # The adapter reads the light's room to decide its area
+                        # membership.
+                        rooms.place(light, data["room"])
+                    except RoomRefused as refused:
+                        return 409, {"accepted": False, "reason": refused.reason}
+                    except NamesUnavailable:
+                        return 503, {"error": "names unavailable"}
+                    except OSError:
+                        return 503, {"error": "room storage unavailable"}
+                    try:
+                        after = rooms.state()
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        # Without the state to compare later, take the placement back
+                        # now: the change is not sent.
+                        print(f"light change: room of {light} not staged: "
+                              f"{type(error).__name__}", flush=True)
+                        rooms.unplace(light, data["room"],
+                                      before["index"]["lights"].get(light))
+                        return 503, {"error": "room storage unavailable"}
+                    staged.update(before=before, after=after)
+                return None
+
+            def take_back(before, after):
+                """Undo the staged room record; edits made meanwhile survive."""
+                if rooms.state() == after:
                     rooms.restore(before)
-                elif answer.get("id", data["id"]) != data["id"]:
-                    # A migrated lamp that rejoins keeps its migrated id.
-                    rooms.place(answer["id"], data["room"])
-            return self.respond(status, answer)
+                else:
+                    rooms.unplace(light, data["room"], before["index"]["lights"].get(light))
+
+            def enrolled(status, answer):
+                """Make the room records follow the change; return the answer to give
+                instead, if any."""
+                if not staged:
+                    return None
+                before, after = staged["before"], staged["after"]
+                if turned_down(status, answer):
+                    # Also when the request answered in time: the page may be gone.
+                    drop_placed_rows(data["room"])
+                move = False
+                # The change may wait for Sync to stop: the room edit lock is not held
+                # then, so other edits can land meanwhile and must survive a refusal.
+                with rooms.editing:
+                    if status == 200:
+                        if answer.get("id", light) != light:
+                            # A migrated lamp that rejoins keeps its migrated id.
+                            try:
+                                rooms.place(answer["id"], data["room"])
+                            except (RoomRefused, NamesUnavailable) as error:
+                                print(f"light change: room of {answer['id']} not "
+                                      f"recorded: {type(error).__name__}", flush=True)
+                    elif status == 409 and answer.get("reason") == "enrolled":
+                        # Already connected: the placement stands. Placed by the owner
+                        # in another room, it moves there by the room rules (below);
+                        # a retry's staged room goes back when it is new to the lamp
+                        # and no saved row needs it.
+                        if rooms.room_of(light, before["index"]) != data["room"]:
+                            if data.get("placed"):
+                                take_back(before, after)
+                                move = True
+                            elif layout_row(light, data["room"])[1] is None:
+                                take_back(before, after)
+                    else:
+                        # Refused: a lamp placed before keeps its row (dropped above
+                        # for a new placement); the staged room goes back.
+                        take_back(before, after)
+                if not move:
+                    return None
+                # The owner's room move, as /api/rooms/move makes it: its row and
+                # corrections go along, and a Hue light's area follows. A refused move
+                # answers the connect with its refusal, so the page takes the row out.
+                try:
+                    moved = change_rooms("move", {"light": light, "room": data["room"]})
+                except (OSError, ValueError, TypeError) as error:
+                    print(f"light change: {light} not moved: {type(error).__name__}",
+                          flush=True)
+                    moved = 503, {"accepted": False, "reason": "unavailable"}
+                if moved[0] == 200:
+                    return None
+                # The lamp stays in its room: a row this placement saved in the new room
+                # (none was there when it started) belongs to no lamp there now.
+                saved = (before["layouts"].get(data["room"]) or {}).get("devices", ())
+                if not any(row["id"] == light for row in saved):
+                    with rooms.editing:
+                        try:
+                            if rooms.room_of(light) != data["room"]:
+                                drop_layout_row(light, data["room"])
+                        except (OSError, ValueError, TypeError, KeyError) as error:
+                            print(f"light change: layout row of {light} not removed: "
+                                  f"{type(error).__name__}", flush=True)
+                return moved
+
+            return self.respond(*changes.submit(route, light, on_start=stage,
+                                                on_end=enrolled))
 
         def calibrate(self, route):
             try:
@@ -1337,6 +1581,13 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 if action == "sync":
                     if set(data) != {"active"} or not isinstance(data["active"], bool):
                         raise ValueError("Expected active")
+                    if data["active"] and changes.status()["sync_paused"]:
+                        # A light change holds Sync stopped; it starts Sync after it.
+                        return self.respond(409, {"accepted": False, "reason": "light_change"})
+                    if not data["active"]:
+                        # Stopped by the owner during a light change: it stays stopped,
+                        # and is sent after an automatic Start already on its way.
+                        return self.respond(*changes.owner_stop(lambda: set_sync(False)))
                     return self.respond(*set_sync(data["active"]))
                 if data:
                     raise ValueError("Expected an empty object")
@@ -1525,6 +1776,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             )
 
     Handler.guard = guard
+    Handler.light_changes = changes
     Handler.has_hue_lights = staticmethod(has_hue_lights)
     Handler.lan_search = staticmethod(lan_search)
     return Handler
@@ -1551,6 +1803,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
     server = ThreadingHTTPServer((bind, port), handler)
     stop = threading.Event()
     threading.Thread(target=handler.guard.run, args=(stop,), daemon=True).start()
+    handler.light_changes.start()
     print(f"Setup studio: http://{bind}:{port} (autosaved desk setup)", flush=True)
     try:
         server.serve_forever()
@@ -1558,6 +1811,7 @@ def serve(token_file, state_dir, bind="127.0.0.1", port=19881,
         pass
     finally:
         stop.set()
+        handler.light_changes.stop()
         server.server_close()
 
 

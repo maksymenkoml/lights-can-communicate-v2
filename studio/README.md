@@ -14,6 +14,10 @@ The server accepts only `Host`/`Origin` values that are loopback or listed in
 explicit asset list (`/`, `/app.js`, `/style.css` and the self-hosted
 Commissioner font, SIL OFL 1.1, see `static/fonts/OFL.txt`). Project and state
 files and credentials are never served. The page makes no external requests.
+A request the browser marks `Sec-Fetch-Site: cross-site` gets 403, the page itself
+included: another site cannot open Light Studio, whose room open connects the
+room's unconnected lamps. A typed address, a bookmark, a reload and same-origin or
+same-site links open it as usual.
 
 ## The room
 
@@ -37,7 +41,7 @@ files and credentials are never served. The page makes no external requests.
   lamp, opens the lamp card beside the lamp, on the side of the nearer screen
   edge. The card shows the lamp, its Sync blocker with a hint, the Power switch, "During Sync:
   Sync / Own light / Off", Blink, "Calibrate ›" with the brightness correction
-  of the current view, Rotate 90° for a Play bar, and Remove. Removal always asks inline; removed lamps
+  of the current view, Rotate 90° for a Play bar, "Type ›" (see Lamp types), and Remove. Removal always asks inline; removed lamps
   return through "Found".
 - The view is not stored: neither in the layout nor in the browser.
 
@@ -49,8 +53,8 @@ Govee lamps, Apple Home) and then connects that, one step at a time: Hue bridge,
 Hue app (for an owner of Hue lamps or a Sync Box), Sync Box, Apple Home. Every step
 happens in the window; the rest of the page waits. The lamps are listed by maker, so a
 missing one shows why (no Hue bridge, or no LAN Control). An added lamp gets a free place
-along the wall and is connected at once, one lamp after another, because the core
-restarts for each. A step moves on by itself from the real state; **Skip** leaves it and
+along the wall and is connected at once, like a lamp placed in the room (see Connected
+lamps). A step moves on by itself from the real state; **Skip** leaves it and
 the back arrow returns to it. Apple Home is not a step without HomeKit power.
 `setup.json` in the state folder keeps the answers, the skipped steps and whether the
 owner closed the window (`bridge/first_run.py`).
@@ -105,8 +109,8 @@ owner closed the window (`bridge/first_run.py`).
   another room the page shows the view without Sync and the lamp card has no
   "During Sync" choice.
 - Found lists the discovered lamps that no other room holds. Placing a lamp that
-  belongs to the first room in another room moves it there first; Connect
-  connects a lamp in the room it is in.
+  belongs to the first room in another room moves it there first, then
+  connects it in the room it is in.
 - "Move to room ›" on a lamp card moves a lamp to another room with its
   corrections. The page saves its edits first and reads the room again
   afterwards, so undo does not bring the lamp back.
@@ -124,8 +128,8 @@ draft per room (`light-studio-grid-v3` for the first room and
 every 3 s, and the first load imports a browser draft when the server has none.
 
 Layout version 5 stores centimetres. World x has the desk centre at 100 cm. A
-floor lamp's `height` is its bottom + 60 cm; other lamps and the monitor strip
-store their centre. `scale` is the brightness correction (0-100) and
+floor-mount lamp's `height` is its bottom + 60 cm, a table lamp's the top it
+stands on; other lamps and the monitor strip store their centre. `scale` is the brightness correction (0-100) and
 `syncZone` the optional custom falloff zone (missing or null is Auto).
 Every row is optional: a room holds any set of up to twelve lamps, or none. The
 six migrated lamps are drawn from a fixed table (they store no shape or model),
@@ -267,35 +271,177 @@ malformed body; 503 when the adapter is unreachable or does not confirm.
 
 ## Connected lamps
 
-`/api/live` lists the enrolled lights in `lights` (`id`, `provider`, `model`,
-`zones`, `migrated`) and reports `lamps` for each of them: the six migrated lamps
-first, then every light enrolled later. A drawn `device-` row is connected while
-that list holds its id, and shows "Not connected" otherwise; the six migrated
-lamps are always connected. A connected lamp shows its live light and Sync
-problems and can blink and be calibrated; a connected Govee lamp also takes
-Warmth, Tint and Low light, stored in its layout row.
+A lamp in a room is a connected lamp: the core drives it, and Light Studio shows its
+live light and Sync problems. A connected lamp can blink and be calibrated; a
+connected Govee lamp also takes Warmth, Tint and Low light, stored in its layout row.
+`/api/live` lists the connected lights in `lights` (`id`, `provider`, `model`,
+`zones`, `migrated`) and reports `lamps` for each of them. A drawn row whose id is
+not in that list shows "Not connected".
 
-Connecting is always the owner's choice; placing a found lamp only adds its
-layout row. After placing it, a prompt beside the lamp asks "Connect <name>?"
-(Not now / Connect). A row that is not connected offers Connect in the Lamps
-panel, and the card of a `device-` row or a migrated lamp has a Connected
-switch; switching it off asks "Disconnect <name>?" inline (for a migrated lamp
-with the note that HomeKit will show it as not responding). Connect sends
-`POST /api/lights/enroll` with `{"id": "device-<32 hex>"}`; a disconnected
-migrated lamp connects through the found device that discovery names after its
-row (`layout_id`), and the core gives it its migrated id back. Disconnect sends
-`POST /api/lights/remove` with the row id. Both have the local-origin protections
-of layout writes. The core restarts with the new
-light set: the lamp shows "Connecting…" or "Disconnecting…" until `/api/live`
-lists it (or no longer lists it), then "Connected <name>" or "Disconnected
-<name>"; after 90 s without that change it says the change did not finish. A
-refusal is said in words: `sync_active` (stop Sync first), `restarting`,
-`enrolled`, `not_enrolled`, `unavailable`, `area_full` (the Hue entertainment
-area is full) and `channels_shared` (Hue gives the lamp the same channels as
-another lamp). The answers are 200 `{"accepted": true, "restarting": true}` (an enrollment
-adds the registry `"id"`), 409
-`{"accepted": false, "reason"}`, 400 for a malformed body and 503 when the adapter
-is not reachable. Removing a row from the layout does not disconnect its light.
+- **Place** a found lamp: it is connected at once. There is no prompt. A lamp the
+  core does not drive and no other room draws joins this room with its
+  enrollment, without a room move, so placing works while Sync is on.
+- **Remove** a lamp: it is disconnected first. It stays drawn, "Disconnecting…",
+  and stays saved in its room while the change runs, so a reload before a refusal
+  keeps it. When the adapter takes the removal, the server takes the row out of the
+  saved layout (see Light change API); the page treats that layout write as its own
+  change, so no later save brings the row back placed. Undo of the removal brings
+  the lamp back; Undo of an edit made while it disconnected does not. A migrated
+  lamp keeps its row, excluded (the server saves it so), and Apple Home shows it as
+  not responding. While the lamps are in Apple Home, a Govee lamp leaves it with its
+  rooms and scenes. The confirmation says so.
+- **Return** a removed lamp: it is connected again. **Move** a lamp to another
+  room: it stays connected.
+- **Undo** a placement: the lamp is disconnected. Undo a removal: it is connected
+  again. Redo works the same way. A lamp that undo or redo disconnects stays drawn
+  and saved in its room until the answer, as with Remove.
+- **Open** Light Studio or enter a room: a row that is in the room but not
+  connected (left by an earlier version) is connected, when the core lists its
+  lights and discovery offers the lamp. Every other connect is the owner's edit
+  in the room (a placement, a return, an undo or redo) and is sent with
+  `"placed": true`. If the adapter does not answer, the row
+  stays "Not connected" and is tried again the next time.
+
+While a lamp changes, it shows "Pausing Sync…" (while the server stops Sync),
+then "Connecting…" or "Disconnecting…" until `/api/live` lists it (or no longer
+lists it), then "Added <name>" or "Removed <name>".
+
+When a change fails, the toast says why: "<name> could not be added · <reason>"
+or "<name> could not be removed · <reason>".
+
+- A lamp that cannot be connected leaves the room again, with no undo step. It also
+  leaves the undo steps of edits made while it was connecting, so Undo does not
+  bring it back and connect it again.
+- A lamp that cannot be disconnected stays in the room.
+- After undo or redo, a failed change is taken back the same way, with no new
+  history step. A lamp that could not be connected also leaves the undo steps of
+  edits made while it was connecting and the redo steps that follow on from it, up
+  to the first one without it (a later placement of the lamp stays redoable). The
+  steps keep their other edits.
+- At open, only a definite refusal takes the row out of the room (and out of the
+  room's undo and redo steps). A `restarting`
+  or `sync_active` answer, a full queue (503 "light change queue full"), or no
+  answer keeps the row for the next try. Elsewhere a full queue is a refusal:
+  "too many light changes at once; try again in a moment".
+- A change that the adapter took but that the core does not list within 90 s says
+  "Connecting <name> did not finish" (the lamp stays in the room) or
+  "Disconnecting <name> did not finish" (the row goes: the server already took it
+  out of the saved layout). A request that times out while its change runs (the
+  server's 503 "light change timed out", or no answer within 160 s) is not treated
+  as a refusal: the core may still finish it. A placement then keeps its row. A
+  removal keeps its row too, without an undo step, unless the core lets the lamp go:
+  the server may still refuse it, and takes the row out of the saved layout itself
+  when it accepts it. A change the server never sent (503 "light change not
+  sent") is a refusal: a placed lamp leaves the room, a removed one stays.
+
+The page sends one change at a time, the next one as soon as the last is answered.
+While a change runs, room switches, undo and redo wait: "Finishing <name>… switch
+rooms after it" (or "undo after it", "redo after it"); removing the changing lamp
+itself says "Finishing <name>… remove after it". A room switch checks again after
+the last save, since a change may start meanwhile. A change answered after its room
+was left does nothing to the room on the page. A change that finishes during a
+drag also holds when the drag is cancelled. Before the core's lights are
+known, removing a device row still disconnects it, and `not_enrolled` then counts as
+done.
+
+While a change holds Sync stopped, the Sync bar's Start is disabled and reads
+"Sync starts after the change". When Sync stopped for a change does not start
+again, the page says once:
+"Sync did not start again · start it in Sync Box". The note clears once Sync runs
+again (started in Light Studio, or seen syncing on the box). A Stop that meets the
+worker's own Sync command (503 "sync command busy") says "Sync Box is busy · try
+again"; Stop stays available.
+
+### Light change API
+
+`POST /api/lights/enroll` takes `{"id": "device-<32 hex>", "room"}`. A disconnected
+migrated lamp connects through the found device that discovery names after its row
+(`layout_id`), and the core gives it its migrated id back. `POST /api/lights/remove`
+takes the row id. Both have the local-origin protections of layout writes.
+
+One worker thread runs every change, one at a time. A request answers only after
+its change ran, and waits meanwhile for the core to be ready. When the Sync Box says
+it is syncing, the worker stops it first and starts it again after the core lists
+every change. Changes made close together share one pause, so the owner need not
+stop Sync by hand. A change is never sent while Sync still runs: when Sync does not
+stop in time, the change is refused with `sync_active`. Sync is started again only
+when the box took the stop and the owner did not stop Sync during the pause. Sync
+output that still holds the lamps without the box (the adapter releasing them) is
+waited out; the worker never starts Sync for it.
+
+At most 16 changes wait behind the running one; one more answers 503
+`{"error": "light change queue full"}` at once and changes nothing. Each change has
+a deadline from the moment its request arrived (the time one change may take,
+about 150 s).
+
+While the worker holds Sync stopped, `POST /api/sync-box/sync` with
+`{"active": true}` answers 409 `{"accepted": false, "reason": "light_change"}`;
+`{"active": false}` is taken, and Sync then stays stopped after the change. The
+server cancels the planned restart both before and after it passes the owner's Stop
+to the box, so a Stop that races the worker's own stop also keeps Sync stopped. The
+worker's decision to restart Sync and its Start go to the box as one step with the
+owner's Stop: a Stop either cancels a restart not yet sent, or is sent after a Start
+already on its way, so the box ends stopped; the planned restart is cancelled
+before a worker waiting to restart can decide. Owner Stops that arrive while one waits
+to be sent share it, and get its answer. Up to 4 requests wait, each for at most
+30 s; any other Stop answers 503 `{"error": "sync command busy"}` at once, and so
+does one whose wait ran out (its Stop was not sent; it may be sent again). The
+planned restart is cancelled even then.
+
+- 200 `{"accepted": true, "restarting": true}`; an enrollment adds the registry `"id"`.
+- 409 `{"accepted": false, "reason"}`: `sync_active` (Sync could not be stopped),
+  `restarting`, `enrolled`, `not_enrolled`, `unavailable`, `area_full` (the Hue
+  entertainment area is full) or `channels_shared` (Hue gives the lamp the same
+  channels as another lamp). The server already waits for a restarting core, so
+  the page treats `restarting` as a refusal; `enrolled` for a connect and
+  `not_enrolled` for a disconnect count as done.
+- 400 for a malformed body; 503 when the adapter is not reachable, and 503
+  `{"error": "light change queue full"}` when the queue is full. When a change's
+  deadline passes, 503 `{"error": "light change not sent"}` for a change still
+  queued (it is dropped and never runs), or `{"error": "light change timed out"}`
+  for a change that is running (it may still finish).
+
+An enrollment records its room only when the worker takes it, after the change
+before it ended, so a removal of the same light that ends first cannot clear the
+new room. An enrollment refused for its room answers 409 with the room reason
+(`unknown_room`, for example) and is not sent. The room records follow each change
+when it ends, with its real final answer, also when its request already timed out.
+A refused enrollment takes back the room it recorded; one refused at once or never
+sent recorded none. An accepted removal (200, or `not_enrolled`) takes the light's
+row out of its room's saved layout under the layout edit lock, as a layout save
+does: an open page sees a newer revision. A plain device row is deleted, and the
+light's room record goes with it, so every room offers it again under Found lamps.
+A migrated lamp's role row stays with `"enabled": false` and keeps its room record,
+so its place and the option to return it survive a reload and the room still
+saves. A refused removal leaves the saved layout as it was.
+
+`POST /api/lights/enroll` may carry `"placed": true` (a boolean; anything else is
+400): the owner just put the lamp in this room (a placement, a return to its place,
+an Undo of a removal or a Redo of a placement). The page saves the new row while the
+change runs and may close before the answer, so a refused placed enrollment takes
+its rows out of the saved layout the same way, whether its request answered in time
+or timed out: the lamp's own row is deleted, and the role row of a migrated lamp
+that discovery names stays with `"enabled": false`. A lamp that the core lists as
+connected at that moment (another page connected it), or whose state the adapter
+cannot tell, keeps its rows. Without `placed` the enrollment retries a lamp already
+placed (when its room opens), and its row stays after a refusal. A change that never
+started (queue full, not sent) only answers: it changes no room record or row.
+
+A 409 `enrolled` is not a refusal: the lamp is connected and its rows stay. When
+the owner placed it (`placed`) in another room than its own, that is a room move:
+the server moves it as `POST /api/rooms/move` does (its row and corrections go
+along, and a Hue light's area follows). A move those rules refuse answers the
+enrollment with their refusal instead (409 `{"accepted": false, "reason"}`, for
+example `layout_full`, or 503), and the lamp stays in its room. A row of the lamp
+that the page saved in the new room while the change ran (the room had none when
+it started) is taken out again, so the new room still saves. Without `placed`, the
+room recorded for the change goes back when it is new to the lamp and no saved row
+needs it.
+
+`/api/live` carries `light_changes`: `{"sync_paused", "sync_resume_failed"}` in
+every answer, the unavailable one included. `sync_paused` is true while the worker
+holds Sync stopped; `sync_resume_failed` stays true after a failed resume until
+Sync runs again.
 
 ## Objects panel
 
@@ -338,13 +484,35 @@ on a cabinet is not drawn yet: such a room opens read-only.
 ## Found lamps
 
 The Objects panel polls `/api/discovery` every 3 s only while it is open. Found
-lamps that are supported, online and unambiguous can be placed with "+" and a
-click in the room. They become `device-*` rows with their canonical name, model,
-shape and zones, which the server verifies before saving. These rows are
-configuration only: they show "Not connected", stay neutral in the room and do
-not enroll any physical output. Unavailable lamps show their reason (Offline,
-Ambiguous); unsupported devices such as plugs are not listed, and Found shows only
-when it lists a lamp or the search fails. Section headings carry no counts, and
+lamps that are online and not blocked can be placed with "+" and a click in the
+room. A lamp whose type is unknown first asks "What kind of lamp is this?" with
+one row per type. They become `device-*` rows with their canonical name, model
+and zones, which the server verifies before saving, and the chosen type as
+`shape`. Placing a lamp connects it (see Connected lamps); discovery alone never
+connects a lamp. Unavailable lamps are greyed with their reason
+(Offline, White only, Address is ambiguous); plugs are not listed, and Found shows only
+when it lists a lamp or the search fails.
+
+## Lamp types
+
+The type vocabulary (`lights_can_communicate_v2_core/lamp_types.py`) comes with
+`/api/discovery` as `types`; the page keeps a copy for the time before it
+answers, and a saved type it does not know reads as Other. The lamp card's
+"Type ›" row opens the same list as adding a lamp (in Objects and in the first
+setup, which asks before it places and connects the lamp). If the asked lamp goes
+offline, becomes blocked or the search fails, the list closes and says why. A new
+type keeps the light at its height where the new mount allows (floor: on the floor;
+surface: on the top under it; ceiling: under the ceiling; wall and free: the new
+lens at the old light's height) and is one undo step. The H6076's seven segments
+belong to a floor column: given another type it samples like that type. The six
+migrated lamps keep their type. The floor column, table lamp, light strip and
+light bar have their own drawing. The uplighter floor lamp and the floor lamp
+with shade stand on a thin pole with a round base: the uplighter's shallow head
+lights up at its rim and side ring and washes the wall above it; the shade
+glows. Every other type is a neutral placeholder of its default size. A floor column draws one segment per zone: the H6076 seven,
+a one-zone column one colour. Sync samples a lamp at its type's `lens_cm` above
+its anchor (above its base for a floor-mount lamp), as `bridge/light_geometry.py`
+does. Section headings carry no counts, and
 lamp rows show no brightness correction.
 
 ## Live colours and Sync status
@@ -390,6 +558,7 @@ the bar shows only the status dot and the action icon.
 | Frames arrive | Syncing (green) | Stop Sync |
 | No frames after 20 s, or a lamp problem | Waiting for frames, "<lamp> <reason>", … | Stop Sync |
 | Stop sent | Stopping…, then Sync off at once | Stop Sync (disabled) |
+| A lamp change holds Sync stopped | Sync off | Sync starts after the change (disabled) |
 | Box silent for 15 s | Sync Box offline | none |
 | Token revoked | Sync Box disconnected | Reconnect |
 
@@ -508,7 +677,7 @@ from it, and the card asks to remove the plugin from Homebridge. The
 built-in bridge starts once the plugin has stopped for a minute, so the old and
 the new bridge never run together. A refused backup says why; **Add as new**
 gives Apple Home the lamps again without their rooms and scenes. While the
-lamps are in Apple Home, disconnecting a Govee lamp warns that it also leaves
+lamps are in Apple Home, removing a connected Govee lamp warns that it also leaves
 Apple Home with its rooms and scenes.
 
 ## Hardware notes

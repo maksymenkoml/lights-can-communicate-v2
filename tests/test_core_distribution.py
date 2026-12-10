@@ -123,6 +123,7 @@ class CoreDistributionTests(unittest.TestCase):
         with zipfile.ZipFile(self.artifact) as bundle:
             names = bundle.namelist()
             self.assertIn("live_adapter.py", names)
+            self.assertIn("light_changes.py", names)
             self.assertIn("lights_can_communicate_v2.py", names)
             self.assertIn("lights_can_communicate_v2_core/cli.py", names)
             self.assertIn("lights_can_communicate_v2_core/native_profile.py", names)

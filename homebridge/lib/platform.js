@@ -156,9 +156,12 @@ export class LightsCanCommunicateV2Platform {
       const name = label(state.label, deviceId);
       const restored = this.cached.get(uuid);
       const accessory = restored ?? new this.api.platformAccessory(name, uuid);
-      const lamp = new Lamp(this.api, accessory,
-        { deviceId, name, model: typeof state.model === 'string' ? state.model : null },
-        this.core, this.log);
+      const lamp = new Lamp(this.api, accessory, {
+        deviceId,
+        name,
+        model: typeof state.model === 'string' ? state.model : null,
+        colorTemperatureRange: state.color_temperature_range,
+      }, this.core, this.log);
       if (restored) {
         this.cached.delete(uuid);
         this.lamps.set(deviceId, lamp);

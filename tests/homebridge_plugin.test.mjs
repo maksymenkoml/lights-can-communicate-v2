@@ -16,6 +16,7 @@ import {
   CREDENTIAL_CHECK_MS, LightsCanCommunicateV2Platform, PLATFORM_NAME, PLUGIN_NAME,
   REVOKED_AFTER, UNAVAILABLE_MS,
 } from '../homebridge/lib/platform.js';
+import { DEFAULT_MIRED, miredRange } from '../homebridge/lib/lamp.js';
 import { readStatus, STATUS_FILE } from '../homebridge/lib/status.js';
 
 const LEFT = 'AA:AA:AA:AA:AA:AA:AA:AA';
@@ -373,6 +374,73 @@ test('an unconfirmed intent is a HomeKit communication failure', async () => {
   // HAP converts the thrown HapStatusError into the status sent to the controller.
   await assert.rejects(on.handleSetRequest(true),
     error => error === hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+});
+
+function miredProps(service) {
+  const { props } = service.getCharacteristic(hap.Characteristic.ColorTemperature);
+  return [props.minValue, props.maxValue];
+}
+
+test('each lamp advertises its model white range before adaptive lighting is configured', async () => {
+  const client = new FakeClient();
+  client.lights[LEFT].color_temperature_range = [154, 370];
+  const configured = [];
+  const original = PlatformAccessory.prototype.configureController;
+  PlatformAccessory.prototype.configureController = function configure(controller) {
+    configured.push([this.UUID, miredProps(this.getService(hap.Service.Lightbulb))]);
+    original.call(this, controller);
+  };
+  try {
+    const { platform } = harness({ client });
+    await platform.start();
+  } finally {
+    PlatformAccessory.prototype.configureController = original;
+  }
+  // The adaptive lighting controller reads these props and clamps its values to them.
+  assert.deepEqual(configured, [
+    [hap.uuid.generate(LEFT), [154, 370]],
+    // A lamp without a range from the core keeps the HAP default.
+    [hap.uuid.generate(RIGHT), DEFAULT_MIRED],
+  ]);
+});
+
+test('a restored accessory takes the range; a changed or unusable one follows the core', async () => {
+  const client = new FakeClient();
+  client.lights[LEFT].color_temperature_range = [154, 455];
+  // Cached by an earlier plugin version: the HAP default range.
+  const restored = new PlatformAccessory('Mykola office L', hap.uuid.generate(LEFT));
+  restored.addService(hap.Service.Lightbulb).getCharacteristic(hap.Characteristic.ColorTemperature);
+  assert.deepEqual(miredProps(restored.getService(hap.Service.Lightbulb)), DEFAULT_MIRED);
+  const { platform } = harness({ cached: [restored], client });
+  await platform.start();
+  const service = platform.lamps.get(LEFT).service;
+  assert.equal(platform.lamps.get(LEFT).accessory, restored);
+  assert.deepEqual(miredProps(service), [154, 455]);
+  client.lights[LEFT] = { ...client.lights[LEFT], color_temperature_range: [154, 370] };
+  await platform.poll();
+  assert.deepEqual(miredProps(service), [154, 370]);
+  // A value the core reports is inside the range and shown as it is.
+  client.lights[LEFT] = { ...client.lights[LEFT], color_temperature: 370 };
+  await platform.poll();
+  assert.equal(service.getCharacteristic(hap.Characteristic.ColorTemperature).value, 370);
+  client.lights[LEFT] = { ...client.lights[LEFT], color_temperature_range: [400, 300] };
+  await platform.poll();
+  assert.deepEqual(miredProps(service), DEFAULT_MIRED);
+  // A list without the field (an older core) leaves the props as they are.
+  client.lights[LEFT] = { ...client.lights[LEFT], color_temperature_range: [154, 370] };
+  await platform.poll();
+  delete client.lights[LEFT].color_temperature_range;
+  await platform.poll();
+  assert.deepEqual(miredProps(service), [154, 370]);
+});
+
+test('only a usable mired range inside the HAP limits is accepted', () => {
+  assert.deepEqual(miredRange([154, 370]), [154, 370]);
+  assert.deepEqual(miredRange([50, 500]), [50, 500]);
+  for (const value of [null, undefined, [154], [154, 370, 400], [49, 370], [154, 501],
+    [370, 370], [370, 154], [154.5, 370], ['154', '370'], { 0: 154, 1: 370 }]) {
+    assert.equal(miredRange(value), null, JSON.stringify(value));
+  }
 });
 
 test('polling mirrors the core state and marks the lamps unavailable only after a timeout', async () => {

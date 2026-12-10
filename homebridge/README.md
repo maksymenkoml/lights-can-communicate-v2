@@ -63,7 +63,10 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
 - Each lamp is published with the UUID the Govee plugin used
   (`hap.uuid.generate(deviceId)`), an AccessoryInformation service and one
   Lightbulb without subtype: On, Brightness, Hue, Saturation,
-  ColorTemperature and adaptive lighting. On the same bridge identity,
+  ColorTemperature and adaptive lighting. ColorTemperature advertises the
+  lamp model's white range from the core (`color_temperature_range`, in mired),
+  so Home and adaptive lighting stay inside it; without one it keeps the HAP
+  default 140-500. On the same bridge identity,
   HAP-NodeJS therefore resolves the same AID and IIDs, and Apple Home keeps
   rooms, scenes and automations.
 - The plugin never talks to a lamp. Every HomeKit write is sent to the core

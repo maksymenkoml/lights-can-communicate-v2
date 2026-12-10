@@ -13,6 +13,8 @@ import unicodedata
 import uuid
 from pathlib import Path
 
+from core_path import add_core_to_path
+
 ROLES = {
     "govee-left": "left",
     "govee-right": "right",
@@ -85,8 +87,31 @@ MAX_PIECES = 12
 MIGRATED_DESK = "piece-00000001"
 # The diagonal of the display (a monitor or a TV) in inches.
 DISPLAY_INCHES = (19, 100)
-# Drawing shapes of a lamp: floor lamp, light strip, bar (a Play) and table lamp.
-SHAPES = ("floor", "strip", "bar", "table")
+
+
+def _lamp_types():
+    """Import the core's lamp type vocabulary wherever this module runs.
+
+    The adapter archive holds the core package next to this module. The gateway
+    gets the archive mounted next to its modules (the development Compose file
+    mounts the package there), and a source checkout has the package one level up.
+    """
+    try:
+        from lights_can_communicate_v2_core import lamp_types
+    except ModuleNotFoundError:
+        add_core_to_path()
+        from lights_can_communicate_v2_core import lamp_types
+    return lamp_types
+
+
+# Lamp types (the core vocabulary): the drawing of a lamp, stored as its ``shape``.
+# A floor-mount type (the floor column, an uplighter, a floor lamp with a shade) is
+# anchored FLOOR_ANCHOR_CM above its base, a surface type (a table lamp) at the top it
+# stands on; the light strip and the bar (a Play) keep their own anchors, and every
+# other type is a point light.
+LAMP_TYPES = _lamp_types().TYPES
+SHAPES = tuple(LAMP_TYPES)
+FLOOR_ANCHOR_CM = 60
 # Fade switches are stored only when they differ from these defaults.
 FALLOFF_DEFAULTS = {"syncFalloff": True, "sceneFalloff": False}
 # "off" switches a role lamp off for each Sync session (see sync_off.py); only the
@@ -401,7 +426,8 @@ def validate_layout(value):
             name, model, shape, zones = (row.get(field) for field in
                                         ("name", "model", "shape", "zones"))
             if (not isinstance(name, str) or not 1 <= len(name) <= 80
-                    or not isinstance(model, str) or not 1 <= len(model) <= 64
+                    # A light whose device reports no model keeps an empty one.
+                    or not isinstance(model, str) or len(model) > 64
                     or shape not in SHAPES
                     or type(zones) is not int or not 1 <= zones <= 32):
                 raise ValueError("Invalid identity-bound layout metadata")
@@ -458,6 +484,12 @@ def row_shape(device):
             else device.get('shape'))
 
 
+def row_mount(device):
+    """The mount of a row's type (floor, surface, wall, ceiling or free), or None."""
+    entry = LAMP_TYPES.get(row_shape(device))
+    return entry["mount"] if entry is not None else None
+
+
 def minimum_anchor_height(device, monitor_inches):
     """Keep the complete schematic body above the floor on the five-cm grid."""
     identifier = device['id']
@@ -465,9 +497,10 @@ def minimum_anchor_height(device, monitor_inches):
         display_height = monitor_inches * 2.54 * 9 / math.hypot(16, 9)
         return math.ceil((display_height / 2 + 4.8) / 5) * 5
     shape = row_shape(device)
-    if shape == 'floor':
-        return 60
-    if shape == 'table':
+    mount = row_mount(device)
+    if mount == 'floor':
+        return FLOOR_ANCHOR_CM
+    if mount == 'surface':
         # A table lamp stands on its foot: the anchor is the surface it stands on.
         return 0
     return 15 if shape == 'bar' and device.get('orientation') == 'vertical' else 5
@@ -489,7 +522,7 @@ def positions(layout, gradient=True):
     for key, channels in (("govee-left", [0, 14, 15]), ("govee-right", [1, 16, 17])):
         position = devices[key]["positionCm"]
         # The schematic's floor-lamp anchor is 60 cm above its base.
-        base = position["height"] - 60
+        base = position["height"] - FLOOR_ANCHOR_CM
         fractions = [0.15, 0.5, 0.85] if gradient else [0.5]
         for channel, fraction in zip(channels, fractions):
             result[channel] = point(position["x"], base + 136 * fraction)

@@ -18,6 +18,7 @@ import threading
 import time
 from pathlib import Path
 
+from govee_models import HOMEKIT_MIRED, WHITE_LIMITS, clamp_kelvin, mired_range, white_range
 from lamp_names import GOVEE_LIMIT, clean_name
 from power_history import PowerHistory
 from power_owner import GRANT_SECONDS, MAX_MESSAGE_AGE, switch_power
@@ -53,6 +54,9 @@ class HomeKitPower:
         if len(self.by_device) != len(targets) or len(self.devices) != len(targets):
             raise ValueError("HomeKit power requires distinct Govee lights")
         self.lights = tuple(self.devices)
+        # The white range of each lamp's model: Home's color temperature is moved
+        # into it, and the HomeKit accessory advertises it in mired.
+        self.white = {light: white_range(device) for light, device in self.devices.items()}
         self.state_file = state_file
         self.sender, self.observe, self.idle = sender, observe, idle
         # Ends a Hue scene on a lamp so that an explicit Home brightness or
@@ -110,9 +114,13 @@ class HomeKitPower:
                 if type(saved.get("on")) is bool:
                     result[light]["on"] = saved["on"]
                 for key, low, high in (("brightness", 1, 100), ("hue", 0, 360),
-                                       ("saturation", 0, 100), ("kelvin", 2000, 9000)):
+                                       ("saturation", 0, 100), ("kelvin", *WHITE_LIMITS)):
                     if _number(saved.get(key), low, high):
                         result[light][key] = saved[key]
+                if result[light]["kelvin"] is not None:
+                    # A value saved before the lamp's range was known.
+                    result[light]["kelvin"] = clamp_kelvin(result[light]["kelvin"],
+                                                           self.white[light])
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             # Unknown intent is adopted from the next fresh native reading.
             self.migrated = False
@@ -191,6 +199,7 @@ class HomeKitPower:
                 intent = self.intent[light]
                 native = observed.get(light, {}).get("on")
                 kelvin = intent["kelvin"]
+                low, high = mired_range(self.white[light])
                 # HomeKit shows the verified lamp, not an unconfirmed request.
                 shown = native if self.unconfirmed[light] and native is not None else intent["on"]
                 lights[light] = {
@@ -202,7 +211,9 @@ class HomeKitPower:
                     "brightness": intent["brightness"],
                     "hue": intent["hue"],
                     "saturation": intent["saturation"],
-                    "color_temperature": round(1e6 / kelvin) if kelvin else None,
+                    # Inside the advertised range, so Home reads back what it may write.
+                    "color_temperature": max(low, min(high, round(1e6 / kelvin)))
+                    if kelvin else None,
                 }
                 if light in names:
                     # Only an owner name is reported; without one HomeKit keeps its own.
@@ -216,6 +227,8 @@ class HomeKitPower:
         the lamp's name in the core name store, else the discovery naming (model
         and the last four digits of the device ID). ``name`` stays the stored name
         only, since the plugin renames an existing accessory to it.
+        ``color_temperature_range`` is the model's white range in mired
+        (``[min, max]``), which the accessory advertises.
         """
         lights = self.state()["lights"]
         wire = {}
@@ -225,7 +238,8 @@ class HomeKitPower:
             model = model if isinstance(model, str) and model else None
             suffix = key.replace(":", "")[-4:]
             wire[key] = {**value, "model": model,
-                         "label": value.get("name") or f"{model or 'Govee'} {suffix}"}
+                         "label": value.get("name") or f"{model or 'Govee'} {suffix}",
+                         "color_temperature_range": list(mired_range(self.white[light]))}
         return {"version": HOMEKIT_API, "core": self.core_version, "lights": wire}
 
     def wire_name(self, payload):
@@ -270,7 +284,8 @@ class HomeKitPower:
                 or ("saturation" in payload and not _number(payload["saturation"], 0, 100))
                 or ("color_temperature" in payload
                     and (type(payload["color_temperature"]) is not int
-                         or not 140 <= payload["color_temperature"] <= 500))):
+                         or not HOMEKIT_MIRED[0] <= payload["color_temperature"]
+                         <= HOMEKIT_MIRED[1]))):
             raise ValueError("Invalid HomeKit intent")
         light = payload["light"]
         with self.transitions[light]:
@@ -291,8 +306,10 @@ class HomeKitPower:
                     intent["saturation"] = payload.get("saturation", intent["saturation"] or 0)
                     intent["kelvin"] = None
                 if "color_temperature" in payload:
-                    intent["kelvin"] = max(2000, min(9000,
-                                                     round(1e6 / payload["color_temperature"])))
+                    # The lamp turns dark outside its model's range; Home then
+                    # reads back the clamped value.
+                    intent["kelvin"] = clamp_kelvin(1e6 / payload["color_temperature"],
+                                                    self.white[light])
                     intent["hue"] = intent["saturation"] = None
                 self._save()
             confirmed = True

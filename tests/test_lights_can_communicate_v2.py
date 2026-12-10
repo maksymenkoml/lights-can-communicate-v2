@@ -70,6 +70,25 @@ class PaletteTests(LightingTestCase):
         self.assertEqual(target["kelvin"], 4000)
         self.assertNotIn("rgb", target)
 
+    def test_white_stays_inside_the_configured_model_range(self):
+        light = gradient_light()
+        light["color_temperature"] = {"mirek_valid": True, "mirek": 500}
+        target = lighting.target_for(light, "left")
+        for device, kelvin in (({"model": "H60B0"}, 2700), ({"sku": "H6076"}, 2200),
+                               ({"model": "H9999"}, 2700), ({}, 2700),
+                               # The migrated H6076 lamps carry no model.
+                               ({"side": "left"}, 2200), ({"side": "right"}, 2200),
+                               ({"light": "govee-left"}, 2200),
+                               ({"side": "center"}, 2700),
+                               ({"side": "left", "model": "H60B0"}, 2700)):
+            with self.subTest(device=device):
+                self.assertEqual(lighting.in_white_range(device, target)["kelvin"], kelvin)
+        light["color_temperature"]["mirek"] = 111
+        cold = lighting.target_for(light, "left")
+        self.assertEqual(lighting.in_white_range({}, cold)["kelvin"], 6500)
+        rgb = {"on": True, "brightness": 30, "rgb": (20, 60, 255)}
+        self.assertIs(lighting.in_white_range({"model": "H60B0"}, rgb), rgb)
+
     def test_invalid_white_temperature_uses_gradient(self):
         light = gradient_light()
         light["color_temperature"] = {"mirek_valid": False, "mirek": 250}

@@ -28,7 +28,7 @@ const draftKey=id=>!id||id===FIRST_ROOM?'light-studio-grid-v3':'light-studio-gri
 let currentRoom=ROOM_ID.test(store.get(ROOM_KEY)||'')?store.get(ROOM_KEY):null,KEY=draftKey(currentRoom);
 // /api/rooms: the rooms in order, the Sync Box's room and where each light is.
 // roomsKnown: the room list answered, or the page fell back to one room without it.
-let roomsKnown=false,roomsInfo=null,roomsOpen=false,roomEditing=null,roomAdding=false,roomConfirm=null,roomNote=null,roomDragged=null,roomLayouts={},moveOpen=false;
+let roomsKnown=false,roomsInfo=null,roomsOpen=false,roomEditing=null,roomAdding=false,roomConfirm=null,roomNote=null,roomDragged=null,roomLayouts={},moveOpen=false,typeOpen=false;
 const SAVE_DELAY_MS=300,RETRY_MS=3000,DISCOVERY_POLL_MS=3000,LAYOUT_POLL_MS=3000;
 // About 20 updates a second: Sync frames arrive at 15-25 Hz and a loopback answer takes a few ms.
 const LIVE_POLL_MS=50,LIVE_DEADLINE_MS=1000,LIVE_FRESH_MS=1500;
@@ -48,9 +48,33 @@ const MIGRATED=[
  {id:'play-center',name:'Hue Play Center',model:'Hue Play',shape:'bar',zones:1,scale:50},
  {id:'play-right',name:'Hue Play Right',model:'Hue Play',shape:'bar',zones:1,scale:100}
 ];
-const SHAPES=['floor','strip','bar','table'];
-// A table lamp stands on its foot; the middle of its glowing shade is this high above it.
-const TABLE_LENS_CM=17;
+// Lamp types (the layout's shape): how a light looks and where it is mounted, from
+// lights_can_communicate_v2_core/lamp_types.TYPES. /api/discovery serves them with the
+// catalog; this copy draws a layout before it answers. lens_cm is the height of the light
+// above its anchor, where Sync samples the screen; a floor-mount light's lens is measured
+// from its base on the floor.
+const TYPE_FALLBACK={"floor":{"mount":"floor","height_cm":136,"width_cm":20,"lens_cm":70},"uplighter":{"mount":"floor","height_cm":173,"width_cm":30,"lens_cm":166},"floor-shade":{"mount":"floor","height_cm":150,"width_cm":40,"lens_cm":120},"table":{"mount":"surface","height_cm":30,"width_cm":18,"lens_cm":17},"strip":{"mount":"wall","height_cm":3,"width_cm":null,"lens_cm":0},"bar":{"mount":"free","height_cm":4,"width_cm":25,"lens_cm":0},"bulb":{"mount":"free","height_cm":12,"width_cm":7,"lens_cm":0},"spot":{"mount":"free","height_cm":10,"width_cm":8,"lens_cm":0},"pendant":{"mount":"ceiling","height_cm":30,"width_cm":30,"lens_cm":0},"ceiling":{"mount":"ceiling","height_cm":8,"width_cm":35,"lens_cm":0},"wall":{"mount":"wall","height_cm":20,"width_cm":15,"lens_cm":0},"panels":{"mount":"wall","height_cm":25,"width_cm":25,"lens_cm":0},"string":{"mount":"wall","height_cm":5,"width_cm":300,"lens_cm":0},"other":{"mount":"free","height_cm":15,"width_cm":15,"lens_cm":0}};
+const MOUNTS=['floor','surface','wall','ceiling','free'];
+const TYPE_LABELS={floor:'Floor lamp',uplighter:'Uplighter floor lamp','floor-shade':'Floor lamp with shade',table:'Table lamp',strip:'Light strip',bar:'Light bar',bulb:'Bulb',spot:'Spotlight',pendant:'Pendant',ceiling:'Ceiling light',wall:'Wall light',panels:'Panels',string:'String lights',other:'Other'};
+// takeTypes replaces the table and never changes it, so the built-in one is used as is.
+let TYPES=TYPE_FALLBACK,SHAPES=Object.keys(TYPES);
+// The served vocabulary replaces the copy when every entry is well formed; 'other' always
+// stays. It answers whether the vocabulary changed.
+function takeTypes(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const size=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&v<=400,next={};
+ for(const [id,t] of Object.entries(value)){
+  if(!/^[a-z][a-z0-9-]{0,31}$/.test(id)||!t||typeof t!=='object'||!MOUNTS.includes(t.mount)||!size(t.height_cm)||!(t.width_cm===null||size(t.width_cm))||!(typeof t.lens_cm==='number'&&Number.isFinite(t.lens_cm)&&Math.abs(t.lens_cm)<=400))return false;
+  next[id]={mount:t.mount,height_cm:t.height_cm,width_cm:t.width_cm,lens_cm:t.lens_cm};
+ }
+ next.other??=TYPE_FALLBACK.other;
+ if(JSON.stringify(next)===JSON.stringify(TYPES))return false;
+ TYPES=next;SHAPES=Object.keys(next);return true;
+}
+// A type the page does not know reads as 'other'.
+const knownShape=shape=>SHAPES.includes(shape)?shape:'other';
+const typeOf=shape=>TYPES[shape]??TYPES.other??TYPE_FALLBACK.other;
+const typeLabel=shape=>TYPE_LABELS[shape]??String(shape).replace(/-/g,' ').replace(/^./,c=>c.toUpperCase());
 const realDevice=id=>/^device-[a-f0-9]{32}$/.test(id||'');
 // A lamp the core can drive: a discovered device or one of the six migrated lamps.
 const linkable=id=>realDevice(id)||MIGRATED.some(s=>s.id===id);
@@ -90,8 +114,16 @@ async function refreshNames(){
   const b=await r.json();if(b&&typeof b.names==='object'&&b.names&&!Array.isArray(b.names))takeNames(b.names);
  }catch{}
 }
-// The drawing form: the monitor strip wraps the monitor; other strips draw as bars.
-const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:'bar';
+// The drawing form: the monitor strip wraps the monitor; other strips draw as bars. The floor
+// column and the table lamp have their own drawing; every other type draws a placeholder ('lamp').
+const formOf=(id,shape)=>id===MONITOR?'strip':shape==='floor'||shape==='table'?shape:shape==='strip'||shape==='bar'?'bar':'lamp';
+// Where a light stands: the floor column on the floor, a table lamp on a top; strips and bars
+// keep their free placement; a placeholder follows its type's mount.
+const mountOf=l=>l.form==='floor'?'floor':l.form==='table'?'surface':l.form==='lamp'?typeOf(l.shape).mount:'free';
+// A floor-mount light's height (h) is its base on the floor; its saved anchor is FLOOR_ANCHOR above it.
+const onFloor=l=>mountOf(l)==='floor';
+// A surface light (a table lamp) stands on its foot: on a top or the floor.
+const onSurface=l=>mountOf(l)==='surface';
 // The lamp that wraps the monitor: the Monitor Strip, or in a room without it the first
 // connected light strip (a Hue gradient strip is made for a screen). Any other strip
 // draws as a bar.
@@ -118,11 +150,13 @@ function defaults(){
  return {room:'Office',environment,lamps:[]};
 }
 function monitorWidthCm(inches){return inches*2.54*16/Math.hypot(16,9)}
-function minimumHeight(l,env=environment){if(l.form==='floor'||l.form==='table')return 0;if(l.form==='strip')return Math.ceil((env.inches*2.54*9/Math.hypot(16,9)/2+4.8)/5)*5;return l.vertical?15:5}
+function minimumHeight(l,env=environment){if(onFloor(l)||onSurface(l))return 0;if(l.form==='strip')return Math.ceil((env.inches*2.54*9/Math.hypot(16,9)/2+4.8)/5)*5;return l.vertical?15:5}
 // Layout anchors must stay within x -200..400 cm and height 0..300 cm (desk_layout);
 // a floor lamp's anchor is its bottom + 60 cm.
-const X_LIMIT=300;
-function maximumHeight(l){return l.form==='floor'?300-FLOOR_ANCHOR:300}
+const X_LIMIT=300,ROOM_HEIGHT=300;
+function maximumHeight(l){return onFloor(l)?ROOM_HEIGHT-FLOOR_ANCHOR:ROOM_HEIGHT}
+// A ceiling light hangs just below the ceiling, its middle half its height below it.
+function ceilingHeight(l){return Math.floor((ROOM_HEIGHT-Math.max(STEP,typeOf(l.shape).height_cm/2))/STEP)*STEP}
 const clampX=l=>{l.x=clamp(Math.round(l.x/5)*5,-X_LIMIT,X_LIMIT)};
 function clampFixture(l,env=environment){clampX(l);l.d=clamp(Math.round(finite(l.d,0,ROOM_DEPTH,DEPTH_DEFAULTS.free)/5)*5,0,ROOM_DEPTH);l.h=clamp(Math.round(l.h/5)*5,minimumHeight(l,env),maximumHeight(l))}
 const deskPiece=(env=environment)=>env.desk?{kind:'desk',x:env.deskX??0,width:env.width,height:env.height,depth:env.deskDepth??0,deep:env.deskDeep??PIECE_DEEP.desk.fallback}:null;
@@ -241,7 +275,7 @@ function fromLayout(source){
  const place=(lamp,row)=>{
   lamp.x=finite(row.positionCm.x,-400,600,DESK_CENTER)-DESK_CENTER;
   const height=finite(row.positionCm.height,-400,600,0);
-  lamp.h=lamp.form==='floor'?height-FLOOR_ANCHOR:height;
+  lamp.h=onFloor(lamp)?height-FLOOR_ANCHOR:height;
   lamp.d=finite(row.positionCm.depth,0,ROOM_DEPTH,DEPTH_DEFAULTS.free);
   lamp.scale=Math.round(finite(row.scale,0,100,lamp.scale));
   // The correction without Sync is the lamp's own value; a row without it starts from the Sync one.
@@ -256,7 +290,7 @@ function fromLayout(source){
   const real=realDevice(row?.id),virtual=virtualDevice(row?.id),migrated=MIGRATED.find(s=>s.id===row?.id);
   if(!real&&!virtual&&!migrated||!rows.has(row.id)||lamps.some(l=>l.id===row.id))continue;
   if(migrated){lamps.push(place(migratedLamp(migrated),row));continue}
-  const shape=SHAPES.includes(row.shape)?row.shape:'bar';
+  const shape=knownShape(row.shape);
   const zones=real&&Number.isInteger(row.zones)?clamp(row.zones,1,32):shape==='floor'?7:shape==='strip'?9:1;
   lamps.push(place({id:row.id,name:String(row.name??'New lamp').slice(0,real?80:35),model:real?String(row.model||'').slice(0,64):'Layout only',shape,form:formOf(row.id,shape),zones,unbound:true,scale:80},row));
  }
@@ -264,6 +298,8 @@ function fromLayout(source){
 }
 // The seat in layout coordinates, in the server's key order.
 function packSeat(env){const seat=env.seat??defaultSeat(env.screen.x);return {x:seat.x+DESK_CENTER,depth:seat.d,height:seat.h}}
+// A lamp being disconnected is saved as placed: the server takes its row out of the saved
+// layout when the core lets it go, so a reload before a refusal keeps it in its room.
 function pack(m={room,environment,lamps}){
  const env=m.environment;
  const zone=z=>z?{version:1,points:z.map(p=>({u:p.u,h:p.h}))}:null;
@@ -278,7 +314,7 @@ function pack(m={room,environment,lamps}){
   syncZone:zone(env.zones.sync),sceneZone:zone(env.zones.scene),syncFalloff:env.fade.sync,sceneFalloff:env.fade.scene,
   ...(env.box?{syncBox:{x:boxX(env)+DESK_CENTER}}:{}),
   // A strip that wraps the monitor in place of the Monitor Strip keeps its own saved place.
-  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:l.form==='floor'?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
+  devices:m.lamps.map(l=>({id:l.id,scale:l.scale,sceneScale:l.sceneScale,positionCm:l.barAt?{x:l.barAt.x+DESK_CENTER,height:l.barAt.h,depth:l.barAt.d??l.d??DEPTH_DEFAULTS.free}:{x:l.x+DESK_CENTER,height:onFloor(l)?l.h+FLOOR_ANCHOR:l.h,depth:l.d??DEPTH_DEFAULTS.free},orientation:l.vertical?'vertical':'horizontal',
    ...(l.enabled===false?{enabled:false}:{}),...((/^govee-/.test(l.id)||realDevice(l.id))&&calibrated(l.calibration)?{calibration:{...l.calibration}}:{}),...(syncRole(l)!=='sync'?{syncRole:syncRole(l)}:{}),
    ...(realDevice(l.id)?{shape:l.shape,name:l.rowName??l.name,model:l.model,zones:l.zones}:virtualDevice(l.id)?{shape:l.shape,name:l.name}:{})}))};
 }
@@ -326,7 +362,7 @@ function deepFor(p,v){const [lo,hi]=PIECE_DEEP[p.kind].range;return clamp(onGrid
 function clampMovable(l){
  if(isPiece(l)){clampPiece(l);return}
  if(l===strip()){clampScreen(l);return}
- if(l.kind!=='box'){clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h);return}
+ if(l.kind!=='box'){clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h);return}
  l.x=clampBoxX(l.x);l.h=0;
  if(!environment.box&&l.x!==boxX())environment.box=l;
 }
@@ -344,8 +380,8 @@ const barOn=(p,l)=>l.form==='bar'&&Math.abs(l.x-p.x)<=p.width/2&&(l.d??0)>pieceB
 function surfaceBelow(x,d,h){return Math.max(0,...[deskPiece(),...(environment.cabinets??[])].filter(p=>covers(p,x,d)&&p.height<=h).map(p=>p.height))}
 function ridersOf(get){
  const p0=get();if(!p0)return {list:[]};
- const on=l=>l.form==='table'?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
- return {x0:p0.x,d0:pieceBack(p0),front0:pieceFront(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:l.form==='table'})),
+ const on=l=>onSurface(l)?covers(p0,l.x,l.d)&&l.h===p0.height:barOn(p0,l),desk=p0.kind==='desk';
+ return {x0:p0.x,d0:pieceBack(p0),front0:pieceFront(p0),list:lamps.filter(on).map(l=>({id:l.id,x:l.x,d:l.d??0,h:l.h,table:onSurface(l)})),
   screen:desk&&environment.display?{x:strip().x,d:strip().d??0}:null,box:desk&&environment.box?{x:environment.box.x}:null,follow:desk?seatStart():null};
 }
 // The seat keeps its place relative to the screen: where the screen and the seat stood when an
@@ -377,8 +413,11 @@ function keepRiders(get,edit){
 }
 function selectionFocus(){return ['monitor','box','desk'].includes(selected)||isCabinet(selected)?'[data-select="'+selected+'"][tabindex]':'[data-lamp="'+selected+'"]'}
 function snapshot(){return JSON.stringify({lamps,environment})}
-function remember(){past.push(snapshot());future=[];if(past.length>40)past.shift()}
-function recordChange(before){if(snapshot()===before)return;past.push(before);if(past.length>40)past.shift();future=[]}
+// A history entry holds its snapshot in s. A light change still on its way holds its entry
+// by identity, so a rewrite of the snapshots (a merge, a refused or finished change) never
+// loses it.
+function remember(){past.push({s:snapshot()});future=[];if(past.length>40)past.shift()}
+function recordChange(before){if(snapshot()===before)return;past.push({s:before});if(past.length>40)past.shift();future=[]}
 function restore(s){({lamps,environment}=JSON.parse(s));if(selected&&!present(selected))selected=null;render()}
 // Whether a selectable thing is in the room: a lamp, the desk, the display, the fade zone or the box.
 function present(id){
@@ -389,8 +428,11 @@ function present(id){
  if(isCabinet(id))return true;
  return lamps.some(l=>l.id===id&&l.enabled!==false);
 }
-function undo(){if(!past.length)return;future.push(snapshot());restore(past.pop());tell('Undone')}
-function redo(){if(!future.length)return;past.push(snapshot());restore(future.pop())}
+// A restored step connects the lamps it brings into the room and disconnects the ones it
+// takes out. A light change in progress finishes first, so the history stays as the core has it.
+function undo(){if(!past.length||historyBusy('undo'))return;const before=lamps;future.push({s:snapshot()});restore(past.pop().s);tell('Undone');reconcileAfterRestore(before,lamps)}
+function redo(){if(!future.length||historyBusy('redo'))return;const before=lamps;past.push({s:snapshot()});restore(future.pop().s);reconcileAfterRestore(before,lamps)}
+function historyBusy(word){const busy=changingLamp();if(busy)tell('Finishing '+busy.name+'… '+word+' after it');return !!busy}
 function tell(text){$('#toast').textContent=text;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),1800)}
 
 // ------------------------------------------------------------ live data --
@@ -686,18 +728,24 @@ function syncSegment(low,high,upper,fade){
 // strip that wraps the display in its place samples from its own saved place and depth.
 const followsScreen=l=>l.id===MONITOR;
 function syncPlace(l){return l.barAt?{x:l.barAt.x,h:l.barAt.h,d:l.barAt.d??0}:{x:l.x,h:l.h,d:l.d||0}}
-// Where a zone is on the room: a floor light's segment middle, else where Sync samples it.
-function zoneHeight(l,i){const p=syncPlace(l);return l.form==='floor'?p.h+6+(i+.5)*128/7:sampleHeight({form:l.form,h:p.h})}
+// The seven-segment floor lamp (H6076), like light_geometry.geometry_for: the two Govee role
+// lamps and a light of that model. Any other floor column is one light, however many zones.
+const segmentedFloor=l=>l.form==='floor'&&(l.id==='govee-left'||l.id==='govee-right'||l.model==='H6076');
+// Where a zone is on the room: a segmented floor light's segment middle, else where Sync samples it.
+function zoneHeight(l,i){const p=syncPlace(l);return segmentedFloor(l)?p.h+6+(i+.5)*128/7:sampleHeight({form:l.form,shape:l.shape,h:p.h})}
 function syncProjection(l){
  // Sync samples the picture on the display: a room without one has no samples.
  if(!environment.display||l.unbound||l.enabled===false||syncRole(l)!=='sync')return [];
  if(followsScreen(l)){const width=monitorWidthCm(environment.inches),height=width*9/16;return stripPoints.map(([u,v])=>({point:[u,v],gain:syncGain(l.x+(u-.5)*width,l.h+(v-.5)*height),spread:0}))}
  const {x,h:base,d:depth}=syncPlace(l),spread=syncSpread(depth);
- if(l.form==='floor'){const b=syncBounds(x);return Array.from({length:7},(_,i)=>{const lo=base+6+i*128/7,hi=base+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(x,center,depth),gain,spread}})}
+ if(segmentedFloor(l)){const b=syncBounds(x);return Array.from({length:7},(_,i)=>{const lo=base+6+i*128/7,hi=base+6+(i+1)*128/7,[gain,center]=b?syncSegment(lo,hi,b[1],b[1]-b[0]):[1,(lo+hi)/2];return {point:center===null?null:seenPoint(x,center,depth),gain,spread}})}
  const h=zoneHeight(l,0);return [{point:seenPoint(x,h,depth),gain:syncGain(x,h),spread}];
 }
-// Where Sync samples a one-zone lamp: a table lamp's shade, else the lamp's position.
-function sampleHeight(l){return l.form==='table'?l.h+TABLE_LENS_CM:l.h}
+// Where Sync samples a lamp that is one light: its type's lens above its anchor (a table
+// lamp's shade 17 cm above its foot). A floor-mount light's h is its base and its lens is
+// measured from there. Strips and bars have no lens. light_geometry.zone_points samples
+// at the same height.
+function sampleHeight(l){return l.h+typeOf(l.shape).lens_cm}
 function syncSummary(l){const rows=syncProjection(l);return {rows,active:rows.filter(r=>r.gain>1e-8).length}}
 function zoneColor(l,i){
  const colors=liveColors(l),c=colors?.[Math.min(i,colors.length-1)];return c&&c.some(v=>v>0)?rgbHex(light(c).rgb):NEUTRAL_RAY;
@@ -705,6 +753,22 @@ function zoneColor(l,i){
 
 // ------------------------------------------------------------- drawing --
 const glyph={floor:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11 3v17M6 22h10"/><path d="M11 3v13" stroke-width="3" stroke-linecap="round"/></svg>',bar:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="9" width="18" height="6" rx="3"/></svg>',strip:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 20V5h16v15"/></svg>',table:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 14V7a5 5 0 0 1 10 0v7Z"/><path d="M6 14h10M7 20h8M9 14.5c1 2 1 3.5-1 5.5M13 14.5c-1 2-1 3.5 1 5.5"/></svg>',desk:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 9h20M4 9v12M18 9v12"/></svg>',monitor:'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="20" height="14" rx="2"/><path d="M11 18v4M6 22h10"/></svg>'};
+// The type glyphs: one small drawing per lamp type for the lists. An unknown type has the Other one.
+{const g=d=>'<svg viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+d+'</svg>';
+ Object.assign(glyph,{
+  uplighter:g('<path d="M11 9v11M7 22h8"/><path d="M6 4h10l-2.5 5h-5Z"/>'),
+  'floor-shade':g('<path d="M11 11v9M7 22h8"/><path d="M8 3h6l3 8H5Z"/>'),
+  bulb:g('<path d="M8 15.5a5.5 5.5 0 1 1 6 0V18H8Z"/><path d="M9 21h4"/>'),
+  spot:g('<path d="M4 9h6l7-4v14l-7-4H4Z"/>'),
+  pendant:g('<path d="M11 2v9"/><path d="M4.5 17a6.5 6.5 0 0 1 13 0Z"/>'),
+  ceiling:g('<path d="M3 5h16"/><path d="M5 5a6 5.5 0 0 0 12 0"/>'),
+  wall:g('<path d="M5 4v16"/><path d="M5 7a5 5 0 0 1 0 10"/>'),
+  panels:g('<path d="M6 4h5l2.5 4.5L11 13H6L3.5 8.5Z"/><path d="M11 13h5l2.5 4.5L16 22h-5l-2.5-4.5Z"/>'),
+  string:g('<path d="M2 6c6 6 12 6 18 0"/><circle cx="6" cy="11" r="1.6"/><circle cx="11" cy="12.5" r="1.6"/><circle cx="16" cy="11" r="1.6"/>'),
+  other:g('<circle cx="11" cy="12" r="6.5"/><circle cx="11" cy="12" r="2"/>')
+ });
+}
+const glyphOf=shape=>glyph[SHAPES.includes(shape)?shape:'other']??glyph.other;
 const closeIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m5 5 10 10M15 5 5 15"/></svg>';
 const trashIcon='<svg viewBox="-7 -7 14 14" aria-hidden="true"><path d="M-4.4 -3H4.4M-2.2 -3V-4.6H2.2V-3M-3.3 -3l.6 7.4H2.7l.6-7.4"/></svg>';
 const plusIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 4v12M4 10h12"/></svg>';
@@ -717,7 +781,8 @@ const chipIcons={
  blink:'<path d="M2 0A2 2 0 1 1 -2 0A2 2 0 1 1 2 0M0 -5.6V-4M0 4V5.6M-5.6 0H-4M4 0H5.6M-4 -4l1.1 1.1M2.9 2.9 4 4M4 -4 2.9 -2.9M-2.9 2.9-4 4"/>',
  reset:'<path d="M-4 -1.5A4.2 4.2 0 1 1 -2.6 3.2M-4 -1.5V-5M-4 -1.5H-0.6"/>',
  remove:'<path d="M-4.4 -3H4.4M-2.2 -3V-4.6H2.2V-3M-3.3 -3l.6 7.4H2.7l.6-7.4"/>',
- room:'<path d="M-4.8 -0.4 0 -4.6 4.8 -0.4M-3.5 -1.5V4.6H3.5V-1.5"/>'
+ room:'<path d="M-4.8 -0.4 0 -4.6 4.8 -0.4M-3.5 -1.5V4.6H3.5V-1.5"/>',
+ type:'<path d="M-3.6 -0.8 -2.2 -5H2.2L3.6 -0.8ZM0 -0.8V4M-2.6 4.8H2.6"/>'
 };
 function iconSvg(id){return '<svg viewBox="-7 -7 14 14" aria-hidden="true">'+chipIcons[id]+'</svg>'}
 function knob(kind,x,y,cursor,label){return '<g class="handle'+(drag?.handle===kind?' active':'')+'" data-handle="'+kind+'" style="cursor:'+cursor+'" data-tooltip="'+label+'" aria-label="'+label+'"><circle cx="'+x+'" cy="'+y+'" r="14" fill="transparent"/><circle class="knob" cx="'+x+'" cy="'+y+'" r="5.5"/></g>'}
@@ -756,6 +821,7 @@ function lampBox(l){
  if(l.form==='floor')return {left:-25,right:25,top:-239,bottom:238};
  if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16;return {left:-w-24,right:w+24,top:-h-24,bottom:h+6}}
  if(l.form==='table')return {left:-32,right:32,top:-94,bottom:6};
+ if(l.form==='lamp'){const f=placeholderFrame(l);return {left:-f.w/2-6,right:f.w/2+6,top:f.top-6,bottom:f.top+f.h+6}}
  return l.vertical?{left:-23,right:23,top:-55,bottom:55}:{left:-55,right:55,top:-23,bottom:23};
 }
 function lampFrame(l){
@@ -872,6 +938,7 @@ function deskHeightX(left,top){
 function monitorHalfCm(){return environment.inches*2.54*9/Math.hypot(16,9)/2}
 function monitorGap(){return Math.round(strip().h-monitorHalfCm()-deskTop())}
 function chipStatus(l){
+ const link=changeLabel(l);if(link)return link;
  if(l.unbound)return 'not connected';
  // Off is shown by the power mark and the card's Power switch, not as a status.
  const b=lampBlocker(l);if(b&&!isOff(b))return blockerText(b);
@@ -945,7 +1012,8 @@ const UNLINKED_ICON='<path d="M-1.3 1.3 -2.4 2.4A1.8 1.8 0 0 1 -4.9 -0.1L-3.8 -1
 function healthMarkSvg(l){
  if(selected===l.id||l.enabled===false)return '';
  const edge=lampBox(l),cx=edge.right-3,cy=edge.top+3;
- if(l.unbound)return '<g class="health-badge unlinked" data-link-badge data-tooltip="Not connected"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/><g transform="translate('+cx+' '+cy+')">'+UNLINKED_ICON+'</g></g>';
+ const link=changeLabel(l);
+ if(link||l.unbound)return '<g class="health-badge unlinked'+(link?' linking':'')+'" data-link-badge data-tooltip="'+(link||'Not connected')+'"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/><g transform="translate('+cx+' '+cy+')">'+UNLINKED_ICON+'</g></g>';
  const p=livePower(l),m=lampBadge(l,p),b=m?.b;
  return '<g class="health-badge'+(m?.off?' off':'')+(m?.off&&p.can&&!p.busy?' switch-on':'')+(m?.off&&p.busy?' busy':'')+'" data-badge visibility="'+(b?'visible':'hidden')+'" style="--h-color:'+(b?levelColor[blockerLevel(b)]:'var(--bad)')+'" data-tooltip="'+esc(badgeTip(p,m))+'"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/><text x="'+cx+'" y="'+(cy+3.6)+'">!</text><g transform="translate('+cx+' '+cy+')">'+POWER_ICON+'</g></g>';
 }
@@ -986,6 +1054,60 @@ function washBoost(colors){
  const sat=lit.reduce((a,c)=>a+(Math.max(...c)-Math.min(...c))/Math.max(...c),0)/lit.length;
  return +(1+.8*(1-sat)).toFixed(3);
 }
+// A neutral stand-in for a type without its own drawing yet: a rounded body of the type's
+// size (3.3 units a cm, like the room) whose face glows, and a soft wall light round it. A
+// floor or surface light stands on its origin; any other hangs centred on it. The visual
+// library replaces this pair of functions.
+function placeholderFrame(l){
+ const t=typeOf(l.shape),w=clamp((t.width_cm??t.height_cm)*CAMERA_SCALE,20,400),h=clamp(t.height_cm*CAMERA_SCALE,16,600);
+ const grounded=t.mount==='floor'||t.mount==='surface',top=grounded?-h:-h/2;
+ // The light: a grounded type's lens above its foot, inside its body; else its middle.
+ const glow=grounded?-clamp(t.lens_cm*CAMERA_SCALE,h*.15,h*.9):0;
+ return {w,h,top,glow};
+}
+// A floor lamp on a thin pole: a round base, and at the top the uplighter's shallow head (its
+// light faces the ceiling, with a light ring round its side) or a glowing shade.
+function poleLampArt(l,glowOpacity){
+ const {w,h,top}=placeholderFrame(l),up=l.shape==='uplighter';
+ const head=up?clamp(9*CAMERA_SCALE,16,w*.4):clamp(30*CAMERA_SCALE,40,h*.3),hw=w/2;
+ const base='<ellipse class="contact-shadow" cx="3" cy="2" rx="'+num(hw+6)+'" ry="4"/><ellipse fill="url(#body-metal)" stroke="#526075" stroke-width="1" cx="0" cy="-3" rx="'+num(hw*.85)+'" ry="5"/>';
+ const pole='<rect x="-3" y="'+num(top+head-2)+'" width="6" height="'+num(h-head-3)+'" rx="3" fill="url(#body-metal)" stroke="#718097" stroke-width=".8"/>';
+ const box='x="'+num(-hw-6)+'" y="'+num(top-6)+'" width="'+num(w+12)+'" height="'+num(h+12)+'"';
+ if(up){
+  const bowl='M'+num(-hw)+' '+num(top)+'H'+num(hw)+'L'+num(hw*.45)+' '+num(top+head)+'H'+num(-hw*.45)+'Z';
+  const ring='x="'+num(-hw*.86)+'" y="'+num(top+head*.25)+'" width="'+num(hw*1.72)+'" height="'+num(Math.max(3,head*.22))+'" rx="1.5"';
+  const rim='cx="0" cy="'+num(top)+'" rx="'+num(hw)+'" ry="4"';
+  const a=washShare(Math.PI*(hw+130)*160);
+  return {box,
+   body:base+pole+'<path d="'+bowl+'" fill="url(#body-metal)" stroke="#64738a" stroke-width="1"/>',
+   // Its light goes up the wall and onto the ceiling above the head.
+   wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+a+'" cx="0" cy="'+num(top-70)+'" rx="'+num(hw+130)+'" ry="160"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(top-24)+'" rx="'+num(hw+40)+'" ry="60"/>',
+   off:'<ellipse class="lens-off" '+rim+'/><rect class="lens-off" '+ring+'/>',
+   lens:'<ellipse '+rim+' fill="url(#lens-'+l.id+')"/><rect '+ring+' fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="22" opacity=".3" d="M'+num(-hw*.8)+' '+num(top-2)+'H'+num(hw*.8)+'"/>'};
+ }
+ const shade='M'+num(-hw*.62)+' '+num(top)+'H'+num(hw*.62)+'L'+num(hw)+' '+num(top+head)+'H'+num(-hw)+'Z',mid=top+head/2;
+ return {box,
+  body:base+pole,
+  wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+washShare(Math.PI*(hw+110)*170)+'" cx="0" cy="'+num(mid)+'" rx="'+num(hw+110)+'" ry="170"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(mid)+'" rx="'+num(hw+40)+'" ry="'+num(head/2+40)+'"/>',
+  off:'<path class="lens-off solid" d="'+shade+'"/>',
+  lens:'<path d="'+shade+'" fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="'+num(Math.min(40,hw))+'" opacity=".25" d="M0 '+num(top+6)+'V'+num(top+head-6)+'"/>'};
+}
+function placeholderArt(l,glowOpacity){
+ if(l.shape==='uplighter'||l.shape==='floor-shade')return poleLampArt(l,glowOpacity);
+ const {w,h,top,glow}=placeholderFrame(l),r=num(Math.min(w,h)/2*.6),inset=Math.min(4,w/6,h/6);
+ // The glowing face: all of a small light; on a tall one a window round its light.
+ const fh=h>w*1.6?Math.min(h-2*inset,Math.max(w*1.2,40)):h-2*inset;
+ const fy=clamp(glow-fh/2,top+inset,top+h-inset-fh),fr=num(Math.max(0,Math.min(w-2*inset,fh)/2*.6));
+ const face='x="'+num(-w/2+inset)+'" y="'+num(fy)+'" width="'+num(w-2*inset)+'" height="'+num(fh)+'" rx="'+fr+'"';
+ const rx=num(w/2+90),ry=num(Math.min(h/2,220)+80),a=washShare(Math.PI*rx*ry);
+ return {
+  box:'x="'+num(-w/2-6)+'" y="'+num(top-6)+'" width="'+num(w+12)+'" height="'+num(h+12)+'"',
+  body:'<ellipse class="contact-shadow" cx="3" cy="'+num(top+h+2)+'" rx="'+num(w/2+6)+'" ry="4"/><rect x="'+num(-w/2)+'" y="'+num(top)+'" width="'+num(w)+'" height="'+num(h)+'" rx="'+r+'" fill="url(#body-metal)" stroke="#64738a" stroke-width="1"/>',
+  wash:'<ellipse class="render-wash" opacity="'+num(glowOpacity*1.1)+'" style="--wash-a:'+a+'" cx="0" cy="'+num(glow)+'" rx="'+rx+'" ry="'+ry+'"/><ellipse class="render-wash" opacity="'+num(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="'+num(glow)+'" rx="'+num(w/2+30)+'" ry="'+num(Math.min(h/2,160)+30)+'"/>',
+  off:'<rect class="lens-off" '+face+'/>',
+  lens:'<rect '+face+' fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="'+num(Math.min(30,w*.6))+'" opacity=".25" d="M0 '+num(fy+4)+'V'+num(fy+fh-4)+'"/>'
+ };
+}
 function lampSvg(l){
  const colors=liveColors(l),beam=beamColor(colors),power=opacityText(lampLevel(colors));
  let box='',body='',wash='',off='',lens='',hit='';
@@ -1018,6 +1140,8 @@ function lampSvg(l){
   wash='<ellipse class="render-wash" opacity="'+(glowOpacity*1.1)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="-57" rx="110" ry="100"/><ellipse class="render-wash" opacity="'+(glowOpacity*1.2)+'" style="--wash-a:'+WASH_LIGHT+'" cx="0" cy="-57" rx="60" ry="55"/>';
   off='<path class="lens-off solid" d="'+shade+'"/>';
   lens='<path d="'+shade+'" fill="url(#lens-'+l.id+')"/><path class="render-bloom" stroke-width="40" opacity=".25" d="M0 -40V-74"/><path class="object-edge" d="M-21 -36V-70"/>';
+ }else if(l.form==='lamp'){
+  ({box,body,wash,off,lens}=placeholderArt(l,glowOpacity));
  }else{
   box=l.vertical?'x="-23" y="-55" width="46" height="110"':'x="-55" y="-23" width="110" height="46"';
   const rotation=l.vertical?-90:0;
@@ -1033,8 +1157,7 @@ function lampSvg(l){
 }
 const BEZEL=5;
 // The room: the front wall, a floor with a 50 cm grid that runs toward the viewer and faint
-// side walls, 600 cm wide (x -300..300), 300 cm high and 300 cm deep.
-const ROOM_HEIGHT=300;
+// side walls, 600 cm wide (x -300..300), 300 cm high (ROOM_HEIGHT) and 300 cm deep.
 // An SVG path point of a room place.
 const spot=(x,h,d)=>{const p=camera.at(x,h,d);return num(p.x)+' '+num(p.y)};
 function roomWallSvg(){
@@ -1163,7 +1286,7 @@ function syncBoxSvg(){
 }
 // What is drawn under the selected light, over the objects: its place on the floor (a dashed
 // ring) and, for a light above the floor, a line down to it. Other lights draw neither.
-const lightRadius=l=>l.form==='floor'?12:l.form==='table'?10:14;
+const lightRadius=l=>l.form==='floor'||l.form==='lamp'?12:l.form==='table'?10:14;
 function lightMarkSvg(l){
  const d=l.d||0,foot=camera.at(l.x,0,d),r=camera.floorRadii(lightRadius(l),d);
  let out='<ellipse class="floor-mark" cx="'+foot.x+'" cy="'+foot.y+'" rx="'+num(r.rx)+'" ry="'+num(r.ry)+'"/>';
@@ -1193,6 +1316,8 @@ function lampSamples(l){
  const o=lampOrigin(l),pts=[],line=(x0,y0,x1,y1,n)=>{for(let i=0;i<=n;i++)pts.push([x0+(x1-x0)*i/n,y0+(y1-y0)*i/n])},grid=(x0,x1,y0,y1,nx,ny)=>{for(let j=0;j<=ny;j++)line(x0,y0+(y1-y0)*j/ny,x1,y0+(y1-y0)*j/ny,nx)};
  if(l.form==='floor')grid(-6,6,-222,218,2,22);
  else if(l.form==='table')grid(-24,24,-84,-2,4,6);
+ else if(l.form==='lamp'&&(l.shape==='uplighter'||l.shape==='floor-shade')){const f=placeholderFrame(l),head=f.h*.15;grid(-f.w/2+3,f.w/2-3,f.top+2,f.top+head,4,2);line(0,f.top+head,0,-3,12)}
+ else if(l.form==='lamp'){const f=placeholderFrame(l);grid(-f.w/2+3,f.w/2-3,f.top+3,f.top+f.h-3,4,6)}
  else if(l.form==='strip'){const w=monitorWidthCm(environment.inches)*3.3/2,h=w*9/16,X=w+11,T=-h-11;line(-X,h,-X,T,8);line(-X,T,X,T,16);line(X,T,X,h,8)}
  else{grid(-40,40,-11,11,8,2);if(l.vertical)pts.forEach(p=>{const [x,y]=p;p[0]=y;p[1]=-x})}
  return pts.map(([x,y])=>[o.x+x*o.k,o.y+y*o.k]);
@@ -1456,7 +1581,7 @@ function roomBox(){
 function deskBox(){
  const g=sceneGeometry(),lit=activeLamps(),cabinets=environment.cabinets??[],far=x=>Math.abs(x-CAMERA_X);
  const front=p=>(p.depth??0)+(p.deep??0),desk=deskPiece(),pieces=[desk,...cabinets].filter(Boolean);
- const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.vertical?65:35;
+ const lift=l=>l.form==='floor'?470:l.form==='table'?110:l.form==='lamp'?-placeholderFrame(l).top+20:l.vertical?65:35;
  const top=Math.min(90,environment.display?g.cy-g.mh/2-28:90,...lit.map(l=>{const o=lampOrigin(l);return o.base-lift(l)*o.k}),...cabinets.map(c=>camera.at(c.x,c.height,c.depth??0).y-50));
  // Widen the view symmetrically so a lamp placed far from the desk stays visible.
  const reach=Math.max(500,...lit.map(l=>{const f=lampFrame(l);return far(f.x)+90*f.k}),environment.display?far(g.cx)+g.mw/2+90:0,
@@ -1539,7 +1664,7 @@ function renderList(){$('#count').textContent=activeLamps().length}
 function syncScreen(){
  const w=wrapOf(lamps);
  for(const l of lamps){
-  if(l.form==='floor'||l.form==='table')continue;
+  if(l.form==='floor'||l.form==='table'||l.form==='lamp')continue;
   if(l===w&&l.form!=='strip'){l.barAt={x:l.x,h:l.h,d:l.d};l.x=environment.screen.x;l.h=environment.screen.h;l.d=environment.screen.d}
   else if(l!==w&&l.form==='strip'&&l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
   l.form=l===w?'strip':'bar';
@@ -1717,7 +1842,7 @@ function changeField(key,value){
   clampScreen(strip());seatFollow(follow);
  }else if(l?.kind==='cabinet'){
   keepRiders(()=>cabinetOf(l.id),()=>{if(key==='deep')l.deep=deepFor(l,value);else if(key==='depth'){l.depth=value;clampPiece(l)}else{const [lo,hi]=key==='x'?[-X_LIMIT,X_LIMIT]:CABINET[key];l[key]=clamp(onGrid(key==='x'?alongAxis(l,value):value),lo,hi)}});
- }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}
+ }else if(l&&!followsMonitor(l)){l[key]=key==='x'?alongAxis(l,value):value;clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h)}
  recordChange(before);renderScene();renderHistory();
 }
 function dragHandle(kind,p){
@@ -1736,7 +1861,7 @@ function dragHandle(kind,p){
   // The size is read from the display centre of the press: clearing the tabletop lifts the centre, which must not feed back (the lift is worked out again from that centre at every step).
   const g=drag.size??=Object.assign(sceneGeometry(),{h:s.h}),wcm=Math.max(Math.abs(p.x-g.cx)*2,Math.abs(p.y-g.cy)*2*16/9)/3.3/g.k;environment.inches=clamp(Math.round(wcm/2.54*Math.hypot(16,9)/16),...DISPLAY_INCHES);const follow=seatStart();s.h=g.h;clampScreen(s);seatFollow(follow)}
  else if(kind==='mon-h'&&environment.display){s.h=heightAt(s.d??0)+monitorHalfCm();clampScreen(s)}
- else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(l.form==='table')l.h=surfaceNear(l.x,l.d,l.h)}}
+ else if(kind==='lamp-h'){const l=lamps.find(l=>l.id===selected&&l.enabled!==false);if(l){l.h=heightAt(l.d??0);clampFixture(l);if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h)}}
 
  if(snapshot()===before)return;
  drag.moved=true;renderScene();renderInspector();renderHistory();
@@ -1819,11 +1944,11 @@ function ipField(a){return field({inputmode:'decimal',maxlength:15,autocomplete:
 
 // ---------------------------------------------------------- lamp card --
 function zonesText(n){return n+' '+(n===1?'zone':'zones')}
-function lampInfo(l){return l.model+' · '+zonesText(l.zones)}
+function lampInfo(l){return lampSub(l.model,l.zones)}
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 let menuHideTimer=null;
 function closeObjectMenu(){
- if(!menuOpen)return;if(cal)closeCalibrate(false);menuOpen=false;connectPrompt=null;moveOpen=false;
+ if(!menuOpen)return;if(cal)closeCalibrate(false);menuOpen=false;moveOpen=false;typeOpen=false;
  const menu=$('#object-menu'),c=$('#stage').querySelector('[data-chip-action="more"]');c?.classList.remove('open');c?.setAttribute('aria-expanded','false');
  clearTimeout(menuHideTimer);
  if(reduceMotion()){menu.hidden=true;return}
@@ -1833,16 +1958,6 @@ function closeObjectMenu(){
 }
 function seg(prefix,options,value,disabled){return '<div class="seg" role="group">'+options.map(([v,t])=>'<button data-menu="'+prefix+v+'" aria-pressed="'+(v===value)+'"'+(disabled?' disabled':'')+'>'+t+'</button>').join('')+'</div>'}
 function calSummary(l){return corr(l)+'%'+(goveeLight(l.id)&&calibrated(l.calibration)?' · color':'')}
-function connectPromptHtml(l){
- return '<div class="card-head"><div class="card-prompt">Connect '+esc(l.name)+'?</div><div class="card-sub">Scenes and Sync will drive it</div></div>'
-  +'<div class="card-foot"><span class="card-gap"></span>'+btn('Not now',{'data-menu':'connect-later'})+btn('Connect',{'data-menu':'connect-now'},'primary')+'</div>';
-}
-function connectedField(l){
- if(!linkable(l.id))return '';
- const link=linkState(l),on=link?link==='connect':!l.unbound;
- const label=link==='connect'?'Connecting…':link==='disconnect'?'Disconnecting…':'Connected';
- return '<div class="card-field" data-connected-field><span>'+label+'</span><button class="card-switch" role="switch" aria-label="Connected" aria-checked="'+on+'" data-menu="connected"'+(link?' disabled':'')+'><span class="switch"><i></i></span></button></div>';
-}
 // A Hue lamp in a running Sync is held on by the stream; its Off would stop Sync.
 function powerWhy(p){return p.can?'':p.held?'Sync is running: choose Off under During Sync to keep it dark':p.on===null?'No recent response from the lamp':'Light Studio cannot switch this lamp'}
 function powerField(l){
@@ -1864,16 +1979,17 @@ function paintPower(){
  b.disabled=!(p.can&&!p.busy);
 }
 function cardMenu(l){
- if(connectPrompt===l.id)return connectPromptHtml(l);
  const b=lampBlocker(l),editable=nameEditable(l);
  // The card closes from its corner as well as from the lamp's chip.
  return '<div class="card-head">'+iconBtn(closeIcon,'Close',{'data-menu':'close','data-tooltip':'Close · Esc'},'card-close')+'<input class="card-name" value="'+esc(chosenName(l))+'" aria-label="Lamp name"'+(virtualDevice(l.id)?' maxlength="'+nameLimit(l.id)+'"':'')+(editable?'':' readonly')+'>'
   +'<div class="card-sub">'+esc(lampInfo(l))+'</div>'
   +(b&&!isOff(b)?'<div class="card-alert" style="--h-color:'+levelColor[blockerLevel(b)]+'"><i></i><div><b>'+esc(capital(blockerText(b)))+'</b><span>'+esc(blockerHint(b))+'</span></div></div>':'')+'</div>'
-  +powerField(l)+connectedField(l)
+  +powerField(l)
   +(syncHere()?'<div class="card-field'+(l.unbound?' disabled':'')+'"><span>During Sync</span>'+seg('role-',[['sync','Sync'],['own','Own light']].concat(isRole(l.id)?[['off','Off']]:[]),syncRole(l),l.unbound)+'</div>':'')
   +'<div class="card-list"><button class="card-row" data-menu="blink"'+(l.unbound?' disabled title="Not connected"':'')+'>'+iconSvg('blink')+'<span>Blink</span></button>'
   +(l.shape==='bar'?'<button class="card-row" data-menu="rotate">'+iconSvg('rotate')+'<span>Rotate 90°</span></button>':'')
+  // The six migrated lamps keep their built-in type.
+  +'<button class="card-row" data-menu="type"'+(isRole(l.id)?' disabled title="This lamp keeps its type"':'')+'>'+iconSvg('type')+'<span>Type</span><em>'+esc(typeLabel(l.shape))+'</em>'+iconSvg('next')+'</button>'
   +'<button class="card-row" data-menu="calibrate">'+iconSvg('calibrate')+'<span>Calibrate</span><em>'+calSummary(l)+'</em>'+iconSvg('next')+'</button>'
   +(movable(l)?'<button class="card-row" data-menu="move">'+iconSvg('room')+'<span>Move to room</span>'+iconSvg('next')+'</button>':'')+'</div>'
   +'<div class="card-list card-end"><button class="card-row danger" data-menu="remove">'+iconSvg('remove')+'<span>Remove from layout</span></button></div>';
@@ -1989,53 +2105,220 @@ async function blinkLamp(l){
  }catch{tell('Blink failed: the adapter is not responding')}
 }
 // ------------------------------------------------------------ connecting --
-// Connecting enrolls a found lamp in the core; disconnecting removes it. The core
-// restarts with the new light set, so a lamp shows Connecting or Disconnecting
-// until /api/live lists it (or no longer lists it).
+// A lamp placed in a room is connected (the core enrolls it); a removed one is
+// disconnected. The server pauses Sync around each change and answers once the adapter
+// has taken it; the core then restarts with the new light set, so the lamp shows
+// Connecting or Disconnecting until /api/live lists it (or no longer lists it).
 const LINK_TIMEOUT_MS=90000;
-let linking=new Map(),connectPrompt=null;
-const LIGHT_REFUSED={unknown_room:'This room no longer exists',sync_active:'Stop Sync to connect or disconnect a lamp',restarting:'The lamps are restarting; try again in a moment',enrolled:'The lamp is already connected',not_enrolled:'The lamp is already disconnected',unavailable:'The lamp does not respond',area_full:'The Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
-const linkState=l=>linking.get(l.id)?.kind||null;
+// The server answers a change within about 150 s, or says it timed out; the page stops
+// waiting for an answer a little later.
+const LINK_REQUEST_MS=160000,LINK_TIMED_OUT='light change timed out',LINK_QUEUE_FULL='light change queue full';
+let linking=new Map(),linkQueue=[],linkSending=false,syncPausedSeen=false,resumeFailedSaid=false;
+// Lamps being disconnected: drawn (Disconnecting…) and saved as placed until the core
+// lets them go. The server takes an accepted removal's row out of the saved layout, a
+// layout write like one from another page; removedHere keeps the lamps this page removed
+// that way until a merge has seen the server's layout without them.
+const leaving=new Set(),removedHere=new Set();
+// Whether a connected live answer has listed the core's lights since the room loaded;
+// until then a device row's "not connected" is a guess.
+let enrollmentKnown=false;
+// A lamp the core may hold: connected, or not yet known not to be.
+const mayBeEnrolled=l=>linkable(l.id)&&(!l.unbound||!enrollmentKnown);
+// The lamp whose change runs now, if any.
+function changingLamp(){
+ const id=linking.keys().next().value??linkQueue[0]?.id;if(id===undefined)return null;
+ return lamps.find(l=>l.id===id)??linkQueue.find(q=>q.id===id)?.lamp??{id,name:id};
+}
+const LIGHT_REFUSED={unknown_room:'this room no longer exists',sync_active:'Sync could not be paused',restarting:'the lamps are restarting; try again in a moment',enrolled:'the lamp is already connected',not_enrolled:'the lamp is already disconnected',unavailable:'the lamp does not respond',area_full:'the Hue entertainment area is full',channels_shared:'Hue gives this lamp the same channels as another lamp'};
+// A placement the server takes as a room move can be refused by the room rules.
+function refusedWords(reason){const room=ROOM_REFUSED[reason];return LIGHT_REFUSED[reason]||(room?room[0].toLowerCase()+room.slice(1):'the adapter refused it')}
+const linkState=l=>linking.get(l.id)?.kind||linkQueue.find(q=>q.id===l.id)?.kind||null;
+// The words a changing lamp shows: the server pauses Sync before it sends the change.
+function changeLabel(l){
+ const kind=linkState(l);if(!kind)return '';
+ const link=linking.get(l.id);
+ if(link&&link.answered===null&&(link.sync||liveSnapshot?.light_changes?.sync_paused===true))return 'Pausing Sync…';
+ return kind==='connect'?'Connecting…':'Disconnecting…';
+}
 // A disconnected migrated lamp is discovered under a device id and named by its row
 // (layout_id); the core enrolls that device and gives it its migrated id back.
 function enrollId(l){return realDevice(l.id)?l.id:catalogRows().find(d=>d.layout_id===l.id)?.id||null}
-async function changeLink(l,kind){
- if(!linkable(l.id)||linking.has(l.id))return;
- const verb=kind==='connect'?'Connect':'Disconnect',id=kind==='connect'?enrollId(l):l.id;
- if(!id){tell(LIGHT_REFUSED.unavailable);return}
- linking.set(l.id,{kind,since:performance.now()});paintLink();
- let status=0,body={};
- try{const r=await fetch(kind==='connect'?'/api/lights/enroll':'/api/lights/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(kind==='connect'&&roomsInfo?{id,room:currentRoom}:{id})});status=r.status;body=await r.json().catch(()=>({}))}catch{}
- // The deadline holds even when /api/live stops answering.
- if(status===200&&body.accepted===true){tell((kind==='connect'?'Connecting ':'Disconnecting ')+l.name);setTimeout(settleLinks,LINK_TIMEOUT_MS+50);return}
- linking.delete(l.id);paintLink();
- if(body.reason==='restarting'&&linkQueue.includes(l.id))return 'again';
- tell(status===409?LIGHT_REFUSED[body.reason]||'The lamp cannot be '+(kind==='connect'?'connected':'disconnected')+' now':verb+' failed: the adapter is not responding');
+// Connects or disconnects a lamp and says how it went. Resolves true once the core
+// lists the change (or nothing had to change), false when it was refused, failed or
+// the core never showed it. Changes go one after another. ticket.accepted turns true
+// when the adapter took the change: a lamp the core then never shows did not finish,
+// but it was not refused. ticket.timedOut says the answer never came: the change may
+// still finish or be refused. With ticket.quiet a failure is not said; ticket.reason keeps
+// its words for the caller. ticket.placed marks a connect the owner made in this room (a
+// placement, a return, an undo or redo); the server then takes a refused lamp's row out of
+// the saved layout too. A retry at room open is not one.
+function linkLamp(l,kind,ticket={}){
+ return new Promise(resolve=>{
+  if(!linkable(l.id)||linkState(l)){resolve(false);return}
+  const name=()=>(lamps.find(x=>x.id===l.id)??l).name,verb=kind==='connect'?'added':'removed';
+  const finish=(ok,reason)=>{ticket.reason=reason;if(ok||!ticket.quiet)tell(ok?(kind==='connect'?'Added ':'Removed ')+name():ticket.accepted?(kind==='connect'?'Connecting ':'Disconnecting ')+name()+' did not finish':name()+' could not be '+verb+' · '+reason);resolve(ok)};
+  linkQueue.push({id:l.id,kind,lamp:l,resolve,finish,ticket});paintLink();linkNext();
+ });
 }
-// The core restarts for each new lamp, so the lamps chosen in the first setup connect one
-// after another.
-let linkQueue=[];
+// The server queues the changes and keeps one Sync pause for changes close together,
+// so the next request goes as soon as the last one is answered.
 async function linkNext(){
- const l=lamps.find(l=>l.id===linkQueue[0]);
- if(linking.size||!linkQueue.length)return;
- if(l?.unbound&&await changeLink(l,'connect')==='again'){setTimeout(linkNext,SETUP_POLL_MS);return}
- linkQueue.shift();paintSetup();linkNext();
+ if(linkSending||!linkQueue.length)return;
+ const q=linkQueue[0],l=lamps.find(x=>x.id===q.id)??(q.kind==='disconnect'?q.lamp:null);
+ const drop=()=>{linkQueue.shift();paintLink();linkNext()};
+ // A lamp that left the layout meanwhile is not connected.
+ if(!l){drop();q.resolve(false);return}
+ // A removal is sent while the core's lights are unknown: the lamp may be enrolled.
+ if(q.kind==='connect'?!l.unbound:l.unbound&&enrollmentKnown){drop();q.resolve(true);return}
+ const id=q.kind==='connect'?enrollId(l):l.id;
+ if(!id){drop();q.finish(false,LIGHT_REFUSED.unavailable);return}
+ const link={kind:q.kind,sync:liveSnapshot?.mode==='sync',answered:null,finish:q.finish};
+ linkSending=true;linking.set(q.id,link);paintLink();
+ let status=0,body={},timedOut=false;
+ const controller=new AbortController(),timer=setTimeout(()=>{timedOut=true;controller.abort()},LINK_REQUEST_MS);
+ try{const r=await fetch(q.kind==='connect'?'/api/lights/enroll':'/api/lights/remove',{signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q.kind==='connect'?{id,...(roomsInfo?{room:currentRoom}:{}),...(q.ticket.placed?{placed:true}:{})}:{id})});status=r.status;body=await r.json().catch(()=>({}))}catch{}finally{clearTimeout(timer)}
+ linkSending=false;
+ if(!body||typeof body!=='object')body={};
+ // A request that timed out (the server's answer, or no answer at all) was not refused:
+ // the core may still finish the change, so it waits for the core like an accepted one.
+ if(status===503&&body.error===LINK_TIMED_OUT)timedOut=true;
+ // A lamp already in the wanted state waits for the core like an accepted change.
+ const done=status===409&&body.reason===(q.kind==='connect'?'enrolled':'not_enrolled');
+ if(status===200&&body.accepted===true||done||timedOut){
+  // The deadline starts with the answer: the server may take long to pause Sync. It
+  // holds even when /api/live stops answering.
+  link.answered=performance.now();q.ticket.accepted=true;q.ticket.timedOut=timedOut;linkQueue.shift();setTimeout(settleLinks,LINK_TIMEOUT_MS+50);
+  paintLink();settleLinks();linkNext();return;
+ }
+ linking.delete(q.id);
+ // The server already waits for a restarting core up to its deadline, so "restarting" is
+ // a refusal like any other; so is a full queue: nothing was sent.
+ linkQueue.shift();if(status===409)q.ticket.refused=body.reason||'refused';
+ q.finish(false,status===409?refusedWords(body.reason):status===503&&body.error===LINK_QUEUE_FULL?'too many light changes at once; try again in a moment':'the adapter is not responding');
+ paintLink();linkNext();
 }
 // A finished change says so; one the core never confirms gives up after a while.
 function settleLinks(){
  let changed=false;
  for(const [id,link] of linking){
-  const l=lamps.find(l=>l.id===id),done=link.kind==='connect'?enrolled.has(id):!enrolled.has(id);
-  if(done){linking.delete(id);changed=true;if(l)tell((link.kind==='connect'?'Connected ':'Disconnected ')+l.name)}
-  else if(performance.now()-link.since>LINK_TIMEOUT_MS){linking.delete(id);changed=true;if(l)tell((link.kind==='connect'?'Connecting ':'Disconnecting ')+l.name+' did not finish')}
+  // The server is still working on it.
+  if(link.answered===null)continue;
+  const done=link.kind==='connect'?enrolled.has(id):!enrolled.has(id);
+  if(done){linking.delete(id);changed=true;link.finish(true)}
+  else if(performance.now()-link.answered>LINK_TIMEOUT_MS){linking.delete(id);changed=true;link.finish(false)}
  }
  if(changed){paintLink();linkNext()}
 }
+// A snapshot without a lamp: a row that stays in the layout is excluded, any other row is
+// deleted. A snapshot without the lamp is returned as it is.
+// With `outOnly`, a snapshot where the lamp is already absent or excluded comes back
+// unchanged, so a history walk can stop there.
+function removeFromSnapshot(snapshot,id,exclude,outOnly){
+ const m=JSON.parse(snapshot),row=m.lamps.find(x=>x.id===id);
+ if(!row||(outOnly&&row.enabled===false))return snapshot;
+ if(exclude)row.enabled=false;else m.lamps=m.lamps.filter(x=>x.id!==id);
+ return JSON.stringify(m);
+}
+// A lamp that leaves the room again: a row that stays in the layout (a role lamp) is
+// excluded, any other row is deleted.
+function takeOut(id,exclude){
+ // A drag cancelled later goes back to its starting state: the lamp is out there too.
+ if(drag)drag.before=removeFromSnapshot(drag.before,id,exclude);
+ const row=lamps.find(x=>x.id===id);if(!row)return;
+ if(exclude)row.enabled=false;else lamps=lamps.filter(x=>x.id!==id);
+ if(selected===id){if(menuOpen)closeObjectMenu();selected=null}
+ render();paintPanel();
+}
+// After undo or redo: lamps the restored step brings into the room are connected, lamps it
+// takes out are disconnected. A refused change is taken back without a history step: the
+// lamp leaves the room again, or stays in it. A lamp being disconnected stays drawn and
+// saved in its room until the answer, as with Remove.
+function reconcileAfterRestore(before,after){
+ const shown=l=>!!l&&l.enabled!==false,was=new Map(before.map(l=>[l.id,l])),now=new Map(after.map(l=>[l.id,l]));
+ // A step remembers the connection of its time: the core's list (or the current row) says.
+ for(const l of after)if(linkable(l.id))l.unbound=enrollmentKnown||!was.has(l.id)?!enrolled.has(l.id):was.get(l.id).unbound;
+ for(const l of after){
+  if(!linkable(l.id)||!shown(l)||shown(was.get(l.id))||!l.unbound)continue;
+  // The entry before is kept: a refusal also takes the lamp out of the entries recorded
+  // after it (all of them when there was none).
+  const ticket={placed:true},kept=was.has(l.id),entry=past.at(-1)??null,generation=roomGeneration;
+  linkLamp(l,'connect',ticket).then(ok=>{if(!ok&&!ticket.accepted&&generation===roomGeneration)refuseConnect(entry,l.id,kept)});
+ }
+ for(const b of before){
+  if(!shown(b)||!mayBeEnrolled(b)||shown(now.get(b.id)))continue;
+  const ticket={},kept=now.has(b.id),row=lamps.find(x=>x.id===b.id),entry=past.at(-1)??null,generation=roomGeneration;
+  if(row){row.enabled=b.enabled;row.unbound=b.unbound}else lamps.push(b);
+  leaving.add(b.id);
+  linkLamp(b,'disconnect',ticket).then(ok=>{
+   leaving.delete(b.id);
+   // A change made in a room left since: the server and the next visit settle its row.
+   if(generation!==roomGeneration)return;
+   // Accepted: the server took the row out of the saved layout; the page takes it out as
+   // the restored step has it, from the entries recorded meanwhile too. Otherwise it stays
+   // (a merge may have taken it out meanwhile).
+   if(ok||ticket.accepted&&!ticket.timedOut){removedHere.add(b.id);leaveHistory(entry,b.id,kept);takeOut(b.id,kept);return}
+   const row=lamps.find(x=>x.id===b.id);
+   if(row){row.enabled=b.enabled;row.unbound=b.unbound}else lamps.push(b);
+   render();paintPanel();
+  });
+ }
+ render();
+}
+// Rows left in a room without a connection (by an earlier Light Studio) are connected once
+// per room entry, when the core's lights are known and discovery offers the lamp. A core
+// that does not answer, or restarts, leaves the row Not connected until the next entry;
+// a refusal takes it out of the room.
+const LINK_LATER=['restarting','sync_active'];
+let unboundTried=-1,unboundAsking=false;
+async function connectUnbound(){
+ if(!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
+ const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id));
+ if(!want().length){unboundTried=generation;return}
+ unboundAsking=true;
+ try{const r=await fetch('/api/discovery',{cache:'no-store'});if(r.ok){const snap=await r.json();if(generation===roomGeneration){discovery=snap;if(takeTypes(snap?.types)&&!drag)render()}}}catch{}
+ finally{unboundAsking=false}
+ if(generation!==roomGeneration||unboundTried===generation)return;
+ unboundTried=generation;
+ for(const l of want()){
+  const migrated=MIGRATED.some(s=>s.id===l.id),d=catalogRows().find(d=>migrated?d.layout_id===l.id:d.id===l.id);
+  if(!d||catalogReason(migrated?{...d,selectable:true}:d))continue;
+  // A row that stays is not a failure to say: it is tried again at the next entry.
+  l.unbound=true;const ticket={quiet:true};
+  linkLamp(l,'connect',ticket).then(ok=>{
+   // A retry for a room left since: its row stays for the next visit.
+   if(ok||ticket.accepted||!ticket.refused||LINK_LATER.includes(ticket.refused)||generation!==roomGeneration)return;
+   tell((lamps.find(x=>x.id===l.id)??l).name+' could not be added · '+ticket.reason);
+   // The row leaves the room and the history entries of the room that have it (all were
+   // recorded since the room was entered), so Undo or Redo does not connect it again.
+   refuseConnect(null,l.id,isRole(l.id));
+  });
+ }
+}
+// Sync paused by the server shows on a waiting lamp; a Sync that did not start again
+// after the change is said once.
+function noticeLightChanges(){
+ const c=liveSnapshot?.light_changes;if(!c||typeof c!=='object')return;
+ const failed=c.sync_resume_failed===true,paused=c.sync_paused===true;
+ if(failed&&!resumeFailedSaid)tell('Sync did not start again · start it in Sync Box');
+ resumeFailedSaid=failed;
+ if(paused!==syncPausedSeen){syncPausedSeen=paused;paintBox();if([...linking.values()].some(link=>link.answered===null))paintLink()}
+}
 function paintLink(){paintSetup();if(drag)return;render();paintPanel();if(menuOpen&&!cal)refreshCard()}
 function setLamp(l,change,message){remember();change(l);render();if(message)tell(message);refreshCard()}
-// With the lamps in Apple Home a Govee lamp leaves it on Disconnect; a migrated Hue lamp's
-// HomeKit accessory and Hue app light stay, without a response.
-function disconnectSub(l){return goveeLight(l.id)&&inAppleHome()?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding'}
+// Removing a connected lamp disconnects it. With the lamps in Apple Home a Govee lamp leaves
+// it; a migrated Hue lamp's HomeKit accessory and Hue app light stay, without a response.
+function removeSub(l){return !l||!linkable(l.id)||l.unbound?'':goveeLight(l.id)&&inAppleHome()?'It also leaves Apple Home with its rooms and scenes':realDevice(l.id)?'':'HomeKit will show it as not responding'}
+// The plugin may have paired since the last status: ask again and correct the warning.
+function rewarnRemove(confirm,l,fallback=''){
+ if(!goveeLight(l.id)||l.unbound)return;
+ refreshAppleHome().then(()=>{
+  const t=confirm()?.querySelector('.confirm-text');if(!t)return;
+  const sub=removeSub(l)||fallback;let small=t.querySelector('small');
+  if(!sub){small?.remove();return}
+  if(!small){small=document.createElement('small');t.append(small)}
+  small.textContent=sub;
+ });
+}
 function menuAction(id){
  const menu=$('#object-menu'),l=lamps.find(l=>l.id===selected);
  if(!l&&!furnitureId(selected))return false;
@@ -2043,36 +2326,21 @@ function menuAction(id){
  // Lamps and furniture share the removal confirmation; the Sync Box room keeps its display.
  if(id==='remove'){
   const refusal=l?'':furnitureRefusal(selected);if(refusal){tell(refusal);return true}
-  const b=menu.querySelector('[data-menu="remove"]');if(b)b.outerHTML=confirmHtml({text:l?'Remove '+esc(l.name)+'?':'Remove the '+(isCabinet(selected)?CABINET.name:FURNITURE[selected].name).toLowerCase()+'?',cancel:{'data-menu':'remove-cancel'},ok:{'data-menu':'remove-ok'},okLabel:'Remove'});menu.querySelector('[data-menu="remove-cancel"]')?.focus();return true}
+  const b=menu.querySelector('[data-menu="remove"]');if(b)b.outerHTML=confirmHtml({text:l?'Remove '+esc(l.name)+'?':'Remove the '+(isCabinet(selected)?CABINET.name:FURNITURE[selected].name).toLowerCase()+'?',sub:esc(removeSub(l)),cancel:{'data-menu':'remove-cancel'},ok:{'data-menu':'remove-ok'},okLabel:'Remove'});menu.querySelector('[data-menu="remove-cancel"]')?.focus();
+  if(l)rewarnRemove(()=>selected===l.id?menu.querySelector('.confirm'):null,l);
+  return true}
  if(id==='remove-cancel'){const c=menu.querySelector('.confirm');if(c)c.outerHTML='<button class="card-row danger" data-menu="remove">'+iconSvg('remove')+'<span>Remove from layout</span></button>';return true}
  if(id==='remove-ok'){closeObjectMenu();removeLampById(selected);return true}
  if(!l)return false;
  if(id.startsWith('role-')){const v=id.slice(5);if(SYNC_ROLES.includes(v)&&(v!=='off'||isRole(l.id))&&v!==syncRole(l)&&!l.unbound)setLamp(l,l=>{l.syncRole=v});return true}
- if(id==='connect-now'){connectPrompt=null;refreshCard();changeLink(l,'connect');return true}
- if(id==='connect-later'){connectPrompt=null;closeObjectMenu();return true}
  if(id==='power'){const p=livePower(l);if(p.can&&!p.busy)switchPower(l,p.on!==true);return true}
- if(id==='connected'){
-  if(linkState(l))return true;
-  if(l.unbound){changeLink(l,'connect');return true}
-  const f=menu.querySelector('[data-connected-field]');
-  if(f)f.outerHTML=confirmHtml({text:'Disconnect '+esc(l.name)+'?',sub:esc(disconnectSub(l)),cancel:{'data-menu':'disconnect-cancel'},ok:{'data-menu':'disconnect-ok'},okLabel:'Disconnect',a:{'data-connected-field':true}});
-  menu.querySelector('[data-menu="disconnect-cancel"]')?.focus();
-  // The plugin may have paired since the last status: ask again and correct the warning.
-  if(goveeLight(l.id))refreshAppleHome().then(()=>{
-   const t=menu.querySelector('.confirm[data-connected-field] .confirm-text');if(!t||selected!==l.id)return;
-   const sub=disconnectSub(l);let small=t.querySelector('small');
-   if(!sub){small?.remove();return}
-   if(!small){small=document.createElement('small');t.append(small)}
-   small.textContent=sub;
-  });
-  return true;
- }
- if(id==='disconnect-cancel'){const f=menu.querySelector('[data-connected-field]');if(f)f.outerHTML=connectedField(l);return true}
- if(id==='disconnect-ok'){changeLink(l,'disconnect');return true}
  if(id==='blink'){if(!l.unbound){const row=menu.querySelector('[data-menu="blink"]');row?.classList.remove('pulsing');void row?.offsetWidth;row?.classList.add('pulsing');setTimeout(()=>row?.classList.remove('pulsing'),1000);blinkLamp(l)}return true}
  if(id==='rotate'){rotateSelected();return true}
  if(id==='calibrate'){openCalibrate(l);return true}
  if(id==='move'){openMovePage(l);return true}
+ if(id==='type'){openTypePage(l);return true}
+ if(id==='type-back'){closeTypePage();return true}
+ if(id.startsWith('type-to-')){setLampType(l,id.slice(8));return true}
  if(id==='move-back'){closeMovePage();return true}
  if(id.startsWith('move-to-')){moveLamp(l,id.slice(8));return true}
  if(!cal)return false;
@@ -2238,7 +2506,7 @@ function openLampCard(id){
 }
 
 // ---------------------------------------------------------- lamp panel --
-let panelKind=null,confirmRemove=null,pendingDevice=null;
+let panelKind=null,confirmRemove=null,pendingDevice=null,typeAsk=null;
 let discovery=null,discoveryTimer=null,discoverySession=0,discoveryLoading=null;
 function catalogRows(){return discovery&&discovery.connected===true&&Array.isArray(discovery.devices)?discovery.devices.filter(d=>d&&realDevice(d.id)):[]}
 // Discovered lamps that are not in the layout. A migrated lamp is found under its
@@ -2246,13 +2514,19 @@ function catalogRows(){return discovery&&discovery.connected===true&&Array.isArr
 function catalogEntries(){
  return catalogRows().map(d=>{const m=MIGRATED.find(s=>s.id===d.layout_id);return m?{...d,id:m.id,shape:m.shape,zones:m.zones,selectable:true}:d})
   .filter(d=>(!d.layout_id||MIGRATED.some(s=>s.id===d.id))&&!lamps.some(l=>l.id===d.id)&&!elsewhere(d.id))}
+// Why a found lamp cannot be added. A lamp without a known type can: the owner chooses it.
+// The core lists no plugs; a row that is not a light is not listed here either.
+const BLOCKED={white_only:'White only',ambiguous:'Address is ambiguous'};
 function catalogReason(d){
- if(d.ambiguous!==false)return 'Ambiguous';
- if(d.supported!==true||!SHAPES.includes(d.shape)||!Number.isInteger(d.zones))return 'Unsupported';
+ if(d.supported!==true||!Number.isInteger(d.zones))return 'Unsupported';
+ if(Object.hasOwn(BLOCKED,d.blocked??''))return BLOCKED[d.blocked];
+ if(d.ambiguous!==false)return BLOCKED.ambiguous;
  if(d.online!==true)return 'Offline';
  if(d.selectable!==true)return 'Unavailable';
  return '';
 }
+// The model and zones under a lamp's name; a light without a model shows its zones alone.
+function lampSub(model,zones){return [model?String(model):'',Number.isInteger(zones)?zonesText(zones):''].filter(Boolean).join(' · ')}
 function removedLamps(){return lamps.filter(l=>l.enabled===false)}
 function lampSwatch(l){
  const colors=liveColors(l);
@@ -2271,8 +2545,8 @@ function paintSwatches(){
  });
 }
 function lampRowStatus(l){
- const link=linkState(l);if(link)return '<span class="lp-status">'+(link==='connect'?'Connecting…':'Disconnecting…')+'</span>';
- if(l.unbound)return linkable(l.id)?btn('Connect',{'data-connect':l.id},'sm'):'<span class="lp-status">Not connected</span>';
+ const link=changeLabel(l);if(link)return '<span class="lp-status">'+link+'</span>';
+ if(l.unbound)return '<span class="lp-status">Not connected</span>';
  const b=lampBlocker(l);if(b&&!isOff(b))return '<span class="lp-status warn" style="--h-color:'+levelColor[blockerLevel(b)]+'">'+esc(capital(blockerText(b)))+'</span>';
  if(mode==='sync'&&syncRole(l)==='own')return '<span class="lp-status">Own light</span>';
  if(mode==='sync'&&syncRole(l)==='off')return '<span class="lp-status">Off during Sync</span>';
@@ -2283,7 +2557,7 @@ function roomRows(){
  // The Lamps panel lists lamps only: the desk, the monitor and the Sync Box are picked on the scene.
  if(!activeLamps().length)return '<div class="lp-empty">No lamps yet. Place one from Found</div>';
  return activeLamps().map(l=>confirmRemove===l.id
-  ?confirmHtml({text:'Remove '+esc(l.name)+'?',sub:'⌘Z brings it back',cancel:{'data-remove-cancel':true},ok:{'data-remove-ok':l.id},okLabel:'Remove',cls:'lp-row lamp-row',label:'Confirm removal'})
+  ?confirmHtml({text:'Remove '+esc(l.name)+'?',sub:esc(removeSub(l))||'⌘Z brings it back',cancel:{'data-remove-cancel':true},ok:{'data-remove-ok':l.id},okLabel:'Remove',cls:'lp-row lamp-row',label:'Confirm removal'})
   :'<div class="lp-row lamp-row'+(selected===l.id?' active':'')+'" role="button" tabindex="0" data-list-lamp="'+l.id+'">'+lampSwatch(l)+'<span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(lampInfo(l))+'</span></span>'+(lampRowStatus(l)||'<span></span>')+iconBtn(trashIcon,'Remove '+l.name,{'data-remove':l.id,'data-tooltip':'Remove from layout'},'danger lp-remove')+'</div>').join('')
 ;
 }
@@ -2373,7 +2647,7 @@ function addFurniture(kind){
  selected=kind;render();tell(FURNITURE[kind].name+' added');
 }
 function foundRows(){
- const back=removedLamps().map(l=>'<div class="lp-row found"><span class="lp-glyph">'+glyph[l.shape]+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(lampInfo(l))+'</span></span>'+btn(plusIcon,{'data-restore':l.id,'aria-label':'Return '+l.name,'data-tooltip':'Return to its place'},'sm square')+'</div>').join('');
+ const back=removedLamps().map(l=>'<div class="lp-row found"><span class="lp-glyph">'+glyphOf(l.shape)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(lampInfo(l))+'</span></span>'+btn(plusIcon,{'data-restore':l.id,'aria-label':'Return '+l.name,'data-tooltip':'Return to its place'},'sm square')+'</div>').join('');
  // Devices Light Studio cannot place as a lamp (plugs, other kinds) are not listed.
  const items=catalogEntries().map(e=>({e,reason:catalogReason(e)})).filter(i=>i.reason!=='Unsupported');
  if(!items.length&&!back){
@@ -2383,8 +2657,8 @@ function foundRows(){
   return '';
  }
  // Lamps that can be placed come first, then the others by how close they are to usable.
- const rank=i=>['','Offline','Unavailable','Ambiguous'].indexOf(i.reason);
- return back+items.sort((a,b)=>rank(a)-rank(b)).map(({e,reason})=>{return '<div class="lp-row found'+(reason?' unavailable':'')+'"><span class="lp-glyph">'+(glyph[e.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(e.name)+'</span><span class="lp-sub">'+esc(e.model)+(Number.isInteger(e.zones)?' · '+zonesText(e.zones):'')+'</span></span>'+(reason?'<span class="lp-status">'+reason+'</span>':btn(plusIcon,{'data-place':e.id,'aria-label':'Place '+e.name,'data-tooltip':'Place in the room'},'sm square'))+'</div>'}).join('');
+ const rank=i=>['','Offline','Unavailable',BLOCKED.white_only,BLOCKED.ambiguous].indexOf(i.reason);
+ return back+items.sort((a,b)=>rank(a)-rank(b)).map(({e,reason})=>{return '<div class="lp-row found'+(reason?' unavailable':'')+'"'+(reason?' aria-disabled="true"':'')+'><span class="lp-glyph">'+glyphOf(e.shape)+'</span><span><span class="lp-name">'+esc(e.name)+'</span><span class="lp-sub">'+esc(lampSub(e.model,e.zones))+'</span></span>'+(reason?'<span class="lp-status">'+reason+'</span>':btn(plusIcon,{'data-place':e.id,'aria-label':'Place '+e.name,'data-tooltip':'Place in the room'},'sm square'))+'</div>'}).join('');
 }
 // The physical Hue bridge: Light Studio pairs it after its link button is pressed.
 // The keys stay in the core's private state; the page only sees name and address.
@@ -2594,9 +2868,28 @@ function boxRoomClick(e){
  else if(action==='connect'){closePanel();openBoxCard('connect')}
  return true;
 }
-const PANEL_FOCUS=['data-furniture-add','data-box-room','data-connect','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+const PANEL_FOCUS=['data-furniture-add','data-box-room','data-list-lamp','data-remove','data-remove-cancel','data-remove-ok','data-restore','data-place','data-close'];
+// A found lamp without a type: the panel asks for it, one row per type, then placement starts.
+function askType(id){const e=catalogEntries().find(e=>e.id===id);typeAsk=e?{id,name:e.name}:null;const p=$('#lamp-panel');paintPanel();if(p){p.scrollTop=0;p.querySelector('[data-type-pick]')?.focus({preventScroll:true})}}
+// The type list, one row per type; the Objects panel and the first setup ask with it.
+const TYPE_QUESTION='What kind of lamp is this?';
+function typeRows(attr){return SHAPES.map(id=>'<button type="button" class="lp-row type-row" '+attr+'="'+esc(id)+'"><span class="lp-glyph">'+glyphOf(id)+'</span><span class="lp-name">'+esc(typeLabel(id))+'</span><span></span></button>').join('')}
+function typeAskHtml(entry){
+ return '<div class="lp-head lp-ask">'+iconBtn(iconSvg('back'),'Back',{'data-type-back':true,'data-tooltip':'Back · Esc'})+'<h2>'+TYPE_QUESTION+'</h2></div>'
+  +'<div class="lp-section"><span>'+esc(entry.name)+'</span></div>'+typeRows('data-type-pick');
+}
+// A lamp whose type was being asked can no longer be added: the list closes and says why.
+// The asked entry: the lamp that is being asked about, while it can still be added.
+function askedEntry(ask){return ask?catalogEntries().find(e=>e.id===ask.id&&!catalogReason(e))??null:null}
+function typeAskGone(ask){
+ const e=catalogRows().find(d=>d.id===ask.id),why=discovery?.connected!==true?'Lamp search is unavailable':e?catalogReason(e)||'':'It is no longer found';
+ tell(ask.name+' cannot be added now'+(why?' · '+why:''));
+}
 function paintPanel(){
  const p=$('#lamp-panel');if(!p||p.hidden)return;const top=p.scrollTop;
+ const asked=askedEntry(typeAsk);
+ if(typeAsk&&!asked){const gone=typeAsk;typeAsk=null;typeAskGone(gone)}
+ if(asked){const focus=p.contains(document.activeElement)&&document.activeElement.getAttribute('data-type-pick');p.innerHTML=typeAskHtml(asked);p.scrollTop=top;if(focus)p.querySelector('[data-type-pick="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});return}
  const active=p.contains(document.activeElement)?document.activeElement:null;
  const focusAttr=active&&PANEL_FOCUS.find(a=>active.hasAttribute(a)),focusValue=focusAttr&&active.getAttribute(focusAttr);
  const found=foundRows();
@@ -2640,7 +2933,7 @@ function openPanel(kind){
  startDiscovery();
 }
 function closePanel(){
- confirmRemove=null;boxRoomAsk=false;$('#lamp-panel').hidden=true;panelKind=null;markLamp(null);stopDiscovery();
+ confirmRemove=null;boxRoomAsk=false;typeAsk=null;$('#lamp-panel').hidden=true;panelKind=null;markLamp(null);stopDiscovery();
  $('#list-toggle').setAttribute('aria-expanded','false');$('#list-toggle').classList.remove('active');
  if(document.activeElement?.id==='list-toggle')document.activeElement.blur();
 }
@@ -2651,17 +2944,90 @@ function openAdd(){
 }
 // The six role rows must stay in the layout, so removing one only excludes it.
 // Optional rows are deleted to free their slot; a discovered lamp returns to Found.
-function removeLampById(id){if(id==='box'){removeBoxFromRoom();return}if(id in FURNITURE){removeFurniture(id);return}if(isCabinet(id)){removeCabinet(id);return}const l=lamps.find(l=>l.id===id);if(!l)return;remember();if(isRole(id))l.enabled=false;else lamps=lamps.filter(x=>x.id!==id);if(selected===id)selected=null;render();tell(l.name+' removed · ⌘Z to restore')}
-function restoreLamp(id){const l=lamps.find(l=>l.id===id&&l.enabled===false);if(!l)return;remember();l.enabled=true;clampFixture(l);selected=l.id;render();tell(l.name+' is back in the layout')}
+function removeLampById(id){
+ if(id==='box'){removeBoxFromRoom();return}if(id in FURNITURE){removeFurniture(id);return}if(isCabinet(id)){removeCabinet(id);return}
+ const l=lamps.find(l=>l.id===id);if(!l)return;
+ if(linkState(l)){tell('Finishing '+l.name+'… remove after it');return}
+ const drop=()=>takeOut(id,isRole(id));
+ // A row the core does not drive is only taken out of the layout.
+ if(!mayBeEnrolled(l)){remember();drop();tell(l.name+' removed · ⌘Z to restore');return}
+ // A connected lamp stays drawn, Disconnecting, and saved in its room until the core lets
+ // it go; the removal is one undo step. Once the adapter took the change the server takes
+ // the row out of the saved layout, and the page drops it even if the core does not show
+ // it in time. A refusal takes the step back. A request that timed out leaves
+ // the row to the server: it goes when the core lets the lamp go, or with the server's layout.
+ remember();const step=past.at(-1),ticket={},shown=l.enabled,generation=roomGeneration;
+ leaving.add(id);
+ linkLamp(l,'disconnect',ticket).then(ok=>{
+  leaving.delete(id);
+  // A change made in a room left since: the server and the next visit settle its row.
+  if(generation!==roomGeneration)return;
+  // The removal's own entry keeps the lamp: undoing it brings the lamp back. The entries
+  // recorded while it disconnected (edits made meanwhile) lose it.
+  if(ok||ticket.accepted&&!ticket.timedOut){removedHere.add(id);leaveHistory(step,id,isRole(id));drop();return}
+  forgetStep(step);
+  // A merge with the server's layout may have taken the row out meanwhile.
+  const row=lamps.find(x=>x.id===id);if(row)row.enabled=shown;else lamps.push(l);
+  render();paintPanel();
+ });
+ render();
+}
+// A light change still on its way keeps the history entry that was last when it started
+// (null when there was none) and finds it again by identity: a merge with a layout saved
+// elsewhere rewrites the entries in place, and equal snapshots are never confused.
+// An undo step recorded for a change the core refused.
+function forgetStep(entry){const i=past.indexOf(entry);if(i>=0)past.splice(i,1);renderHistory()}
+// The lamp leaves the entries that follow on from a light change, in the order Undo or
+// Redo reaches them, up to the first one where it is not in the room: an entry past that
+// one has the lamp through an edit of its own (placed again, returned), which stays.
+function leaveEntries(entries,id,exclude){
+ for(const entry of entries){
+  const s=removeFromSnapshot(entry.s,id,exclude,true);
+  if(s===entry.s)return;
+  entry.s=s;
+ }
+}
+// A lamp that left the room through a light change also leaves the history entries
+// recorded after the kept one, while the change ran (edits made meanwhile), so Undo of
+// such an edit does not bring it back and change it again. Undo and redo wait for the
+// change, so only past entries can have been recorded meanwhile. The kept entry keeps it.
+function leaveHistory(entry,id,exclude){
+ // An entry shifted out of the history (or none) leaves only later entries.
+ const i=entry?past.indexOf(entry):-1;
+ leaveEntries(past.slice(i+1).reverse(),id,exclude);
+ renderHistory();
+}
+// A connection the core refused: the lamp leaves the room (a kept row is excluded), the
+// entries recorded while it connected, and the Redo entries that follow on from it (a Redo
+// that connected it leaves later ones that still have it), so neither Undo nor Redo brings
+// it back and connects it again. Each entry keeps its other edits.
+function refuseConnect(entry,id,exclude){
+ leaveEntries([...future].reverse(),id,exclude);
+ leaveHistory(entry,id,exclude);takeOut(id,exclude);
+}
+// A refused placement or return: its own undo step goes too.
+function forgetConnect(entry,id,exclude){refuseConnect(entry,id,exclude);forgetStep(entry)}
+// A returned lamp is connected again; if the core refuses it, it stays out of the room.
+function restoreLamp(id){
+ const l=lamps.find(l=>l.id===id&&l.enabled===false);if(!l)return;remember();const step=past.at(-1);l.enabled=true;clampFixture(l);selected=l.id;render();
+ if(!linkable(id)||!l.unbound){tell(l.name+' is back in the layout');return}
+ const ticket={placed:true},generation=roomGeneration;
+ linkLamp(l,'connect',ticket).then(ok=>{
+  const row=lamps.find(x=>x.id===id);if(ok||ticket.accepted||!row||generation!==roomGeneration)return;
+  forgetConnect(step,id,true);
+ });
+}
 function askRemove(id){
  if(id in FURNITURE){const refusal=furnitureRefusal(id);if(refusal){tell(refusal);return}if(!furnitureHere(id))return}
- else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus()}
+ else if(id==='box'?!(roomsInfo&&syncHere()):!isCabinet(id)&&!lamps.some(l=>l.id===id&&l.enabled!==false))return;if(panelKind!=='list')openPanel('list');confirmRemove=id;paintPanel();const p=$('#lamp-panel');p.querySelector('.lp-row.confirm')?.scrollIntoView({block:'nearest'});p.querySelector('[data-remove-cancel]')?.focus();
+ const l=lamps.find(l=>l.id===id);if(l)rewarnRemove(()=>confirmRemove===id?$('#lamp-panel').querySelector('.lp-row.confirm'):null,l,'⌘Z brings it back');
+}
 function startDiscovery(){discoverySession++;clearTimeout(discoveryTimer);refreshDiscovery(discoverySession)}
 function stopDiscovery(){discoverySession++;clearTimeout(discoveryTimer);discoveryTimer=null}
 async function refreshDiscovery(session){
  if(panelKind!=='list'&&setupShown!=='lamps'||session!==discoverySession||discoveryLoading===session)return;
  discoveryLoading=session;
- try{const response=await fetch('/api/discovery',{cache:'no-store'});if(!response.ok)throw new Error('discovery');const snapshot=await response.json();if(session===discoverySession)discovery=snapshot}
+ try{const response=await fetch('/api/discovery',{cache:'no-store'});if(!response.ok)throw new Error('discovery');const snapshot=await response.json();if(session===discoverySession){discovery=snapshot;if(takeTypes(snapshot?.types)&&!drag)render()}}
  catch{if(session===discoverySession)discovery={connected:false,devices:[],providers:{}}}
  finally{
   if(discoveryLoading===session)discoveryLoading=null;
@@ -2671,29 +3037,42 @@ async function refreshDiscovery(session){
 
 // ------------------------------------------------------------ placement --
 function cancelPlacement(){pendingDevice=null;$('#placement-ghost')?.remove();$('#placement-hint').hidden=true;$('#app').classList.remove('placing')}
-function beginPlacement(id){
- const entry=catalogEntries().find(e=>e.id===id);if(!entry||catalogReason(entry))return;
+// A found lamp without a type asks for one first (askType); the chosen type is the lamp's shape.
+function beginPlacement(id,shape){
+ const found=catalogEntries().find(e=>e.id===id);if(!found||catalogReason(found))return;
  if(lamps.length>=MAX_ROWS){tell('The layout holds up to '+MAX_ROWS+' lamps');return}
- closePanel();cancelPlacement();
+ const chosen=SHAPES.includes(shape)?shape:SHAPES.includes(found.shape)?found.shape:null;
+ if(!chosen){askType(id);return}
+ const entry={...found,shape:chosen};
+ typeAsk=null;closePanel();cancelPlacement();
  pendingDevice={...entry,form:formOf(entry.id,entry.shape)};$('#app').classList.add('placing');
  const hint=$('#placement-hint');hint.textContent='Click in the room to place '+entry.name+' · Esc to cancel';hint.hidden=false;
- paintPlacementGhost({x:entry.shape==='floor'?105:45,h:entry.shape==='floor'?0:entry.shape==='table'?environment.height:65});
+ const ghost={id:entry.id,shape:entry.shape,form:pendingDevice.form,vertical:false},mount=mountOf(ghost);
+ paintPlacementGhost({x:mount==='floor'?105:45,h:mount==='floor'?0:mount==='surface'?environment.height:mount==='ceiling'?ceilingHeight(ghost):65});
+}
+// The height a light of this form and type takes at a place: on the floor, on the top under
+// it, under the ceiling, or (wall and free lights) the height it was given.
+function mountHeight(l,x,d,h){
+ const mount=mountOf(l);
+ return mount==='floor'?0:mount==='surface'?surfaceNear(x,d,h):mount==='ceiling'?ceilingHeight(l):h;
 }
 // A found lamp is placed where the pointer is in the room: a table lamp or a bar on the top of
 // a piece under the pointer, a bar on the wall where the pointer is on it, anything else on
 // the floor under the pointer (at the wall when the pointer is on the wall).
+// A ceiling light goes under the ceiling above the floor place under the pointer (at the wall
+// when the pointer is on the wall).
 function placementPosition(event){
- const p=point(event),form=pendingDevice.form,fit=(x,d)=>({x:clamp(onGrid(x),-X_LIMIT,X_LIMIT),d:clamp(onGrid(d),0,ROOM_DEPTH)});
- if(form!=='floor'){
+ const p=point(event),mount=mountOf(pendingDevice),fit=(x,d)=>({x:clamp(onGrid(x),-X_LIMIT,X_LIMIT),d:clamp(onGrid(d),0,ROOM_DEPTH)});
+ if(mount!=='floor'&&mount!=='ceiling'){
   const pieces=[deskPiece(),...(environment.cabinets??[])].filter(Boolean).sort((a,b)=>b.height-a.height);
   for(const piece of pieces){
    const q=camera.plane(p.x,p.y,piece.height);if(!covers(piece,q.x,q.d))continue;
-   const at=fit(q.x,q.d);return {x:at.x,d:ontoPiece(at.d,piece),h:form==='table'?piece.height:piece.height+STEP};
+   const at=fit(q.x,q.d);return {x:at.x,d:ontoPiece(at.d,piece),h:mount==='surface'?piece.height:piece.height+STEP};
   }
-  if(p.y<FLOOR_Y&&form!=='table')return {x:fit((p.x-CAMERA_X)/CAMERA_SCALE,0).x,d:0,h:clamp(onGrid((FLOOR_Y-p.y)/CAMERA_SCALE),5,160)};
+  if(p.y<FLOOR_Y&&mount!=='surface')return {x:fit((p.x-CAMERA_X)/CAMERA_SCALE,0).x,d:0,h:clamp(onGrid((FLOOR_Y-p.y)/CAMERA_SCALE),5,160)};
  }
  const q=camera.floor(p.x,p.y),at=p.y<FLOOR_Y?fit((p.x-CAMERA_X)/CAMERA_SCALE,0):fit(q.x,q.d);
- return {x:at.x,d:at.d,h:form==='table'?surfaceNear(at.x,at.d,0):form==='floor'?0:5};
+ return {x:at.x,d:at.d,h:mountHeight(pendingDevice,at.x,at.d,mount==='surface'?0:5)};
 }
 function paintPlacementGhost(position){
  if(!pendingDevice)return;let ghost=$('#placement-ghost');
@@ -2713,15 +3092,20 @@ function placedDepth(shape,position,furniture=[deskPiece(),...(environment.cabin
  }
  return DEPTH_DEFAULTS.free;
 }
-// The first setup places and connects at once (link); the owner moves the lamp later.
+// A placed lamp is connected at once; if the core refuses it (or the request fails), it
+// leaves the room again and the placement is no undo step. The first setup places without selecting (link);
+// the owner moves the lamp later.
 function placeDevice(entry,position,link=false){
  if(lamps.length>=MAX_ROWS||lamps.some(l=>l.id===entry.id))return;
- if(roomsInfo&&roomOf(entry.id)!==currentRoom){
+ // A lamp the core does not hold and no other room draws needs no move: its enrollment
+ // records this room (a move would be refused while Sync is on).
+ const free=enrollmentKnown&&!enrolled.has(entry.id)&&!roomsInfo?.placed?.[entry.id];
+ if(roomsInfo&&roomOf(entry.id)!==currentRoom&&!free){
   const room=currentRoom;
   roomChange('move',{light:entry.id,room}).then(ok=>{if(ok&&room===currentRoom&&roomOf(entry.id)===room)placeDevice(entry,position,link);else cancelPlacement()});
   return;
  }
- remember();
+ remember();const step=past.at(-1);
  const m=MIGRATED.find(s=>s.id===entry.id);
  // The monitor strip wraps the screen, so it takes the screen's place.
  // A migrated lamp is connected unless the core lists its lights without it.
@@ -2730,11 +3114,15 @@ function placeDevice(entry,position,link=false){
   :{id:entry.id,name:entry.name,model:entry.model,shape:entry.shape,form:entry.form,zones:entry.zones,x:position.x,h:position.h,d:position.d??placedDepth(entry.shape,position),scale:80,sceneScale:80,vertical:false,enabled:true,syncRole:'sync',unbound:!enrolled.has(entry.id)};
  clampFixture(l);lamps.push(l);selected=link?null:l.id;
  cancelPlacement();render();
- if(link){linkQueue.push(l.id);paintSetup();linkNext();return}
- // A lamp the core already drives needs no prompt.
- if(!l.unbound){tell('Added to layout');return}
- // The prompt opens beside the new lamp; Not now leaves it in the layout, not connected.
- connectPrompt=l.id;requestAnimationFrame(()=>{const chip=$('#stage').querySelector('[data-chip-action="more"]');if(chip&&selected===l.id&&!menuOpen)openObjectMenu(chip);else connectPrompt=null});
+ // A lamp the core already drives is simply added.
+ if(!l.unbound||!linkable(l.id)){if(!link)tell('Added '+l.name);return}
+ // After the adapter took it, a lamp the core does not show in time stays drawn, not
+ // connected: the adapter has it, so it keeps its room.
+ const ticket={placed:true},generation=roomGeneration;
+ linkLamp(l,'connect',ticket).then(ok=>{
+  if(ok||ticket.accepted||!lamps.some(x=>x.id===l.id)||generation!==roomGeneration)return;
+  forgetConnect(step,l.id,false);
+ });
 }
 
 // ----------------------------------------------------------- persistence --
@@ -2759,15 +3147,18 @@ function save(){
 function acceptBaseline(saved){serverBaseline=clone(saved.layout);revision=saved.revision;store.set(KEY+'-base',JSON.stringify(serverBaseline))}
 function applyModel(m){
  ({room,environment,lamps}=m);
+ // A layout read from the server draws device rows not connected; the core's list says.
+ if(enrollmentKnown)for(const l of lamps)if(linkable(l.id))l.unbound=!enrolled.has(l.id);
  if(selected&&!present(selected))selected=null;
  lastPersisted=JSON.stringify(pack());
 }
 // The drawing form of a layout row, as fromLayout gives it, and whether the row rides a piece
 // of the same layout, as ridersOf decides for the room on the page.
-function rowForm(row){const m=MIGRATED.find(s=>s.id===row.id);return formOf(row.id,m?m.shape:SHAPES.includes(row.shape)?row.shape:'bar')}
+function rowShapeOf(row){const m=MIGRATED.find(s=>s.id===row.id);return m?m.shape:knownShape(row.shape)}
+function rowForm(row){return formOf(row.id,rowShapeOf(row))}
 function ridesPiece(p,row){
  const form=rowForm(row),{x,height,depth}=row.positionCm;
- return form==='table'?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
+ return onSurface({form,shape:rowShapeOf(row)})?covers(p,x,depth)&&height===p.height:barOn(p,{form,x,h:height,d:depth});
 }
 // The merged place (x and depth) of something that rides a piece, from the merged piece, the
 // piece in the base, here and there, and its position in the same three layouts. Its place
@@ -2858,16 +3249,30 @@ function mergeLayouts(base,local,remote){
    if(rows.some(r=>!r)||!rows.every((r,i)=>ridesPiece(pieces[i],r)))continue;
    const pos=target.positionCm;
    Object.assign(pos,ridingPlace(p,pieces,rows.map(r=>r.positionCm)));
-   if(rowForm(target)==='table')pos.height=p.height;
+   if(onSurface({form:rowForm(target),shape:rowShapeOf(target)}))pos.height=p.height;
   }
  }
  return result;
 }
 function reconcile(saved,base=serverBaseline){
  if(drag){({lamps,environment}=JSON.parse(drag.before));drag=null;endDragView()}
- const remap=s=>{const m=fromLayout(mergeLayouts(base,pack({...JSON.parse(s),room}),saved.layout));return m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s};
- past=past.map(remap);future=future.map(remap);
- applyModel(fromLayout(mergeLayouts(base,pack(),saved.layout))||fromLayout(saved.layout)||defaults());
+ // The server takes the row of a removal it accepted out of the saved layout: for a lamp
+ // this page is removing or removed, the saved row is this page's own change. The page's
+ // model follows it (a lamp being disconnected is not brought back; a refusal does that),
+ // but a history step keeps the lamp as it was, so Undo still brings it back.
+ const theirs=new Map((saved.layout?.devices??[]).map(d=>[d.id,d])),own=new Set([...leaving,...removedHere]);
+ const current=own.size?currentLayout(base):null;
+ const stepBase=current?{...current,devices:current.devices.flatMap(d=>!own.has(d?.id)?[d]:theirs.has(d.id)?[clone(theirs.get(d.id))]:[])}:base;
+ const remapped=new Map(),remap=s=>{
+  if(!remapped.has(s)){const m=fromLayout(mergeLayouts(stepBase,pack({...JSON.parse(s),room}),saved.layout));remapped.set(s,m?JSON.stringify({lamps:m.lamps,environment:m.environment}):s)}
+  return remapped.get(s);
+ };
+ // In place: a light change on its way finds its entry by identity.
+ for(const entry of [...past,...future])entry.s=remap(entry.s);
+ const local=pack();local.devices=local.devices.filter(d=>!leaving.has(d.id)||theirs.has(d.id));
+ applyModel(fromLayout(mergeLayouts(base,local,saved.layout))||fromLayout(saved.layout)||defaults());
+ // Once the saved layout shows the removal, the baseline has it too.
+ for(const id of removedHere)if(!theirs.has(id)||theirs.get(id).enabled===false)removedHere.delete(id);
  acceptBaseline(saved);store.set(KEY,JSON.stringify(pack()));render();
 }
 async function flushLayout(){
@@ -2916,7 +3321,7 @@ async function connectLayout(retried=false){
    if(hasLocalEdits)reconcile(saved);
    else{const m=fromLayout(saved.layout);if(m)applyModel(m);acceptBaseline(saved);pendingLayout=null;store.set(KEY,JSON.stringify(pack()));render();}
   }else render();// the room list says now whether the Sync Box is in this room
-  serverReady=true;offlineNotice=false;keepView();refreshNames();
+  serverReady=true;offlineNotice=false;keepView();refreshNames();connectUnbound();
   // The first load imports this browser's draft when the server has no layout yet.
   if(!saved.layout||hasLocalEdits)save();else setDraftState('saved');
  }catch{
@@ -2959,12 +3364,13 @@ document.addEventListener('visibilitychange',followLayout);
 function applyEnrollment(){
  const list=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights)?liveSnapshot.lights:null;
  if(!list)return;
+ enrollmentKnown=true;
  const next=new Map(list.filter(r=>r&&typeof r.id==='string'&&['govee','hue'].includes(r.provider)).map(r=>[r.id,r]));
  let changed=false;
  for(const l of lamps)if(linkable(l.id)){const unbound=!next.has(l.id);if(l.unbound!==unbound){l.unbound=unbound;changed=true}}
  enrolled=next;
  if(changed&&!drag){render();paintPanel()}
- settleLinks();
+ settleLinks();connectUnbound();
 }
 function expireLive(){liveSnapshot=null;liveAt=-Infinity;paintLive()}
 function watchLive(){
@@ -2985,7 +3391,7 @@ async function refreshLive(){
  try{
   const snapshot=await Promise.race([fetch('/api/live',{signal:controller.signal,cache:'no-store'}).then(async response=>{if(!response.ok)throw new Error('live status unavailable');return response.json();}),cancelled]);
   if(generation!==liveGeneration||document.hidden)return;
-  liveSnapshot=snapshot&&typeof snapshot==='object'?snapshot:null;liveAt=performance.now();applyEnrollment();watchLive();
+  liveSnapshot=snapshot&&typeof snapshot==='object'?snapshot:null;liveAt=performance.now();applyEnrollment();noticeLightChanges();watchLive();
  }catch{if(generation===liveGeneration)expireLive();}
  finally{
   clearTimeout(deadline);
@@ -3241,7 +3647,7 @@ stage.addEventListener('keydown',e=>{
  const move=()=>{
   if(followsMonitor(l)||deep&&!movesInDepth(l))return;
   if(deep){setDepth(l,depthOf(l)+(down?STEP:-STEP));clampMovable(l);return}
-  if(l.form==='table'&&(up||down)){
+  if(onSurface(l)&&(up||down)){
    let next=l.h;
    for(const t of [0,...[deskPiece(),...(environment.cabinets??[])].filter(p=>covers(p,l.x,l.d)).map(p=>p.height)])if(up?t>l.h&&(next===l.h||t<next):t<l.h&&(next===l.h||t>next))next=t;
    l.h=next;return;
@@ -3272,6 +3678,7 @@ window.addEventListener('keydown',event=>{
 },true);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&confirmRemove){e.preventDefault();e.stopImmediatePropagation();confirmRemove=null;paintPanel();return}
+ if(e.key==='Escape'&&typeAsk&&panelKind){e.preventDefault();e.stopImmediatePropagation();typeAsk=null;paintPanel();return}
  if(e.key==='Escape'&&panelKind){e.preventDefault();e.stopImmediatePropagation();closePanel()}
 },true);
 document.addEventListener('pointerdown',e=>{if(panelKind&&!e.target.closest('#lamp-panel,#list-toggle'))closePanel()},true);
@@ -3288,7 +3695,8 @@ panel.addEventListener('click',e=>{
  const ok=e.target.closest('[data-remove-ok]');if(ok){e.stopPropagation();confirmRemove=null;removeLampById(ok.dataset.removeOk);return}
  const back=e.target.closest('[data-restore]');if(back){e.stopPropagation();restoreLamp(back.dataset.restore);return}
  const add=e.target.closest('[data-place]');if(add){e.stopPropagation();beginPlacement(add.dataset.place);return}
- const link=e.target.closest('[data-connect]');if(link){e.stopPropagation();const l=lamps.find(l=>l.id===link.dataset.connect);if(l)changeLink(l,'connect');return}
+ if(e.target.closest('[data-type-back]')){e.stopPropagation();const id=typeAsk?.id;typeAsk=null;paintPanel();panel.querySelector('[data-place="'+CSS.escape(id??'')+'"]')?.focus({preventScroll:true});return}
+ const pick=e.target.closest('[data-type-pick]');if(pick){e.stopPropagation();if(typeAsk)beginPlacement(typeAsk.id,pick.dataset.typePick);return}
  const row=e.target.closest('[data-list-lamp]');if(row){e.stopPropagation();select(row.dataset.listLamp);paintPanel()}
 });
 panel.addEventListener('mouseover',e=>{const row=e.target.closest('[data-list-lamp]');markLamp(row?.dataset.listLamp)});
@@ -3368,6 +3776,8 @@ function boxBar(){
  if(s==='unauthorized')return boxAction('connect','Reconnect','link','box-connect');
  if(s!=='ready')return '';
  const busy=boxBusy??box.changing??null,on=busy===null?box.syncing:!busy;
+ // A light change holds Sync stopped and starts it again after the change.
+ if(!on&&busy===null&&changeHoldsSync())return boxAction('toggle','Sync starts after the change','play','box-start').replace('<button ','<button disabled ');
  const html=on?boxAction('toggle','Stop Sync','stop','box-stop'):boxAction('toggle','Start Sync','play','box-start');
  return busy===null?html:html.replace('<button ','<button disabled ');
 }
@@ -3446,12 +3856,17 @@ async function pairBox(ip){
 // In the first setup the owner first says they go to the box, as with the Hue bridge.
 function chooseBox(ip){if(setup){boxAsk=ip;paintSetup()}else pairBox(ip)}
 function submitAddress(){boxAddress=$('#box-ip').value.trim();if(boxAddress)chooseBox(boxAddress)}
+const changeHoldsSync=()=>liveSnapshot?.light_changes?.sync_paused===true;
 async function toggleSync(){
  if(box.state!=='ready'||boxBusy!==null)return;
- const active=!box.syncing;boxBusy=active;if(active)markSyncStart();paintBox();
+ const active=!box.syncing;if(active&&changeHoldsSync())return;
+ boxBusy=active;if(active)markSyncStart();paintBox();
  const r=await boxPost('sync',{active});boxBusy=null;
  applyBox(r.body);
- if(r.status!==200&&r.body?.state==='ready')boxSay('The Sync Box did not respond','bad');
+ if(r.status===409&&r.body?.reason==='light_change'){syncStartedAt=null;paintBox();boxSay('Sync starts after the change','bad')}
+ // A Stop that waits for the worker's own Sync command can be tried again at once.
+ else if(r.status===503&&r.body?.error==='sync command busy')boxSay('Sync Box is busy · try again','bad');
+ else if(r.status!==200&&r.body?.state==='ready')boxSay('The Sync Box did not respond','bad');
 }
 function boxClick(e){
  if(roomPending())return;
@@ -3530,7 +3945,7 @@ const linkLabel=()=>bridgeLeft()?'Pressed · '+bridgeClock(bridgeLeft()):'Link b
 function repaint(el,html){
  const active=el.contains(document.activeElement)?document.activeElement:null,caret=active?.selectionStart;
  const focusVisible=!!active?.matches(':focus-visible');
- const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp'].find(a=>active.hasAttribute(a));
+ const attr=active&&['id','data-ah','data-bridge','data-hue','data-hue-input','data-box','data-setup','data-setup-have','data-setup-lamp','data-setup-type'].find(a=>active.hasAttribute(a));
  const had=attr&&'['+attr+'="'+active.getAttribute(attr)+'"]';
  el.innerHTML=html;
  const next=had?el.querySelector(had):null;next?.focus({preventScroll:true,focusVisible});
@@ -3631,18 +4046,23 @@ function applyRoomChrome(){
 function enterRoom(id){
  roomGeneration++;currentRoom=id;store.set(ROOM_KEY,id);KEY=draftKey(id);
  clearTimeout(retryTimer);clearTimeout(saveTimer);serverReady=false;revision=null;pendingLayout=null;editGeneration=0;offlineNotice=false;
- past=[];future=[];selected=null;releaseView();
+ past=[];future=[];selected=null;releaseView();removedHere.clear();
  const m=fromLayout(readJson(KEY));({room,environment,lamps}=m||{...defaults(),room:roomName(id)});
  serverBaseline=readJson(KEY+'-base')||pack();lastPersisted=JSON.stringify(pack());
  for(const l of lamps)if(linkable(l.id)&&liveSnapshot?.connected===true)l.unbound=!enrolled.has(l.id);
+ enrollmentKnown=liveSnapshot?.connected===true&&Array.isArray(liveSnapshot.lights);
  applyRoomChrome();render();setDraftState('pending');
 }
 // Edits not yet on the server go first; what cannot be sent stays in the room's draft.
 async function settleSave(){clearTimeout(saveTimer);if(serverReady&&pendingLayout&&!saving)flushLayout();await flushDone}
 async function switchRoom(id){
  if(id===currentRoom){closeRooms();return}
+ // A light change finishes in the room it was made in.
+ const busy=changingLamp();if(busy){closeRooms();tell('Finishing '+busy.name+'… switch rooms after it');return}
  closeRooms();cancelPlacement();closePanel();if(cal)closeCalibrate(false);closeObjectMenu();
  await settleSave();
+ // A change may have started while the save finished (a retry at room open).
+ const late=changingLamp();if(late){tell('Finishing '+late.name+'… switch rooms after it');return}
  enterRoom(id);connectLayout();
 }
 // Room changes go through the server; a refusal is said where it was asked.
@@ -3802,7 +4222,40 @@ function openMovePage(l){
 function closeMovePage(){
  const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');moveOpen=false;if(!pages)return;
  const [main,page]=pages.children;pages.classList.remove('at-cal');menu.style.height=main.offsetHeight+'px';placeOpenMenu();
- setTimeout(()=>{if(!moveOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+ setTimeout(()=>{if(!moveOpen&&!typeOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+}
+// The Type row opens the same list as adding a lamp without a type; the current type is marked.
+function typePageHtml(l){
+ const rows=SHAPES.map(id=>'<button class="card-row" data-menu="type-to-'+esc(id)+'" aria-pressed="'+(id===l.shape)+'"><span class="type-glyph">'+glyphOf(id)+'</span><span>'+esc(typeLabel(id))+'</span>'+(id===l.shape?'<em>Current</em>':'')+'</button>').join('');
+ return '<div class="card-back">'+iconBtn(iconSvg('back'),'Back',{'data-menu':'type-back'})+'<div><b>What kind of lamp is this?</b><div class="card-sub">'+esc(l.name)+'</div></div></div>'
+  +'<div class="card-list card-types">'+rows+'</div>';
+}
+function openTypePage(l){
+ const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');if(!pages||isRole(l.id))return;
+ const [main,page]=pages.children;page.innerHTML=typePageHtml(l);typeOpen=true;
+ menu.style.height=main.offsetHeight+'px';
+ requestAnimationFrame(()=>{pages.classList.add('at-cal');menu.style.height=page.offsetHeight+'px';placeOpenMenu();page.querySelector('[aria-pressed="true"]')?.focus?.({preventScroll:true})});
+}
+function closeTypePage(){
+ const menu=$('#object-menu'),pages=menu.querySelector('.card-pages');typeOpen=false;if(!pages)return;
+ const [main,page]=pages.children;pages.classList.remove('at-cal');menu.style.height=main.offsetHeight+'px';placeOpenMenu();
+ setTimeout(()=>{if(!moveOpen&&!typeOpen&&!cal){page.innerHTML='';menu.style.height=''}},300);
+}
+// A new type places the lamp again by its mount: on the floor, on the top under it, under the
+// ceiling, or (wall and free lights) with its light where it was, within the clamps. It is
+// one undo step.
+function setLampType(l,shape){
+ if(isRole(l.id)||!SHAPES.includes(shape)||shape===l.shape)return;
+ setLamp(l,l=>{
+  // A strip that wrapped the monitor takes its own place back.
+  if(l.barAt){l.x=l.barAt.x;l.h=l.barAt.h;l.d=l.barAt.d;delete l.barAt}
+  // Its light stays where it was when the new mount allows: the new anchor puts the new
+  // type's lens at the old one's height (sampleHeight), then the mount places it.
+  const light=sampleHeight(l);
+  l.shape=shape;l.form=formOf(l.id,shape);if(shape!=='bar')l.vertical=false;
+  l.h=mountHeight(l,l.x,l.d??DEPTH_DEFAULTS.free,light-typeOf(shape).lens_cm);clampFixture(l);
+  if(onSurface(l))l.h=surfaceNear(l.x,l.d,l.h);
+ },'Type: '+typeLabel(shape));
 }
 // The row moves on the server with its corrections, so the page's edits are saved first
 // and the room's layout is read again afterwards; undo cannot bring the row back here.
@@ -3833,7 +4286,7 @@ let setupHave=null,setupPressed=false,setupTimer=null,setupAsks=false,setupHtml=
 const boxConnected=()=>['ready','offline'].includes(box.state)&&!!roomsInfo?.sync;
 const SETUP_STEPS=[
  {id:'hue',name:'Hue bridge',title:()=>'Connect the Hue bridge',done:()=>['paired','configured'].includes(hueBridge.state),said:()=>'Connected',body:hueConnect,enter:findHueBridges,leave(){hueFlow=false;hueAsk=hueError=''}},
- {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:stopDiscovery},
+ {id:'lamps',name:'Lamps',title:()=>'Add your lamps',done:()=>false,body:setupLampRows,enter:startDiscovery,leave:()=>{setupTypeAsk=null;stopDiscovery()}},
  {id:'app',name:'Hue app',title:()=>'Add this bridge to the Hue app',done:()=>setup.app,said:()=>'Linked',body:()=>setupLink('In the Hue app, add a bridge')},
  {id:'box',name:'Sync Box',title:()=>boxConnected()?'Link the Sync Box':'Connect the Sync Box',done:()=>boxConnected()&&setup.box,said:()=>'Connected',body:setupBoxConnect,enter(){boxFound=null;boxAsk='';findBoxes()}},
  {id:'home',name:'Apple Home',title:()=>'Add the lamps to Apple Home',done:inAppleHome,said:()=>'Added',waits:true,body:()=>appleHome.state==='not-added'?appleHomeCode():'<p class="note">'+esc(appleHome.reason||'The HomeKit bridge is starting…')+'</p>'}];
@@ -3870,12 +4323,17 @@ async function setupBoxRoom(){
 const lampMakers=new Map();
 function setupLamps(){
  for(const d of catalogRows())lampMakers.set(d.id,d.provider);
- const here=activeLamps().filter(l=>linkable(l.id)).map(l=>({id:l.id,name:l.name,shape:l.shape,sub:lampInfo(l),added:!l.unbound||linking.has(l.id)||linkQueue.includes(l.id),connected:!l.unbound}));
- const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:e.model,reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
+ const here=activeLamps().filter(l=>linkable(l.id)).map(l=>({id:l.id,name:l.name,shape:l.shape,sub:lampInfo(l),added:!l.unbound||!!linkState(l),connected:!l.unbound}));
+ const found=catalogEntries().map(e=>({id:e.id,name:e.name,shape:e.shape,sub:lampSub(e.model,e.zones),reason:catalogReason(e)})).filter(e=>e.reason!=='Unsupported');
  return [...here,...found].map(l=>({...l,maker:lampMakers.get(l.id)??(goveeLight(l.id)?'govee':'hue')})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
 // The lamps by maker, so a missing one shows why: its bridge or its setting.
+// A found lamp without a type asks for it here too (setupTypeAsk), with the same list.
+let setupTypeAsk=null;
 function setupLampRows(lamps){
+ const asked=askedEntry(setupTypeAsk);
+ if(setupTypeAsk&&!asked){const gone=setupTypeAsk;setupTypeAsk=null;typeAskGone(gone)}
+ if(asked)return '<div class="setup-lamps setup-types"><h3>'+TYPE_QUESTION+'</h3><p class="note">'+esc(asked.name)+'</p>'+typeRows('data-setup-type')+'</div>';
  const group=(maker,name,hint)=>{
   const rows=lamps.filter(l=>l.maker===maker);
   return rows.length||setup.have.includes(maker)?'<h3>'+name+'</h3>'+rows.map(setupLampRow).join('')+(setup.have.includes(maker)?hint(rows.length):''):'';
@@ -3886,15 +4344,20 @@ function setupLampRows(lamps){
  return '<div class="setup-lamps">'+(html||looking)+'</div>';
 }
 function setupLampRow(l){
- return '<div class="lp-row found"><span class="lp-glyph">'+(glyph[l.shape]||glyph.bar)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
+ return '<div class="lp-row found"><span class="lp-glyph">'+glyphOf(l.shape)+'</span><span><span class="lp-name">'+esc(l.name)+'</span><span class="lp-sub">'+esc(l.sub)+'</span></span>'
   +(l.connected?'<span class="lp-status ok">'+boxSvg('check')+'Added</span>':l.added?'<span class="lp-status">Connecting…</span>':l.reason?'<span class="lp-status">'+l.reason+'</span>':btn('Add',{'data-setup-lamp':l.id,'aria-label':'Add '+l.name},'sm'))+'</div>';
 }
-// A free place along the wall; the owner drags the lamp to its own place later.
-function addSetupLamp(id){
- const l=lamps.find(l=>l.id===id);if(l){linkQueue.push(id);paintSetup();linkNext();return}
+// A free place along the wall; the owner drags the lamp to its own place later. A lamp
+// without a type asks for it first; nothing is placed or connected before the answer.
+function addSetupLamp(id,chosen){
+ const l=lamps.find(l=>l.id===id);if(l){linkLamp(l,'connect');return}
  const e=catalogEntries().find(e=>e.id===id);if(!e||catalogReason(e))return;
- const form=formOf(e.id,e.shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
- placeDevice({...e,form},{x,h:form==='table'?surfaceNear(x,DEPTH_DEFAULTS.free,0):form==='floor'?0:STEP},true);
+ const shape=SHAPES.includes(chosen)?chosen:SHAPES.includes(e.shape)?e.shape:null;
+ if(!shape){setupTypeAsk={id,name:e.name};paintSetup();$('#setup').querySelector('[data-setup-type]')?.focus({preventScroll:true});return}
+ setupTypeAsk=null;
+ const form=formOf(e.id,shape),x=[-80,80,-130,130,-180,180,-230,230,-280,280].find(x=>!activeLamps().some(l=>Math.abs(l.x-x)<40))??0;
+ const lamp={...e,shape,form};
+ placeDevice(lamp,{x,h:mountHeight(lamp,x,DEPTH_DEFAULTS.free,onSurface(lamp)?0:STEP)},true);
 }
 async function refreshSetup(){
  // A choice made from here on is newer than what this reads.
@@ -3990,6 +4453,7 @@ $('#setup').addEventListener('click',e=>{
  if(e.target.closest('[data-bridge="press"]')){setupPressed=true;pressLinkButton();return}
  if(e.target.closest('[data-box],[data-box-ip]')){boxClick(e);return}
  const lamp=e.target.closest('[data-setup-lamp]');if(lamp){addSetupLamp(lamp.dataset.setupLamp);return}
+ const typed=e.target.closest('[data-setup-type]');if(typed){if(setupTypeAsk)addSetupLamp(setupTypeAsk.id,typed.dataset.setupType);return}
  const pick=e.target.closest('[data-setup-have]')?.dataset.setupHave;
  if(pick){setupHave=setupHave.includes(pick)?setupHave.filter(d=>d!==pick&&(pick!=='govee'||d!=='home')):[...setupHave,pick];paintSetup();return}
  const id=e.target.closest('[data-setup]')?.dataset.setup,now=id&&!setupHave?setupStep():null;
@@ -3998,6 +4462,8 @@ $('#setup').addEventListener('click',e=>{
  else if(id==='hue')saveSetup({skipped:setup.skipped.filter(s=>s!=='hue')});
  else if(id==='skip')saveSetup({skipped:[...setup.skipped,now.id]});
  else if(id==='back'){
+  // Back from the type list to the lamps.
+  if(setupTypeAsk){setupTypeAsk=null;paintSetup();return}
   // Back to the devices, to the last step that was left unfinished, or to the question.
   if(now&&(hueAsk||boxAsk)&&hueBridge.state!=='pairing'){hueAsk=boxAsk=hueError='';paintSetup();return}
   const steps=setupSteps(),prev=steps.slice(0,now?steps.indexOf(now):steps.length).filter(s=>!s.done()).pop();

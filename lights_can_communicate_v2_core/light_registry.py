@@ -33,6 +33,8 @@ _SEED = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _HUE_LIGHTS = ("hue-monitor", "play-left", "play-center", "play-right")
 HUE_ID = re.compile(r"(?:hue-monitor|play-left|play-center|play-right|device-[0-9a-f]{32})\Z")
 MODEL_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+# The most zones a Hue light record keeps (the discovery catalog's bound).
+MAX_ZONES = 32
 # Why a Hue light is connected for scenes only, outside the Entertainment area (#78):
 # its room has no Sync Box, the area gives it shared channels, or the area is full.
 OUTSIDE_REASONS = ("room", "channels_shared", "area_full")
@@ -105,11 +107,17 @@ def _govee(value):
 
 
 def _hue(value):
-    optional = tuple(key for key in ("model", "outside") if type(value) is dict and key in value)
+    optional = tuple(key for key in ("model", "outside", "zones")
+                     if type(value) is dict and key in value)
     value = _object(value, ("light", "channels", *optional))
     _uuid(value["light"])
     if "model" in value:
         _text(value["model"], MODEL_ID)
+    # The zones of the light's catalog row at enrollment. A record without them (a
+    # migrated light or an older file) still loads; see hue_zones.
+    if "zones" in value and (type(value["zones"]) is not int
+                             or not 1 <= value["zones"] <= MAX_ZONES):
+        raise _invalid()
     channels = value["channels"]
     if type(channels) is not list:
         raise _invalid()
@@ -249,6 +257,11 @@ def _append(data, light_id, provider, details):
         data["retired"] = retired
 
 
+def _with_zones(details, zones):
+    """Return a Hue light record with ``zones`` when they are given."""
+    return details if zones is None else {**details, "zones": zones}
+
+
 def _area_lights(data):
     """The Hue lights of the Entertainment area: those with channels."""
     return [item for item in data["lights"]
@@ -379,13 +392,14 @@ class LightRegistry:
         _append(data, light_id, "govee", {"device": device, "ip": ip, "model": model})
         return LightRegistry.from_dict(data)
 
-    def with_hue_light(self, light_id, area_id, light, service, segments, model):
+    def with_hue_light(self, light_id, area_id, light, service, segments, model, zones=None):
         """Return a registry that also drives the discovered Hue light ``light_id``.
 
         The light is a member of the paired Entertainment area ``area_id`` with
         the entertainment ``service`` and ``segments`` channels. Its canonical
         channels follow the channels of the lights enrolled before it, so the
-        migrated channels and their packet bytes stay as they are.
+        migrated channels and their packet bytes stay as they are. ``zones`` are
+        those of its discovery catalog row; None keeps none.
         """
         data = self._new_hue(light_id, light)
         if _area_lights(data) and data["hue"]["area_id"] != area_id:
@@ -393,19 +407,20 @@ class LightRegistry:
         # The first light of the area sets it: a new one the core created, or the
         # area that replaces one the bridge no longer has.
         data["hue"] = {"area_id": area_id}
-        _append(data, light_id, "hue", {"light": light,
-                                        "channels": _channels(data, service, segments),
-                                        "model": model})
+        _append(data, light_id, "hue", _with_zones(
+            {"light": light, "channels": _channels(data, service, segments), "model": model},
+            zones))
         return LightRegistry.from_dict(data)
 
-    def with_scene_hue_light(self, light_id, light, model, reason):
+    def with_scene_hue_light(self, light_id, light, model, reason, zones=None):
         """Return a registry that also drives the discovered Hue light ``light_id``
-        for scenes only, outside the Entertainment area for ``reason`` (#78)."""
+        for scenes only, outside the Entertainment area for ``reason`` (#78).
+        ``zones`` are those of its discovery catalog row; None keeps none."""
         if reason not in OUTSIDE_REASONS:
             raise _invalid()
         data = self._new_hue(light_id, light)
-        _append(data, light_id, "hue", {"light": light, "channels": [], "model": model,
-                                        "outside": reason})
+        _append(data, light_id, "hue", _with_zones(
+            {"light": light, "channels": [], "model": model, "outside": reason}, zones))
         return LightRegistry.from_dict(data)
 
     def _new_hue(self, light_id, light):
