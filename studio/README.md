@@ -14,6 +14,10 @@ The server accepts only `Host`/`Origin` values that are loopback or listed in
 explicit asset list (`/`, `/app.js`, `/style.css` and the self-hosted
 Commissioner font, SIL OFL 1.1, see `static/fonts/OFL.txt`). Project and state
 files and credentials are never served. The page makes no external requests.
+A request the browser marks `Sec-Fetch-Site: cross-site` gets 403, the page itself
+included: another site cannot open Light Studio, whose room open connects the
+room's unconnected lamps. A typed address, a bookmark, a reload and same-origin or
+same-site links open it as usual.
 
 ## The room
 
