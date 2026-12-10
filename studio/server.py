@@ -1459,7 +1459,6 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             def stage():
                 with rooms.editing:
                     before = rooms.state()
-                    saved = (before["layouts"].get(data["room"]) or {}).get("devices", ())
                     try:
                         # The adapter reads the light's room to decide its area
                         # membership.
@@ -1480,10 +1479,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                         rooms.unplace(light, data["room"],
                                       before["index"]["lights"].get(light))
                         return 503, {"error": "room storage unavailable"}
-                    # A row of this lamp saved in the room from now on is this
-                    # placement's (see the refused room move below).
-                    staged.update(before=before, after=after,
-                                  had_row=any(row["id"] == light for row in saved))
+                    staged.update(before=before, after=after)
                 return None
 
             def take_back(before, after):
@@ -1544,7 +1540,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                     return None
                 # The lamp stays in its room: a row this placement saved in the new room
                 # (none was there when it started) belongs to no lamp there now.
-                if not staged["had_row"]:
+                saved = (before["layouts"].get(data["room"]) or {}).get("devices", ())
+                if not any(row["id"] == light for row in saved):
                     with rooms.editing:
                         try:
                             if rooms.room_of(light) != data["room"]:
