@@ -311,8 +311,9 @@ or "<name> could not be removed · <reason>".
 - A lamp that cannot be disconnected stays in the room.
 - After undo or redo, a failed change is taken back the same way, with no new
   history step. A lamp that could not be connected also leaves the undo steps of
-  edits made while it was connecting and every redo step, which keep their other
-  edits.
+  edits made while it was connecting and the redo steps that follow on from it, up
+  to the first one without it (a later placement of the lamp stays redoable). The
+  steps keep their other edits.
 - At open, only a definite refusal takes the row out of the room (and out of the
   room's undo and redo steps). A `restarting`
   or `sync_active` answer, a full queue (503 "light change queue full"), or no
@@ -332,7 +333,9 @@ or "<name> could not be removed · <reason>".
 The page sends one change at a time, the next one as soon as the last is answered.
 While a change runs, room switches, undo and redo wait: "Finishing <name>… switch
 rooms after it" (or "undo after it", "redo after it"); removing the changing lamp
-itself says "Finishing <name>… remove after it". A change that finishes during a
+itself says "Finishing <name>… remove after it". A room switch checks again after
+the last save, since a change may start meanwhile. A change answered after its room
+was left does nothing to the room on the page. A change that finishes during a
 drag also holds when the drag is cancelled. Before the core's lights are
 known, removing a device row still disconnects it, and `not_enrolled` then counts as
 done.

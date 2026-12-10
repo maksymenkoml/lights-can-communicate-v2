@@ -3431,6 +3431,36 @@ test('Redo of an edit after a refused Redo of a placement does not bring the lam
  assert.equal(calls.length,sent,'no new connection is asked');
 });
 
+test('a refused Redo of a placement leaves a later, separate placement of the lamp redoable',async()=>{
+ const id=discovered().id,calls=[],core=new Set();let refuse=false;
+ const app=await harness({live:()=>liveOk({lights:[...core].map(x=>enrolledRow(x))}),lights:(url,body)=>{
+  calls.push([url,body]);
+  if(url==='/api/lights/remove'){core.delete(body.id);return acceptLight()}
+  if(refuse)return {status:409,body:{accepted:false,reason:'area_full'}};
+  core.add(body.id);return acceptLight();
+ }});
+ await app.advance(1500);
+ const place=x=>app.run('placeDevice('+JSON.stringify({...discovered(),form:'lamp'})+',{x:'+x+',h:0})');
+ const at=()=>app.run('lamps.find(l=>l.id==="'+id+'"&&l.enabled!==false)?.x??null');
+ // Place, remove, place again elsewhere.
+ place(-150);await app.advance(1500);assert.equal(at(),-150);
+ app.run('removeLampById("'+id+'")');await app.advance(1500);assert.equal(at(),null);
+ place(150);await app.advance(1500);assert.equal(at(),150);
+ // Undo all three.
+ for(let i=0;i<3;i++){app.run('undo()');await app.advance(1500)}
+ assert.equal(at(),null);assert.equal(app.run('future.length'),3);
+ // Redo of the first placement is refused.
+ refuse=true;app.run('redo()');await app.advance(400);
+ assert.equal(at(),null);
+ assert.equal(app.$('#toast').textContent,'Third <lamp> could not be added · the Hue entertainment area is full');
+ assert.ok(app.run('future.some(e=>JSON.parse(e.s).lamps.some(l=>l.id==="'+id+'"&&l.x===150))'),'the second placement stays');
+ // The removal redoes nothing; the second placement places and connects the lamp again.
+ refuse=false;app.run('redo()');await app.advance(1500);assert.equal(at(),null);
+ app.run('redo()');await app.advance(1500);
+ assert.equal(at(),150,'the second placement is redone');
+ assert.deepEqual(calls.at(-1),['/api/lights/enroll',{id,room:'room-00000001',placed:true}]);
+});
+
 test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
  const id=discovered().id;let release,lights=[];
  const app=await harness({live:()=>liveOk({lights}),lights:()=>new Promise(done=>{release=()=>done({status:200,body:{accepted:true,restarting:true}})})});
@@ -3556,6 +3586,29 @@ test('an unreachable core on open keeps the unbound row',async()=>{
 const BEDROOM='room-0000000b',OFFICE='room-00000001';
 function bedroomLayout(){return {version:7,gridStepCm:5,room:'Bedroom',desk:{width:120,height:75},screen:{positionCm:{x:60,height:100},inches:27},devices:[{id:'govee-right',scale:70,positionCm:{x:140,height:60},orientation:'horizontal'}]};}
 function twoRooms(extra={}){return {rooms:[{id:OFFICE,name:'Office'},{id:BEDROOM,name:'Bedroom',layout:bedroomLayout()}],sync:OFFICE,lights:{},assigned:{'govee-right':BEDROOM},placed:{'govee-right':BEDROOM},...extra};}
+
+test('a room switch waits for a retry that starts while the last save finishes',async()=>{
+ const id=discovered().id,calls=[];let connected=false,hold=null,release;
+ const app=await harness({rooms:twoRooms(),layout:withThird(),
+  live:()=>connected?liveOk({lights:[]}):{version:1,connected:false,mode:'unknown',sync:{state:'unknown'},lamps:{}},
+  onPost:async()=>{if(hold)await hold},
+  lights:(url,body)=>{calls.push(body);return new Promise(done=>{release=()=>done({status:409,body:{accepted:false,reason:'area_full'}})})}});
+ await app.advance(1500);
+ assert.deepEqual(calls,[],'the core is not known yet: no retry');
+ // An edit is saved while the owner switches rooms; the save waits.
+ let open;hold=new Promise(done=>open=done);
+ app.lamp('play-left').focus();await app.press(app.lamp('play-left'),'ArrowRight');await app.advance(300);
+ app.run('switchRoom("'+BEDROOM+'")');await app.advance(10);
+ // The core answers meanwhile, and the retry of the unconnected row starts.
+ connected=true;await app.advance(100);
+ assert.deepEqual(calls,[{id,room:OFFICE}]);
+ hold=null;open();await app.advance(10);
+ assert.equal(app.run('currentRoom'),OFFICE,'the switch waits for the change');
+ assert.equal(app.$('#toast').textContent,'Finishing Third <lamp>… switch rooms after it');
+ release();await app.advance(400);
+ assert.equal(app.lamp(id),null,'the refusal acts on its own room');
+ assert.equal(app.run('currentRoom'),OFFICE);
+});
 
 test('the room cards switch rooms; each room has its own layout, draft and Sync settings',async()=>{
  const storage=new Map([['light-studio-view-v1','sync']]);
