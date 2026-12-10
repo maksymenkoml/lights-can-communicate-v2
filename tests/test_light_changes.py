@@ -497,18 +497,20 @@ class LightChangesTest(unittest.TestCase):
 
         changes._command = GapLock()
         change = []
+        submitter = threading.Thread(target=lambda: change.append(
+            changes.submit(ENROLL, LAMP_A)))
 
         def stop():
             # While the owner's Stop is on its way, the worker sees the box syncing,
             # stops it for a change and is ready to resume when the Stop returns.
-            thread = threading.Thread(target=lambda: change.append(
-                changes.submit(ENROLL, LAMP_A)))
-            thread.start()
+            submitter.start()
             self.assertTrue(worker_waits.wait(5))
             return core.set_sync(False)
 
         self.assertEqual(changes.owner_stop(stop), (200, {}))
         self.settle(changes)
+        submitter.join(5)
+        self.assertFalse(submitter.is_alive())
         self.assertEqual(change[0][0], 200)
         self.assertEqual(core.sync_calls, [False, False])
         self.assertFalse(core.sync)

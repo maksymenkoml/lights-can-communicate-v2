@@ -1393,10 +1393,13 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 must not hold ``rooms.editing``."""
                 if not data.get("placed"):
                     return
+                connected = enrolled_lights()
+                if connected is None or light in connected:
+                    return
+                # Discovery only names a migrated lamp's role row (its alias).
                 rows = [light] + [row["layout_id"] for row in discovery()["devices"]
                                   if row["id"] == light and row.get("layout_id")]
-                connected = enrolled_lights()
-                if connected is None or any(row in connected for row in rows):
+                if any(row in connected for row in rows):
                     return
                 with rooms.editing:
                     for row in rows:
@@ -1407,17 +1410,18 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             print(f"light change: layout row of {row} not removed: "
                                   f"{type(error).__name__}", flush=True)
 
-            # Set when the worker takes the change: one that never started (queue full,
-            # not sent) only answers, with no cleanup.
-            started = threading.Event()
-
-            def start():
-                started.set()
-
             if "room" not in data:
+                # True once the worker takes the enrollment: one that never started
+                # (queue full, not sent) only answers, with no cleanup.
+                started = False
+
+                def start():
+                    nonlocal started
+                    started = True
+
                 def removed(status, answer):
                     if route == "/lights/enroll":
-                        if started.is_set() and turned_down(status, answer):
+                        if started and turned_down(status, answer):
                             drop_placed_rows(None)
                         return
                     if not (
@@ -1444,8 +1448,9 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                             print(f"light change: room of {light} not cleared: "
                                   f"{type(error).__name__}", flush=True)
 
-                return self.respond(*changes.submit(route, light, on_start=start,
-                                                    on_end=removed))
+                return self.respond(*changes.submit(
+                    route, light, on_start=start if route == "/lights/enroll" else None,
+                    on_end=removed))
             # Staged by the worker when it takes the change, after the change before it
             # ended (a removal of this light clears its room then); a change refused at
             # once or never sent leaves the rooms untouched.
@@ -1454,6 +1459,7 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             def stage():
                 with rooms.editing:
                     before = rooms.state()
+                    saved = (before["layouts"].get(data["room"]) or {}).get("devices", ())
                     try:
                         # The adapter reads the light's room to decide its area
                         # membership.
@@ -1474,7 +1480,10 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                         rooms.unplace(light, data["room"],
                                       before["index"]["lights"].get(light))
                         return 503, {"error": "room storage unavailable"}
-                    staged.update(before=before, after=after)
+                    # A row of this lamp saved in the room from now on is this
+                    # placement's (see the refused room move below).
+                    staged.update(before=before, after=after,
+                                  had_row=any(row["id"] == light for row in saved))
                 return None
 
             def take_back(before, after):
@@ -1530,8 +1539,20 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
                 except (OSError, ValueError, TypeError) as error:
                     print(f"light change: {light} not moved: {type(error).__name__}",
                           flush=True)
-                    return 503, {"accepted": False, "reason": "unavailable"}
-                return None if moved[0] == 200 else moved
+                    moved = 503, {"accepted": False, "reason": "unavailable"}
+                if moved[0] == 200:
+                    return None
+                # The lamp stays in its room: a row this placement saved in the new room
+                # (none was there when it started) belongs to no lamp there now.
+                if not staged["had_row"]:
+                    with rooms.editing:
+                        try:
+                            if rooms.room_of(light) != data["room"]:
+                                drop_layout_row(light, data["room"])
+                        except (OSError, ValueError, TypeError, KeyError) as error:
+                            print(f"light change: layout row of {light} not removed: "
+                                  f"{type(error).__name__}", flush=True)
+                return moved
 
             return self.respond(*changes.submit(route, light, on_start=stage,
                                                 on_end=enrolled))

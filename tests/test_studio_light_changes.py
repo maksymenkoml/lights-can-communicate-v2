@@ -561,6 +561,7 @@ class StudioLightChangeTests(unittest.TestCase):
         revision = self.request("/api/layout?room=" + room)[1]["revision"]
         gate.set()
         thread.join(5)
+        self.assertFalse(thread.is_alive())
         # The change ends (its room records follow) before the worker takes another.
         self.assertEqual(self.request("/api/lights/remove", {"id": "device-" + "f" * 32})[0],
                          200)
@@ -789,6 +790,24 @@ class StudioLightChangeTests(unittest.TestCase):
                          (409, {"accepted": False, "reason": "layout_full"}))
         self.assertEqual(self.rooms_index().get(NEW), first)
         self.assertIn(NEW, self.room_rows(first))
+        self.assertEqual(self.save_room_layout(first), 200)
+
+    def test_a_refused_fallback_move_takes_back_the_row_the_placement_saved(self):
+        first, second = self.connected_with_row()
+
+        def page_saves_and_sync_starts(devices):
+            # The page saves its row in the new room; Sync starts before the answer.
+            devices.append(dict(DEVICE_ROW))
+            self.box.syncing = True
+
+        answer, _ = self.enroll_while_page_saves(
+            second, (409, {"accepted": False, "reason": "enrolled"}),
+            page_saves_and_sync_starts)
+        self.assertEqual(answer, (409, {"accepted": False, "reason": "sync_active"}))
+        self.assertEqual(self.rooms_index().get(NEW), first)
+        self.assertNotIn(NEW, self.room_rows(second))
+        self.assertIn(NEW, self.room_rows(first))
+        self.assertEqual(self.save_room_layout(second), 200)
         self.assertEqual(self.save_room_layout(first), 200)
 
     def test_a_placement_never_started_does_no_cleanup(self):
