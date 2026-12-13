@@ -475,6 +475,20 @@ device ID (`H6076 1A2B`), else `Govee 1A2B`. `color_temperature_range` is the
 model's white range in mired (`[min, max]`, inside HomeKit's 50-500), which the
 accessory advertises.
 
+A sectioned lamp (the H60B0 floor lamp, `bridge/govee_sections.py`) also
+carries `zones`: `top`, `ring` and `lower`, each with `on`, `brightness` and
+`color_temperature` (mired of 2700-6500 K, or null for a colour), plus `hue`
+and `saturation` for `top` and `ring` (the lower light is white only). A zone
+shows `on` only while the lamp is on. The lamp reports no section state, so the
+core keeps the zones with the other HomeKit state and applies the lamp's rule:
+at most two zones are lit, and lighting a third turns off the one lit longest.
+An intent may name a `zone` with the same fields (`hue`/`saturation` are
+refused for `lower`). It sends section frames (`ptReal`), never `colorwc`: a
+zone On powers an Off lamp first, the last lit zone Off powers the lamp off,
+and a new look applies while the zone is lit and, for `top` and `ring`, no
+scene or Sync owns the lamp. Without a `zone`, a sectioned lamp takes only
+`on`; a whole-lamp On sends every zone again (the top when none is lit).
+
 White range: a Govee lamp turns dark on a white outside its model's range
 (the H60B0 below 2700 K). The range comes from the core's Govee dictionary
 (`govee_catalog.py`), narrowed to the 2000-9000 K the adapter sends at all; an

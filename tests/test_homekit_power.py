@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import govee_sections as sections  # noqa: E402
 from homekit_power import (  # noqa: E402
     HomeKitPower,
     HomeKitRequests,
@@ -392,15 +393,17 @@ class HomeKitWhiteRangeTests(unittest.TestCase):
         return sent, power.state()["lights"][light]["color_temperature"]
 
     def test_home_white_is_clamped_and_read_back_clamped(self):
-        # 500 mired is 2000 K: the H60B0 turns dark below 2700 K (370 mired).
-        self.assertEqual(self.white("H60B0", 500), ([2700], 370))
+        # 500 mired is 2000 K: an unknown model gets the safe 2700 K (370 mired),
+        # the white the H60B0 turns dark below. An H60B0 takes a white per zone
+        # (HomeKitZoneTests), never for the whole lamp.
+        self.assertEqual(self.white("H9999", 500), ([2700], 370))
         self.assertEqual(self.white("H6076", 500), ([2200], 455))
         # 111 mired is 9009 K: an unknown model gets the safe 6500 K (154 mired).
         self.assertEqual(self.white("H9999", 111), ([6500], 154))
         self.assertEqual(self.white(None, 111, light="lamp-new"), ([6500], 154))
         # The migrated lamps without a model are H6076 lamps.
         self.assertEqual(self.white(None, 500), ([2200], 455))
-        self.assertEqual(self.white("H60B0", 250), ([4000], 250))
+        self.assertEqual(self.white("H9999", 250), ([4000], 250))
 
     def test_a_saved_white_outside_the_range_is_moved_into_it(self):
         power = self.power("H60B0", saved={"on": True, "kelvin": 2000})
@@ -480,6 +483,188 @@ class HomeKitWireTests(unittest.TestCase):
                 power.wire_name(payload)
         self.assertEqual(power.wire_name({"device": RIGHT, "name": "x" * GOVEE_LIMIT})[0],
                          "govee-right")
+
+
+class HomeKitZoneTests(unittest.TestCase):
+    """The three sections of an H60B0 (govee-left here) in Apple Home."""
+
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="tmp_homekit_zones_")
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / "homekit-power.json"
+        self.lamps = FakeLamps()
+        self.idle = True
+        self.power = self.make()
+        self.power.tick()
+        self.lamps.sent.clear()
+
+    def make(self):
+        items = targets()
+        items[0]["model"] = "H60B0"
+        return HomeKitPower(items, self.file, self.lamps.send, self.lamps.observe,
+                            idle=lambda side: self.idle, clock=self.lamps.clock,
+                            sleep=self.lamps.sleep)
+
+    def frames(self):
+        """The frames of every ``ptReal`` sent to the H60B0, one list per send."""
+        return [data for side, command, data in self.lamps.sent
+                if side == "govee-left" and command == "ptReal"]
+
+    def zone(self, **payload):
+        return self.power.set({"light": "govee-left", **payload})
+
+    def test_state_without_zones_loads_defaults(self):
+        self.file.write_text(json.dumps({"version": 2, "lights": {"govee-left": {"on": True}}}))
+        zones = self.make().state()["lights"]["govee-left"]["zones"]
+        self.assertEqual(list(zones), list(sections.ZONES))
+        # Top and ring lit in a warm white (2700 K is 370 mired); the lamp's
+        # intent is still unknown, so no zone shows as on yet.
+        self.assertEqual(zones["top"], {"on": True, "brightness": 100,
+                                        "color_temperature": 370, "hue": None,
+                                        "saturation": None})
+        self.assertEqual(zones["lower"], {"on": False, "brightness": 100,
+                                          "color_temperature": 370})
+        self.assertEqual(self.make().lit_colour_zones("govee-left"), sections.default_zones())
+        self.assertIsNone(self.power.lit_colour_zones("govee-right"))
+
+    def test_wire_state_has_zones_only_for_sectioned(self):
+        lights = self.power.wire_state()["lights"]
+        self.assertEqual(set(lights[LEFT]["zones"]), set(sections.ZONES))
+        self.assertTrue(lights[LEFT]["zones"]["ring"]["on"])
+        self.assertNotIn("zones", lights[RIGHT])
+        # A lamp that is off shows every zone off.
+        self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
+        zones = self.power.wire_state()["lights"][LEFT]["zones"]
+        self.assertEqual([zones[name]["on"] for name in sections.ZONES], [False] * 3)
+        self.assertEqual(self.power.wire_intent({"device": LEFT, "zone": "ring", "on": True}),
+                         {"zone": "ring", "on": True, "light": "govee-left"})
+
+    def test_zone_colour_sends_section_frames_not_colorwc(self):
+        self.assertTrue(self.zone(zone="ring", hue=120, saturation=100))
+        self.assertTrue(self.zone(zone="ring", brightness=40))
+        self.assertEqual(self.frames(), [
+            sections.command([sections.switch("ring", True),
+                              sections.colour("ring", (0, 255, 0)),
+                              sections.brightness("ring", 100)]),
+            sections.command([sections.switch("ring", True),
+                              sections.colour("ring", (0, 255, 0)),
+                              sections.brightness("ring", 40)])])
+        self.assertNotIn("colorwc", [command for _, command, _ in self.lamps.sent])
+        self.assertNotIn("brightness", [command for _, command, _ in self.lamps.sent])
+        ring = self.power.state()["lights"]["govee-left"]["zones"]["ring"]
+        self.assertEqual((ring["hue"], ring["saturation"], ring["color_temperature"],
+                          ring["brightness"]), (120, 100, None, 40))
+        # A white clears the colour; the lamp's white range holds it.
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="ring", color_temperature=500))
+        self.assertEqual(self.frames(), [sections.command([
+            sections.switch("ring", True), sections.white("ring", 2700),
+            sections.brightness("ring", 40)])])
+        ring = self.power.state()["lights"]["govee-left"]["zones"]["ring"]
+        self.assertEqual((ring["hue"], ring["color_temperature"]), (None, 370))
+
+    def test_third_zone_turns_off_the_oldest(self):
+        self.assertTrue(self.zone(zone="lower", on=True))
+        zones = self.power.state()["lights"]["govee-left"]["zones"]
+        self.assertEqual([zones[name]["on"] for name in sections.ZONES], [False, True, True])
+        self.assertEqual(self.frames(), [sections.command([
+            sections.switch("top", False), sections.switch("lower", True),
+            sections.white("lower", 2700), sections.brightness("lower", 100)])])
+        self.assertEqual(self.power.lit_colour_zones("govee-left")["order"], ["ring", "lower"])
+        self.assertEqual([command for _, command, _ in self.lamps.sent], ["ptReal"])
+
+    def test_last_zone_off_powers_lamp_off(self):
+        self.assertTrue(self.zone(zone="top", on=False))
+        self.assertEqual(self.frames(), [sections.command([sections.switch("top", False)])])
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="ring", brightness=0))
+        self.assertEqual(self.lamps.sent, [("govee-left", "turn", {"value": 0})])
+        self.assertFalse(self.power.allowed("govee-left"))
+        zones = self.power.lit_colour_zones("govee-left")
+        self.assertEqual(([zones[name]["on"] for name in sections.ZONES], zones["order"]),
+                         ([False] * 3, []))
+        # A whole-lamp On with no lit zone brings the top, Home's main light, back.
+        self.lamps.sent.clear()
+        self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
+        zones = self.power.lit_colour_zones("govee-left")
+        self.assertEqual(zones["order"], ["top"])
+        self.assertEqual(self.frames(), [sections.command(sections.section_set(zones))])
+        self.assertTrue(self.power.state()["lights"]["govee-left"]["zones"]["top"]["on"])
+
+    def test_zone_on_powers_lamp_and_resends_sections(self):
+        self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="lower", on=True))
+        zones = self.power.lit_colour_zones("govee-left")
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
+            ("govee-left", "ptReal", sections.command(sections.section_set(zones)))])
+        self.assertEqual(zones["order"], ["ring", "lower"])
+        self.assertTrue(self.power.state()["lights"]["govee-left"]["zones"]["lower"]["on"])
+        # A whole-lamp On (Hue app, Light Studio) brings the sections in step too,
+        # and sends no whole-lamp brightness.
+        self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
+        self.lamps.sent.clear()
+        self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
+            ("govee-left", "ptReal", sections.command(sections.section_set(zones)))])
+
+    def test_lower_refuses_colour(self):
+        for payload in ({"zone": "lower", "hue": 10}, {"zone": "lower", "saturation": 10},
+                        {"zone": "lower", "on": True, "hue": 0, "saturation": 100}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self.zone(**payload)
+        self.assertEqual(self.lamps.sent, [])
+        self.assertTrue(self.zone(zone="lower", color_temperature=154))
+        self.assertEqual(self.power.lit_colour_zones("govee-left")["lower"]["kelvin"], 6494)
+
+    def test_sectioned_lamp_refuses_colour_without_zone(self):
+        for payload in ({"light": "govee-left", "hue": 10, "saturation": 10},
+                        {"light": "govee-left", "brightness": 40},
+                        {"light": "govee-left", "brightness": 0},
+                        {"light": "govee-left", "on": True, "color_temperature": 250},
+                        {"light": "govee-left", "zone": "ring"},
+                        {"light": "govee-left", "zone": "side", "on": True},
+                        {"light": "govee-left", "zone": ["ring"], "on": True},
+                        {"light": "govee-left", "zone": "ring", "brightness": 101},
+                        {"light": "govee-right", "zone": "top", "on": True}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self.power.set(payload)
+        self.assertEqual(self.lamps.sent, [])
+
+    def test_zone_colour_waits_while_not_idle(self):
+        self.idle = False
+        self.assertTrue(self.zone(zone="top", hue=0, saturation=100))
+        self.assertEqual(self.frames(), [])
+        self.assertEqual(self.power.state()["lights"]["govee-left"]["zones"]["top"]["hue"], 0)
+        # The lower light takes no Sync colour, so its white applies at once.
+        self.assertTrue(self.zone(zone="lower", on=True))
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="lower", brightness=30))
+        self.assertEqual(self.frames(), [sections.command([
+            sections.switch("lower", True), sections.white("lower", 2700),
+            sections.brightness("lower", 30)])])
+
+    def test_undelivered_zone_frames_restore_the_zone(self):
+        self.lamps.undelivered.add("ptReal")
+        self.assertFalse(self.zone(zone="lower", on=True))
+        self.assertFalse(self.zone(zone="ring", brightness=20))
+        zones = self.power.lit_colour_zones("govee-left")
+        self.assertEqual(zones, sections.default_zones())
+        self.assertEqual(self.make().lit_colour_zones("govee-left"), zones)
+
+    def test_zones_survive_restart(self):
+        self.assertTrue(self.zone(zone="ring", hue=200, saturation=50))
+        self.assertTrue(self.zone(zone="lower", on=True))
+        restarted = self.make()
+        zones = restarted.lit_colour_zones("govee-left")
+        self.assertEqual(zones["order"], ["ring", "lower"])
+        self.assertEqual((zones["ring"]["hue"], zones["ring"]["kelvin"], zones["top"]["on"]),
+                         (200, None, False))
+        # A copy: changing it changes nothing in the authority.
+        zones["ring"]["on"] = False
+        self.assertTrue(restarted.lit_colour_zones("govee-left")["ring"]["on"])
 
 
 class PowerKeyTests(unittest.TestCase):
