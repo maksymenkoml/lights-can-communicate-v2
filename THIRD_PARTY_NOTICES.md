@@ -3,7 +3,7 @@
 This repository includes data derived from the projects below. The data is
 committed as plain Python literals in `lights_can_communicate_v2_core/`; nothing
 is downloaded at run time. Sources were retrieved on 2026-12-09 at the commits
-named below.
+named below (except govee-lan-bridge, which is cited for a frame layout).
 
 ## govee2mqtt (MIT License)
 
@@ -60,3 +60,14 @@ included.
 
 The archetype names were copied into a table; the library's code is not
 included.
+
+## govee-lan-bridge (MIT License)
+
+- Project: https://github.com/SamWiIIiams/govee-lan-bridge, by SamWiIIiams.
+- Used for: the layout of the `ptReal` section frames of the Govee H60B0 floor lamp
+  (switch, colour, white and brightness of one section) and the approximation of
+  the RGB of a white from its kelvin, in `bridge/govee_sections.py`. The frames
+  were checked on a real lamp on 2026-12-12.
+- License text: https://github.com/SamWiIIiams/govee-lan-bridge/blob/main/LICENSE
+
+The frame layout was reimplemented; the project's code is not included.

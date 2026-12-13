@@ -34,6 +34,9 @@ MODELS = {
                      "first_cm": 6, "span_cm": 128},
     },
 }
+# Models whose light is made of sections that switch and change alone (see
+# govee_sections). Apple Home shows one light per section.
+SECTION_MODELS = frozenset({"H60B0"})
 TIERS = (None, "basic")
 BASIC = {"tier": "basic", "segments": 0}
 # The two lamps migrated from the live targets file carry no model; the adapter
@@ -49,6 +52,12 @@ def capabilities(model, tier=None):
         raise ValueError("Unknown Govee tier")
     entry = MODELS.get(model) if tier is None and type(model) is str else None
     return copy.deepcopy(entry if entry is not None else BASIC)
+
+
+def sectioned(device):
+    """True for a device of a sectioned model (``sku`` or ``model``, any case)."""
+    model = device.get("sku") or device.get("model")
+    return type(model) is str and model.upper() in SECTION_MODELS
 
 
 def target_capabilities(target):
