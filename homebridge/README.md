@@ -69,6 +69,19 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   default 140-500. On the same bridge identity,
   HAP-NodeJS therefore resolves the same AID and IIDs, and Apple Home keeps
   rooms, scenes and automations.
+- A sectioned lamp (the H60B0 floor lamp: the core lists `zones` for it) has
+  three lights. The Lightbulb above, which keeps the lamp's name, name sync,
+  adaptive lighting and white range, drives the zone `top`: its writes carry
+  `"zone": "top"` and it shows `zones.top`. Two more Lightbulb services follow
+  it, subtype `ring` (On, Brightness, Hue, Saturation, ColorTemperature) and
+  subtype `lower` (On, Brightness, ColorTemperature), named "Ring" and "Lower"
+  and advertising 154-370 mired (6500-2700 K). Their writes carry
+  `"zone": "ring"` or `"zone": "lower"`; hue and saturation are batched per
+  light. Home may rename them; those names stay in Home and are not sent to the
+  core. Every other lamp keeps the single Lightbulb. A restored accessory gets
+  the two services when the core lists zones for it; services that an
+  accessory without zones already has are left alone. The IIDs of the existing
+  services never change; the new services take new ones.
 - The plugin never talks to a lamp. Every HomeKit write is sent to the core
   (`POST /homekit` with the lamp's Govee device ID); the core resolves the
   device ID through its light registry, executes power itself, keeps the
@@ -83,7 +96,7 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
 - The plugin polls `GET /homekit` every second and shows the core's intent.
   Changes made outside HomeKit (for example in the Govee app) are adopted by
   the core after a short settling time. After five seconds without the core,
-  the lamps show "No Response".
+  the lamps (every light of a sectioned lamp) show "No Response".
 
 ## Lamp names
 

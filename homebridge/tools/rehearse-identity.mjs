@@ -33,7 +33,9 @@ class Accessory {
     this.context = {};
   }
 
+  get services() { return this._associatedHAPAccessory.services; }
   getService(type) { return this._associatedHAPAccessory.getService(type); }
+  getServiceById(type, id) { return this._associatedHAPAccessory.getServiceById(type, id); }
   addService(...args) { return this._associatedHAPAccessory.addService(...args); }
   configureController(controller) { this._associatedHAPAccessory.configureController(controller); }
 }

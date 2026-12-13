@@ -2,7 +2,10 @@
  * One desk lamp. The service layout mirrors the accessory that the Govee
  * plugin published (AccessoryInformation plus one Lightbulb without subtype,
  * with adaptive lighting), so HAP-NodeJS resolves the same AID and IIDs from
- * the bridge identifier cache and Apple Home keeps its rooms and scenes.
+ * the bridge identifier cache and Apple Home keeps its rooms and scenes. Only a
+ * sectioned lamp (the core lists `zones` for it, the H60B0 floor lamp) gets two
+ * more Lightbulb services after the primary, subtypes `ring` and `lower`; every
+ * other lamp keeps exactly the layout above.
  */
 export const BATCH_MS = 30;
 export const NAME_MAX = 64; // HAP limit of the Name characteristic
@@ -10,6 +13,13 @@ export const NAME_MAX = 64; // HAP limit of the Name characteristic
 // keeps when the core names no range for its model.
 export const MIRED_LIMITS = [50, 500];
 export const DEFAULT_MIRED = [140, 500];
+// The white of a zone of a sectioned lamp: 6500 K down to 2700 K.
+export const ZONE_MIRED = [154, 370];
+/** The extra Lightbulb services of a sectioned lamp; the primary one drives zone `top`. */
+export const ZONE_SERVICES = [
+  { zone: 'ring', name: 'Ring', color: true },
+  { zone: 'lower', name: 'Lower', color: false },
+];
 
 /** The core's `[min, max]` mired of a lamp's white, or null when it is unusable. */
 export function miredRange(value) {
@@ -24,18 +34,20 @@ export function miredRange(value) {
  * shows a change that no lamp received. A Lamp replaces these handlers.
  */
 export function markUnavailable(hap, accessory) {
-  const service = accessory.getService(hap.Service.Lightbulb);
-  if (!service) return;
   const { Characteristic } = hap;
   const failure = () => {
     throw new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
   };
-  for (const type of [Characteristic.On, Characteristic.Brightness, Characteristic.Hue,
-    Characteristic.Saturation, Characteristic.ColorTemperature]) {
-    if (service.testCharacteristic(type)) service.getCharacteristic(type).onSet(failure);
+  // Every Lightbulb, the zone services of a sectioned lamp included.
+  for (const service of accessory.services ?? []) {
+    if (service.UUID !== hap.Service.Lightbulb.UUID) continue;
+    for (const type of [Characteristic.On, Characteristic.Brightness, Characteristic.Hue,
+      Characteristic.Saturation, Characteristic.ColorTemperature]) {
+      if (service.testCharacteristic(type)) service.getCharacteristic(type).onSet(failure);
+    }
+    service.updateCharacteristic(Characteristic.On,
+      new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE));
   }
-  service.updateCharacteristic(Characteristic.On,
-    new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE));
 }
 
 export class Lamp {
@@ -45,8 +57,9 @@ export class Lamp {
     this.deviceId = lamp.deviceId;
     this.client = client;
     this.log = log;
-    this.pending = null;
-    this.values = {};
+    // A sectioned lamp keeps its look per zone: the primary service drives `top`.
+    this.zoned = lamp.zoned === true;
+    this.added = false;
     const { Service, Characteristic } = this.hap;
     // Accessories cached by an older plugin still carry the side they were bound to.
     delete accessory.context.role;
@@ -64,7 +77,12 @@ export class Lamp {
       info.setCharacteristic(Characteristic.ConfiguredName, lamp.name);
     }
 
-    this.service = accessory.getService(Service.Lightbulb) || accessory.addService(Service.Lightbulb);
+    // The primary Lightbulb is the one without subtype (a zone service never is).
+    this.service = accessory.services.find(
+      service => service.UUID === Service.Lightbulb.UUID && !service.subtype)
+      || accessory.addService(Service.Lightbulb);
+    this.primary = { zone: this.zoned ? 'top' : null, service: this.service, values: {}, pending: null };
+    this.bulbs = [this.primary];
     // The Lightbulb ConfiguredName is what Apple Home writes when the owner
     // renames the lamp. It is the one identifier beyond the Govee plugin's. A new one
     // takes the name Home already shows (the AccessoryInformation ConfiguredName), so a
@@ -80,21 +98,72 @@ export class Lamp {
       const configured = service.getCharacteristic(Characteristic.ConfiguredName);
       configured.onSet(name => this.setName(name));
     }
-    const characteristic = (type) => this.service.getCharacteristic(type);
-    characteristic(Characteristic.On).onSet(value => this.send({ on: value === true }));
-    characteristic(Characteristic.Brightness)
-      .onSet(value => this.send({ brightness: Math.round(value) }));
-    characteristic(Characteristic.Hue).onSet(value => this.send({ hue: value }, true));
-    characteristic(Characteristic.Saturation).onSet(value => this.send({ saturation: value }, true));
-    characteristic(Characteristic.ColorTemperature)
-      .onSet(value => this.send({ color_temperature: Math.round(value) }));
+    this.wire(this.primary, true);
     // The lamp turns dark outside its model's white range, so Home and adaptive
     // lighting must not offer more: the controller clamps its values to these props.
     this.advertise(lamp.colorTemperatureRange);
 
+    if (this.zoned) {
+      for (const spec of ZONE_SERVICES) this.bulbs.push(this.addZone(spec));
+    }
+
     accessory.configureController(new this.hap.AdaptiveLightingController(this.service, {
       controllerMode: this.hap.AdaptiveLightingControllerMode.AUTOMATIC,
     }));
+  }
+
+  /** Send a bulb's HomeKit writes to the core; `color` bulbs also take hue and saturation. */
+  wire(bulb, color) {
+    const { Characteristic } = this.hap;
+    const characteristic = (type) => bulb.service.getCharacteristic(type);
+    characteristic(Characteristic.On).onSet(value => this.send(bulb, { on: value === true }));
+    characteristic(Characteristic.Brightness)
+      .onSet(value => this.send(bulb, { brightness: Math.round(value) }));
+    if (color) {
+      characteristic(Characteristic.Hue).onSet(value => this.send(bulb, { hue: value }, true));
+      characteristic(Characteristic.Saturation)
+        .onSet(value => this.send(bulb, { saturation: value }, true));
+    }
+    characteristic(Characteristic.ColorTemperature)
+      .onSet(value => this.send(bulb, { color_temperature: Math.round(value) }));
+  }
+
+  /**
+   * The ring or lower light of a sectioned lamp: a Lightbulb with its own subtype.
+   * Home may rename it; that name stays in Home (it is not a lamp name).
+   */
+  addZone({ zone, name, color }) {
+    const { Service, Characteristic } = this.hap;
+    let service = this.accessory.getServiceById(Service.Lightbulb, zone);
+    if (!service) {
+      service = this.accessory.addService(Service.Lightbulb, name, zone);
+      this.added = true;
+    }
+    if (!service.testCharacteristic(Characteristic.ConfiguredName)) {
+      service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+      service.setCharacteristic(Characteristic.ConfiguredName, name);
+    }
+    service.getCharacteristic(Characteristic.ConfiguredName)
+      .onSet(value => this.renameZone(service, value));
+    const bulb = { zone, service, values: {}, pending: null };
+    this.wire(bulb, color);
+    const [minValue, maxValue] = ZONE_MIRED;
+    const white = service.getCharacteristic(Characteristic.ColorTemperature);
+    if (white.props.minValue !== minValue || white.props.maxValue !== maxValue) {
+      white.setProps({ minValue, maxValue });
+    }
+    return bulb;
+  }
+
+  /** A zone name written in Home is kept as written, trimmed; the core never sees it. */
+  renameZone(service, name) {
+    const value = typeof name === 'string' ? name.trim() : '';
+    if (!value || value.length > NAME_MAX) {
+      throw new this.hap.HapStatusError(this.hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
+    }
+    if (name !== value) {
+      setImmediate(() => service.updateCharacteristic(this.hap.Characteristic.ConfiguredName, value));
+    }
   }
 
   /** Advertise the lamp's white range; without a usable one, the HAP default. */
@@ -107,27 +176,31 @@ export class Lamp {
     characteristic.setProps({ minValue, maxValue });
   }
 
-  /** Hue and saturation arrive as separate writes; send them as one color. */
-  send(fields, color = false) {
-    if (!color) return this.forward(fields);
-    if (!this.pending) {
+  /** Hue and saturation arrive as separate writes; send them as one color, per bulb. */
+  send(bulb, fields, color = false) {
+    if (!color) return this.forward(bulb, fields);
+    if (!bulb.pending) {
       const pending = { fields: {} };
       pending.promise = new Promise(resolve => setTimeout(resolve, BATCH_MS)).then(() => {
-        this.pending = null;
+        bulb.pending = null;
         const merged = {
-          hue: this.values.hue ?? 0, saturation: this.values.saturation ?? 0, ...pending.fields,
+          hue: bulb.values.hue ?? 0, saturation: bulb.values.saturation ?? 0, ...pending.fields,
         };
-        return this.forward(merged);
+        return this.forward(bulb, merged);
       });
-      this.pending = pending;
+      bulb.pending = pending;
     }
-    Object.assign(this.pending.fields, fields);
-    return this.pending.promise;
+    Object.assign(bulb.pending.fields, fields);
+    return bulb.pending.promise;
   }
 
-  async forward(fields) {
+  async forward(bulb, fields) {
+    // A sectioned lamp refuses whole-lamp brightness and color: name the zone.
+    const intent = bulb.zone
+      ? { device: this.deviceId, zone: bulb.zone, ...fields }
+      : { device: this.deviceId, ...fields };
     try {
-      const lights = await this.client.set({ device: this.deviceId, ...fields });
+      const lights = await this.client.set(intent);
       this.update(lights?.[this.deviceId]);
     } catch (error) {
       this.log.warn(`${this.accessory.displayName}: ${error.message}`);
@@ -197,22 +270,34 @@ export class Lamp {
   /** Apply the core's state; unknown values keep the last known HomeKit value. */
   update(state) {
     if (!state || typeof state !== 'object') return;
-    const { Characteristic } = this.hap;
     if (state.name !== undefined) this.rename(state.name);
     if (state.color_temperature_range !== undefined) {
       this.advertise(state.color_temperature_range);
     }
+    const zones = this.zoned && state.zones && typeof state.zones === 'object' ? state.zones : null;
+    for (const bulb of this.bulbs) {
+      // A sectioned lamp's whole-lamp fields no longer change: each service reads its zone.
+      const source = bulb.zone ? zones?.[bulb.zone] : state;
+      if (source && typeof source === 'object') this.show(bulb, source);
+    }
+  }
+
+  show(bulb, state) {
+    const { Characteristic } = this.hap;
     const apply = (type, key, value) => {
-      if (value === null || value === undefined || this.values[key] === value) return;
-      this.values[key] = value;
-      this.service.updateCharacteristic(type, value);
+      if (value === null || value === undefined || bulb.values[key] === value) return;
+      bulb.values[key] = value;
+      bulb.service.updateCharacteristic(type, value);
     };
     if (typeof state.on === 'boolean') apply(Characteristic.On, 'on', state.on);
     if (Number.isInteger(state.brightness)) {
       apply(Characteristic.Brightness, 'brightness', state.brightness);
     }
-    if (typeof state.hue === 'number') apply(Characteristic.Hue, 'hue', state.hue);
-    if (typeof state.saturation === 'number') {
+    if (typeof state.hue === 'number' && bulb.service.testCharacteristic(Characteristic.Hue)) {
+      apply(Characteristic.Hue, 'hue', state.hue);
+    }
+    if (typeof state.saturation === 'number'
+      && bulb.service.testCharacteristic(Characteristic.Saturation)) {
       apply(Characteristic.Saturation, 'saturation', state.saturation);
     }
     if (Number.isInteger(state.color_temperature)) {
@@ -221,10 +306,12 @@ export class Lamp {
   }
 
   unavailable() {
-    this.values = {};
-    this.service.updateCharacteristic(
-      this.hap.Characteristic.On,
-      new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE),
-    );
+    for (const bulb of this.bulbs) {
+      bulb.values = {};
+      bulb.service.updateCharacteristic(
+        this.hap.Characteristic.On,
+        new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE),
+      );
+    }
   }
 }
