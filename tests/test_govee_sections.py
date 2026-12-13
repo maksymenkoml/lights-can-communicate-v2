@@ -224,5 +224,25 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(sectioned({}))
 
 
+class PacerTests(unittest.TestCase):
+    def test_slots_are_spaced_per_lamp(self):
+        pacer = sections.Pacer()
+        self.assertEqual(sections.GAP, 0.15)
+        self.assertTrue(pacer.try_claim("a", 10.0))
+        self.assertFalse(pacer.try_claim("a", 10.1))
+        self.assertTrue(pacer.try_claim("b", 10.1))
+        self.assertTrue(pacer.try_claim("a", 10.15))
+        # A booked slot waits for the free one and holds the next one back.
+        self.assertAlmostEqual(pacer.reserve("a", 10.2), 0.1)
+        self.assertFalse(pacer.try_claim("a", 10.4))
+        self.assertTrue(pacer.try_claim("a", 10.45))
+        self.assertEqual(pacer.reserve("c", 0.0), 0)
+
+    def test_a_long_queue_waits_at_most_the_limit(self):
+        pacer = sections.Pacer(gap=0.15, wait_limit=0.2)
+        waits = [pacer.reserve("a", 0.0) for _ in range(4)]
+        self.assertEqual([round(wait, 2) for wait in waits], [0, 0.15, 0.2, 0.2])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ packet: the data, zero padding and a XOR checksum. The lower light is white only
 import base64
 import colorsys
 import math
+import threading
 from functools import reduce
 from operator import xor
 
@@ -21,6 +22,13 @@ SECTION = {"top": 1, "ring": 2, "lower": 3}
 COLOUR_ZONES = ("top", "ring")
 KELVIN = (2700, 6500)
 MAX_LIT = 2
+
+# The lamp can drop a datagram that arrives within about 0.15 s of the previous
+# one (govee-lan-bridge spaces its datagrams this far apart), and nothing resends
+# a dropped section frame, so every datagram to the lamp waits for its slot.
+GAP = 0.15
+# The longest a sender waits for its slot; a longer queue is sent at this bound.
+WAIT_LIMIT = 1.0
 
 _HEADER = (0x33, 0x05, 0x2C)
 _COLOUR, _BRIGHTNESS = 0x01, 0x02
@@ -244,3 +252,32 @@ def paint(zones, rgb, kelvin, percent):
             frames.append(white(name, kelvin) if kelvin else colour(name, rgb))
             frames.append(brightness(name, percent))
     return frames
+
+
+class Pacer:
+    """Spaces the datagrams to each sectioned lamp at least ``gap`` seconds apart.
+
+    One pacer is shared by every writer to the lamp: the HomeKit authority books
+    a slot and waits for it, while the render loop only takes a slot that is free
+    now and otherwise leaves the lamp to a later tick, so it never waits.
+    """
+
+    def __init__(self, gap=GAP, wait_limit=WAIT_LIMIT):
+        self.gap, self.wait_limit = gap, wait_limit
+        self.lock = threading.Lock()
+        self.free = {}
+
+    def try_claim(self, key, now):
+        """Take the slot at ``now`` when it is free; False leaves it untouched."""
+        with self.lock:
+            if now + 1e-9 < self.free.get(key, float("-inf")):
+                return False
+            self.free[key] = now + self.gap
+            return True
+
+    def reserve(self, key, now):
+        """Book the next free slot and return the seconds to wait for it."""
+        with self.lock:
+            wait = max(0.0, min(self.free.get(key, float("-inf")) - now, self.wait_limit))
+            self.free[key] = now + wait + self.gap
+            return wait

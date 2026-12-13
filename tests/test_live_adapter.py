@@ -281,6 +281,41 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(len(self.sectioned_sent()), 1)
         self.assertNotIn(LEFT, controller.unconfirmed)
 
+    def test_sectioned_sends_wait_for_a_free_slot_without_blocking(self):
+        zones = sections.default_zones()
+        pacer = sections.Pacer()
+        controller = adapter.GoveeController(
+            targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0,
+            sections=lambda light: copy.deepcopy(zones) if light == "govee-left" else None,
+            pacer=pacer)
+        controller.update_statuses(self.controller.statuses)
+        # HomeKit has just sent the lamp a datagram.
+        self.assertEqual(pacer.reserve("govee-left", self.now), 0)
+        state = {"on": True, "bri": 254, "colormode": "rgb", "rgb": [10, 20, 30]}
+        controller.submit(command(state=state, transitiontime=0))
+        controller.submit(command(light="govee-right", transitiontime=0))
+        controller.render()
+        # The H60B0 waits for a later tick; the other lamp is not held up.
+        self.assertEqual(self.sectioned_sent(), [])
+        self.assertEqual([name for device, name, _ in self.sent if device == RIGHT],
+                         ["colorwc", "brightness"])
+        # Sync at the 20 Hz tick: each changing frame waits for the lamp's slot,
+        # and the newest frames go out once it is free.
+        times = []
+        for step in range(1, 13):
+            self.now = round(step * 0.05, 2)
+            controller.update_statuses({LEFT: ({"onOff": 1}, self.now)})
+            controller.submit(command(sequence=step + 1, state={**state, "bri": 100 + step},
+                                      transitiontime=0))
+            before = len(self.sectioned_sent())
+            controller.render()
+            if len(self.sectioned_sent()) > before:
+                times.append(self.now)
+        self.assertEqual(times, [0.15, 0.3, 0.45, 0.6])
+        target = controller.target("govee-left")
+        self.assertEqual(self.sectioned_sent()[-1], sections.command(sections.paint(
+            zones, target["rgb"], None, target["brightness"])))
+
     def test_lamp_without_sections_still_gets_colorwc(self):
         controller = self.sectioned(sections.default_zones())
         controller.submit(command(light="govee-right", transitiontime=0))

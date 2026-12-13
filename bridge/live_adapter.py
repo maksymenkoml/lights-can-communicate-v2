@@ -247,6 +247,7 @@ class GoveeController:
         power_owner=None,
         configuration="sync",
         sections=lambda light: None,
+        pacer=None,
     ):
         if configuration not in ("sync", "scene"):
             raise ValueError("Unknown output configuration")
@@ -258,6 +259,9 @@ class GoveeController:
         # (light) -> the zones of a sectioned lamp, else None: such a lamp takes
         # section frames for its lit top and ring instead of colorwc.
         self.sections = sections
+        # Spaces the datagrams to a sectioned lamp (govee_sections.Pacer), shared
+        # with the HomeKit authority; None leaves every lamp to its own rate.
+        self.pacer = pacer
         self.observer_epoch = secrets.token_hex(8)
         self.power_revisions = {}
         self.targets = copy.deepcopy(targets)
@@ -744,6 +748,12 @@ class GoveeController:
                     and rate is not None
                     and now + 1e-9 < self.next_send.get(light, float("-inf"))
                 ):
+                    continue
+                if (sectioned and updates and self.pacer is not None
+                        and not self.pacer.try_claim(light, now)):
+                    # The lamp can drop a datagram that follows the previous one
+                    # too closely. Another tick sends the newest frames once the
+                    # slot is free; this loop never waits for one lamp.
                     continue
                 complete = True
                 delivered = False
@@ -1347,12 +1357,14 @@ def main(argv=None, service_info=None):
         raise ValueError("HomeKit power requires a power owner credential")
     # Only the HomeKit authority keeps zones; any other setup keeps colorwc.
     sections = homekit.lit_colour_zones if homekit is not None else (lambda light: None)
+    # One pacer per sectioned lamp for every writer: HomeKit, scenes and Sync.
+    pacer = homekit.pacer if homekit is not None else None
     controller = GoveeController(config["targets"],
                                  sender=preview.wrap_govee(sender, "scene-output"),
                                  layout_store=layout_store,
                                  power_owner=power_owner,
                                  configuration="scene",
-                                 sections=sections)
+                                 sections=sections, pacer=pacer)
     hue_proxies = {}
     hue_config = None
     link = None
@@ -1388,7 +1400,7 @@ def main(argv=None, service_info=None):
                             sender=preview.wrap_govee(sender, "sync-output"),
                             layout_store=layout_store,
                             power_owner=power_owner,
-                            sections=sections),
+                            sections=sections, pacer=pacer),
             HueEntertainmentRelay(
                 stream_config, layout_store=layout_store, preview=preview, profile=native_profile,
                 location_cache_file=state_dir / "native-location-cache.json", link=link)
