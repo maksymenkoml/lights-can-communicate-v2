@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import govee_sections as sections  # noqa: E402
 from desk_layout import LayoutStore, validate_layout  # noqa: E402
 from govee_calibration import GoveeCalibration, curve  # noqa: E402
 from govee_segments import razer_colors, razer_data, razer_mode, segment_data  # noqa: E402
@@ -134,6 +135,39 @@ class GoveeCalibrationTests(unittest.TestCase):
         self.store.lights["govee-right"] = {"warmth": 83, "tint": 0, "lowLight": 0}
         self.send(PLAIN, "razer", razer_data([[255, 235, 207]]))
         self.assertEqual(razer_colors(self.sent[-1][2]), [[255, 200, 104]])
+
+    def test_section_colour_and_brightness_frames_are_calibrated(self):
+        # The H60B0 takes scenes and Sync as section frames: the top and ring
+        # colour takes the gains and every section brightness the curve, the
+        # same as colorwc and brightness on this lamp.
+        frames = [sections.switch("top", True),
+                  sections.colour("top", (255, 235, 207)),
+                  sections.brightness("top", 35),
+                  sections.colour("ring", (255, 235, 207)),
+                  sections.brightness("ring", 10),
+                  sections.white("ring", 4000),
+                  sections.white("lower", 4000),
+                  sections.brightness("lower", 100)]
+        self.send(CALIBRATED, "ptReal", sections.command(frames))
+        self.assertEqual(self.sent[-1][2], sections.command([
+            sections.switch("top", True),
+            sections.colour("top", (249, 255, 202)),
+            sections.brightness("top", 60),
+            sections.colour("ring", (249, 255, 202)),
+            sections.brightness("ring", 33),
+            sections.white("ring", 4000),
+            sections.white("lower", 4000),
+            sections.brightness("lower", 100)]))
+        # A lamp with only a brightness curve still calibrates the brightness.
+        self.store.lights["govee-left"] = {"warmth": 0, "tint": 0, "lowLight": 74}
+        self.send(CALIBRATED, "ptReal", sections.command(frames))
+        self.assertEqual(self.sent[-1][2], sections.command([
+            frames[0], frames[1], sections.brightness("top", 60), frames[3],
+            sections.brightness("ring", 33), *frames[5:]]))
+        # Without calibration the message is the same object.
+        data = sections.command(frames)
+        self.send(PLAIN, "ptReal", data)
+        self.assertIs(self.sent[-1][2], data)
 
 
 class LayoutCalibrationTests(unittest.TestCase):
