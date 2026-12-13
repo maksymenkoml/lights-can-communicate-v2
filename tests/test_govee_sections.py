@@ -185,6 +185,13 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(loaded["order"], ["top", "ring"])
         self.assertFalse(loaded["lower"]["on"])
 
+    def test_load_zones_ignores_unhashable_order_entries(self):
+        saved = sections.default_zones()
+        saved["order"] = [["x"], {}, 3, "ring"]
+        loaded = sections.load_zones(saved)
+        self.assertEqual(loaded["order"], ["top", "ring"])
+        self.assertEqual(sections.lit(loaded), ["top", "ring"])
+
     def test_load_zones_keeps_a_valid_state_and_drops_unlit_order_entries(self):
         saved = sections.default_zones()
         sections.turn_on(saved, "lower")

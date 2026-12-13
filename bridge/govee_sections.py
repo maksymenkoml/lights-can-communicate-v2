@@ -167,7 +167,7 @@ def load_zones(value):
     saved_order = value.get("order") if isinstance(value.get("order"), list) else []
     order = []
     for name in saved_order:
-        if name in zones and zones[name]["on"] and name not in order:
+        if isinstance(name, str) and name in ZONES and zones[name]["on"] and name not in order:
             order.append(name)
     order = [name for name in ZONES if zones[name]["on"] and name not in order] + order
     for name in order[:-MAX_LIT]:
