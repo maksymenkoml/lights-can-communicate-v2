@@ -612,7 +612,13 @@ class GoveeController:
                 old = self.last_sent.get(light, {})
                 retake = False
                 checked = light in self.new_commands and seen >= self.new_commands[light]
-                if (not self.streaming and old and checked and "segments" not in target):
+                zones = None if "segments" in target else self.sections(light)
+                # A sectioned lamp's status does not report its sections (the
+                # brightness stays the lamp's master value, the colour the last
+                # painted section), so no status can confirm or retake its target.
+                sectioned = zones is not None
+                if (not self.streaming and old and checked and "segments" not in target
+                        and not sectioned):
                     # A newer explicit command: the lamp may have left the target
                     # (a Govee app scene) since it was last sent, so check it against
                     # a status that arrived after the command. A cached status that
@@ -626,7 +632,7 @@ class GoveeController:
                 if stream:
                     refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
                 else:
-                    pending = self.unconfirmed.get(light)
+                    pending = None if sectioned else self.unconfirmed.get(light)
                     if (pending is not None and seen > pending["sent"]
                             and shows_target(status, pending["target"])):
                         # The lamp shows the target: later changes are not ours to undo.
@@ -652,16 +658,22 @@ class GoveeController:
                         ("ptReal", segment_data(target["segments"])),
                         ("brightness", {"value": target["brightness"]}),
                     ]
-                else:
-                    zones = self.sections(light)
-                    if zones is None:
-                        commands = lan.govee_commands(target)
-                    else:
-                        frames = (govee_sections.paint(
+                elif sectioned:
+                    frames = []
+                    if target["on"]:
+                        frames = govee_sections.paint(
                             zones, target.get("rgb"), target.get("kelvin"),
-                            target["brightness"]) if target["on"] else [])
-                        commands = ([("ptReal", govee_sections.command(frames))]
-                                    if frames else [])
+                            target["brightness"])
+                    commands = []
+                    if frames:
+                        commands = [("ptReal", govee_sections.command(frames))]
+                else:
+                    commands = lan.govee_commands(target)
+                # What the lamp was last sent: for a sectioned lamp the painted
+                # frames (they carry colour, white, brightness and the lit zones).
+                record = target
+                if sectioned:
+                    record = {**target, "sections": commands[0][1] if commands else None}
                 for name, data in commands:
                     if name == "brightness" and stream:
                         sent = self.stream_brightness.get(light)
@@ -674,6 +686,8 @@ class GoveeController:
                                 and status["brightness"] != target["brightness"]
                                 and now - sent[1] >= 1)
                         )
+                    elif sectioned:
+                        changed = old.get("sections") != record["sections"]
                     else:
                         changed = (
                             old.get("brightness") != target["brightness"]
@@ -764,7 +778,9 @@ class GoveeController:
                     checked or bool(updates))
                 if new_command:
                     self.new_commands.pop(light, None)
-                if not stream and updates:
+                if sectioned:
+                    self.unconfirmed.pop(light, None)
+                elif not stream and updates:
                     if fresh_target or new_command:
                         # One retry record per send, whether or not it was delivered.
                         self.unconfirmed[light] = {
@@ -785,7 +801,7 @@ class GoveeController:
                     # A static target counts as sent once part of it was delivered, so
                     # an unchanged one is resent only by the bounded refresh; a send
                     # that reached nothing, or a stream frame, is retried next frame.
-                    self.last_sent[light] = target
+                    self.last_sent[light] = record
                     if stream and refresh:
                         self.last_refresh[light] = now
 

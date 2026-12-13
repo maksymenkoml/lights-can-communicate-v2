@@ -232,6 +232,55 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(left, [("ptReal", sections.command(sections.paint(
             zones, target.get("rgb"), target["kelvin"], target["brightness"])))])
 
+    def sectioned_sent(self):
+        return [data for device, name, data in self.sent if device == LEFT and name == "ptReal"]
+
+    def test_sectioned_lamp_resends_only_when_the_painted_frames_change(self):
+        zones = sections.default_zones()
+        controller = self.sectioned(zones)
+        state = {"on": True, "bri": 254, "colormode": "rgb", "rgb": [10, 20, 30]}
+        controller.submit(command(state=state, transitiontime=0))
+        controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 1)
+        # Unchanged: nothing more, however long it rests.
+        for self.now in (1.0, 2.0, 40.0):
+            controller.update_statuses({LEFT: ({"onOff": 1}, self.now)})
+            controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 1)
+        # Only the brightness changes.
+        controller.submit(command(sequence=2, state={**state, "bri": 100}, transitiontime=0))
+        self.now = 41.0
+        controller.update_statuses({LEFT: ({"onOff": 1}, self.now)})
+        controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 2)
+        self.assertNotEqual(self.sectioned_sent()[0], self.sectioned_sent()[1])
+        # Only the lit zones change: the ring goes dark, the lower light comes on.
+        sections.turn_off(zones, "ring")
+        sections.turn_on(zones, "lower")
+        self.now = 42.0
+        controller.update_statuses({LEFT: ({"onOff": 1}, self.now)})
+        controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 3)
+        target = controller.target("govee-left")
+        self.assertEqual(self.sectioned_sent()[2], sections.command(sections.paint(
+            zones, target["rgb"], None, target["brightness"])))
+
+    def test_sectioned_target_is_not_judged_by_the_lamp_status(self):
+        zones = sections.default_zones()
+        controller = self.sectioned(zones)
+        controller.submit(command(state={"on": True, "bri": 254, "colormode": "rgb",
+                                         "rgb": [10, 20, 30]}, transitiontime=0))
+        controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 1)
+        # The status keeps the lamp's master brightness and the last painted colour.
+        for self.now in (1.0, 2.0, 5.0, 20.0, 60.0):
+            controller.update_statuses({LEFT: (
+                {"onOff": 1, "brightness": 13, "color": {"r": 0, "g": 0, "b": 0},
+                 "colorTemInKelvin": 0}, self.now)})
+            controller.render()
+        self.assertEqual(len(self.sectioned_sent()), 1)
+        self.assertNotIn(LEFT, controller.unconfirmed)
+
     def test_lamp_without_sections_still_gets_colorwc(self):
         controller = self.sectioned(sections.default_zones())
         controller.submit(command(light="govee-right", transitiontime=0))

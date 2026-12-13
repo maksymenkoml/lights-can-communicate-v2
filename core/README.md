@@ -496,8 +496,11 @@ A scene or Sync target reaches a sectioned lamp as section frames (`ptReal`),
 never `colorwc`: the colour (or white) and the brightness go to the lit `top`
 and `ring` only, in one message. The `lower` light and any unlit zone are left
 as they are, and with only `lower` lit (or the target off) the render loop
-sends the lamp nothing. The last-sent comparison and the 30 s refresh apply to
-this message as to any other command. A setup without the HomeKit power
+sends the lamp nothing. The message is sent again when the painted frames
+change (colour or white, brightness, or which zones are lit) and not otherwise.
+The lamp's status does not report sections (its brightness stays the lamp's
+master value and its colour the last painted section), so a sectioned lamp has
+no status-based check, retake or refresh. A setup without the HomeKit power
 authority keeps no zones and sends every lamp `colorwc`.
 
 White range: a Govee lamp turns dark on a white outside its model's range
