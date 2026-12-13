@@ -492,6 +492,14 @@ lamp. Without a `zone`, a sectioned lamp takes only `on`; a whole-lamp On
 switches every zone as stored (the top when none is lit) but, like any
 power-only On, sends no stored colour or brightness.
 
+A scene or Sync target reaches a sectioned lamp as section frames (`ptReal`),
+never `colorwc`: the colour (or white) and the brightness go to the lit `top`
+and `ring` only, in one message. The `lower` light and any unlit zone are left
+as they are, and with only `lower` lit (or the target off) the render loop
+sends the lamp nothing. The last-sent comparison and the 30 s refresh apply to
+this message as to any other command. A setup without the HomeKit power
+authority keeps no zones and sends every lamp `colorwc`.
+
 White range: a Govee lamp turns dark on a white outside its model's range
 (the H60B0 below 2700 K). The range comes from the core's Govee dictionary
 (`govee_catalog.py`), narrowed to the 2000-9000 K the adapter sends at all; an

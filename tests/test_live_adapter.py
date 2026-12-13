@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import govee_sections as sections  # noqa: E402
 import live_adapter as adapter  # noqa: E402
 from registry_files import write_registry  # noqa: E402
 
@@ -185,6 +186,58 @@ class LiveAdapterTests(unittest.TestCase):
     def send(self, device, name, data):
         self.sent.append((device["device"], name, copy.deepcopy(data)))
         return True
+
+    def sectioned(self, zones):
+        controller = adapter.GoveeController(
+            targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0,
+            sections=lambda light: copy.deepcopy(zones) if light == "govee-left" else None)
+        controller.update_statuses(self.controller.statuses)
+        return controller
+
+    def test_sectioned_lamp_gets_section_frames(self):
+        zones = sections.default_zones()
+        controller = self.sectioned(zones)
+        controller.submit(command(state={"on": True, "bri": 254, "colormode": "rgb",
+                                         "rgb": [10, 20, 30]}, transitiontime=0))
+        controller.render()
+        target = controller.target("govee-left")
+        self.assertEqual(target["rgb"], (10, 20, 30))
+        left = [(name, data) for device, name, data in self.sent if device == LEFT]
+        self.assertEqual(left, [("ptReal", sections.command(sections.paint(
+            zones, target["rgb"], None, target["brightness"])))])
+        self.assertEqual(len(left[0][1]["command"]), 4)
+        right = [name for device, name, _ in self.sent if device == RIGHT]
+        self.assertNotIn("ptReal", right)
+
+    def test_sectioned_lamp_with_only_lower_lit_gets_nothing(self):
+        zones = sections.default_zones()
+        sections.turn_off(zones, "top")
+        sections.turn_off(zones, "ring")
+        sections.turn_on(zones, "lower")
+        controller = self.sectioned(zones)
+        controller.submit(command(state={"on": True, "bri": 254, "colormode": "rgb",
+                                         "rgb": [10, 20, 30]}, transitiontime=0))
+        controller.render()
+        self.assertEqual([item for item in self.sent if item[0] == LEFT], [])
+
+    def test_sectioned_white_target_paints_kelvin(self):
+        zones = sections.default_zones()
+        controller = self.sectioned(zones)
+        controller.submit(command(state={"on": True, "bri": 254, "colormode": "ct", "ct": 250},
+                                  transitiontime=0))
+        controller.render()
+        target = controller.target("govee-left")
+        self.assertTrue(target["kelvin"])
+        left = [(name, data) for device, name, data in self.sent if device == LEFT]
+        self.assertEqual(left, [("ptReal", sections.command(sections.paint(
+            zones, target.get("rgb"), target["kelvin"], target["brightness"])))])
+
+    def test_lamp_without_sections_still_gets_colorwc(self):
+        controller = self.sectioned(sections.default_zones())
+        controller.submit(command(light="govee-right", transitiontime=0))
+        controller.render()
+        right = [name for device, name, _ in self.sent if device == RIGHT]
+        self.assertEqual(right, ["colorwc", "brightness"])
 
     def test_brightness_mapping_keeps_calibration_and_color(self):
         target = adapter.normalize_state(command()["state"], 0.65)

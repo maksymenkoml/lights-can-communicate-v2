@@ -17,6 +17,7 @@ from pathlib import Path
 
 if Path(__file__).is_file():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import govee_sections  # noqa: E402
 from calibration_session import CalibrationRefused, CalibrationSession  # noqa: E402
 from entertainment_stream import GRADIENT_MODE, NATIVE_SOURCES  # noqa: E402
 from govee_calibration import GoveeCalibration  # noqa: E402
@@ -245,6 +246,7 @@ class GoveeController:
         layout_store=None,
         power_owner=None,
         configuration="sync",
+        sections=lambda light: None,
     ):
         if configuration not in ("sync", "scene"):
             raise ValueError("Unknown output configuration")
@@ -253,6 +255,9 @@ class GoveeController:
         self.configuration = configuration
         self.layout_store = layout_store
         self.power_owner = power_owner
+        # (light) -> the zones of a sectioned lamp, else None: such a lamp takes
+        # section frames for its lit top and ring instead of colorwc.
+        self.sections = sections
         self.observer_epoch = secrets.token_hex(8)
         self.power_revisions = {}
         self.targets = copy.deepcopy(targets)
@@ -648,7 +653,15 @@ class GoveeController:
                         ("brightness", {"value": target["brightness"]}),
                     ]
                 else:
-                    commands = lan.govee_commands(target)
+                    zones = self.sections(light)
+                    if zones is None:
+                        commands = lan.govee_commands(target)
+                    else:
+                        frames = (govee_sections.paint(
+                            zones, target.get("rgb"), target.get("kelvin"),
+                            target["brightness"]) if target["on"] else [])
+                        commands = ([("ptReal", govee_sections.command(frames))]
+                                    if frames else [])
                 for name, data in commands:
                     if name == "brightness" and stream:
                         sent = self.stream_brightness.get(light)
@@ -1316,11 +1329,14 @@ def main(argv=None, service_info=None):
         sender = power_owner.wrap(sender)
     elif args.power_authority == "homekit":
         raise ValueError("HomeKit power requires a power owner credential")
+    # Only the HomeKit authority keeps zones; any other setup keeps colorwc.
+    sections = homekit.lit_colour_zones if homekit is not None else (lambda light: None)
     controller = GoveeController(config["targets"],
                                  sender=preview.wrap_govee(sender, "scene-output"),
                                  layout_store=layout_store,
                                  power_owner=power_owner,
-                                 configuration="scene")
+                                 configuration="scene",
+                                 sections=sections)
     hue_proxies = {}
     hue_config = None
     link = None
@@ -1355,7 +1371,8 @@ def main(argv=None, service_info=None):
             GoveeController(config["targets"],
                             sender=preview.wrap_govee(sender, "sync-output"),
                             layout_store=layout_store,
-                            power_owner=power_owner),
+                            power_owner=power_owner,
+                            sections=sections),
             HueEntertainmentRelay(
                 stream_config, layout_store=layout_store, preview=preview, profile=native_profile,
                 location_cache_file=state_dir / "native-location-cache.json", link=link)
