@@ -517,8 +517,8 @@ class HomeKitZoneTests(unittest.TestCase):
         self.file.write_text(json.dumps({"version": 2, "lights": {"govee-left": {"on": True}}}))
         zones = self.make().state()["lights"]["govee-left"]["zones"]
         self.assertEqual(list(zones), list(sections.ZONES))
-        # Top and ring lit in a warm white (2700 K is 370 mired); the lamp's
-        # intent is still unknown, so no zone shows as on yet.
+        # Top and ring lit in a warm white (2700 K is 370 mired); the saved lamp
+        # is on, so both show as on and the unlit lower as off.
         self.assertEqual(zones["top"], {"on": True, "brightness": 100,
                                         "color_temperature": 370, "hue": None,
                                         "saturation": None})
@@ -588,7 +588,7 @@ class HomeKitZoneTests(unittest.TestCase):
         self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
         zones = self.power.lit_colour_zones("govee-left")
         self.assertEqual(zones["order"], ["top"])
-        self.assertEqual(self.frames(), [sections.command(sections.section_set(zones))])
+        self.assertEqual(self.frames(), [sections.command(sections.section_switches(zones))])
         self.assertTrue(self.power.state()["lights"]["govee-left"]["zones"]["top"]["on"])
 
     def test_zone_on_powers_lamp_and_resends_sections(self):
@@ -601,14 +601,43 @@ class HomeKitZoneTests(unittest.TestCase):
             ("govee-left", "ptReal", sections.command(sections.section_set(zones)))])
         self.assertEqual(zones["order"], ["ring", "lower"])
         self.assertTrue(self.power.state()["lights"]["govee-left"]["zones"]["lower"]["on"])
-        # A whole-lamp On (Hue app, Light Studio) brings the sections in step too,
-        # and sends no whole-lamp brightness.
+        # A power-only whole-lamp On (Hue app, Light Studio) switches the sections
+        # in step but sends no stored look: the lamp keeps its own mode.
         self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
         self.lamps.sent.clear()
         self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
         self.assertEqual(self.lamps.sent, [
             ("govee-left", "turn", {"value": 1}),
+            ("govee-left", "ptReal", sections.command([
+                sections.switch("top", False), sections.switch("ring", True),
+                sections.switch("lower", True)]))])
+
+    def test_zone_on_during_a_sync_hold_powers_the_lamp(self):
+        self.assertTrue(self.power.sync_hold("govee-left"))
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="lower", on=True))
+        zones = self.power.lit_colour_zones("govee-left")
+        # The owner wins over Sync: the lamp comes on, then every section is sent.
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
             ("govee-left", "ptReal", sections.command(sections.section_set(zones)))])
+        self.assertFalse(self.power.sync_held("govee-left"))
+        self.assertTrue(self.power.allowed("govee-left"))
+
+    def test_zone_off_during_a_sync_hold_keeps_the_hold(self):
+        self.assertTrue(self.power.sync_hold("govee-left"))
+        self.lamps.sent.clear()
+        self.assertTrue(self.zone(zone="top", on=False))
+        # The lamp is off for Sync: only the state changes, and the release restores it.
+        self.assertEqual(self.lamps.sent, [])
+        self.assertTrue(self.power.sync_held("govee-left"))
+        self.assertEqual(self.power.lit_colour_zones("govee-left")["order"], ["ring"])
+        self.assertEqual(self.power.sync_release("govee-left"), "restored")
+        self.assertEqual(self.lamps.sent, [
+            ("govee-left", "turn", {"value": 1}),
+            ("govee-left", "ptReal", sections.command([
+                sections.switch("top", False), sections.switch("lower", False),
+                sections.switch("ring", True)]))])
 
     def test_lower_refuses_colour(self):
         for payload in ({"zone": "lower", "hue": 10}, {"zone": "lower", "saturation": 10},

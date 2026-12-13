@@ -126,6 +126,16 @@ class RuleTests(unittest.TestCase):
             sections.brightness("ring", 40),
         ])
 
+    def test_section_switches_send_no_look(self):
+        zones = sections.default_zones()
+        zones["ring"].update(hue=0, saturation=100, kelvin=None, brightness=40)
+        sections.turn_on(zones, "lower")
+        self.assertEqual(sections.section_switches(zones), [
+            sections.switch("top", False),
+            sections.switch("ring", True),
+            sections.switch("lower", True),
+        ])
+
     def test_section_set_sends_no_colour_when_a_zone_has_neither(self):
         zones = sections.default_zones()
         zones["top"]["kelvin"] = None

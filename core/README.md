@@ -484,10 +484,13 @@ core keeps the zones with the other HomeKit state and applies the lamp's rule:
 at most two zones are lit, and lighting a third turns off the one lit longest.
 An intent may name a `zone` with the same fields (`hue`/`saturation` are
 refused for `lower`). It sends section frames (`ptReal`), never `colorwc`: a
-zone On powers an Off lamp first, the last lit zone Off powers the lamp off,
-and a new look applies while the zone is lit and, for `top` and `ring`, no
-scene or Sync owns the lamp. Without a `zone`, a sectioned lamp takes only
-`on`; a whole-lamp On sends every zone again (the top when none is lit).
+zone On powers a lamp that is off (also one held off for Sync, which it ends)
+and then sends every zone, the last lit zone Off powers the lamp off, another
+zone Off during a Sync hold changes only the state, and a new look applies
+while the zone is lit and, for `top` and `ring`, no scene or Sync owns the
+lamp. Without a `zone`, a sectioned lamp takes only `on`; a whole-lamp On
+switches every zone as stored (the top when none is lit) but, like any
+power-only On, sends no stored colour or brightness.
 
 White range: a Govee lamp turns dark on a white outside its model's range
 (the H60B0 below 2700 K). The range comes from the core's Govee dictionary

@@ -225,6 +225,17 @@ def section_set(zones):
     return frames
 
 
+def section_switches(zones):
+    """The frames that switch every zone as the state says, with no colour or brightness.
+
+    A power-only On sends these, so the lamp keeps its own mode (such as a Govee app
+    scene) on the sections it lights.
+    """
+    active = lit(zones)
+    return ([switch(name, False) for name in ZONES if name not in active]
+            + [switch(name, True) for name in active])
+
+
 def paint(zones, rgb, kelvin, percent):
     """Sync frames: every lit colour zone takes the colour (or the white) and the brightness."""
     frames = []

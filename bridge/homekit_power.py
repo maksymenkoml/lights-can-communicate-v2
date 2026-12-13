@@ -401,17 +401,23 @@ class HomeKitPower:
 
         The zones follow the lamp's own rule (at most two lit, the one lit
         longest goes off), so Home shows what the lamp does. A zone On powers an
-        Off lamp and then sends every section; the last lit zone Off powers the
-        lamp off. A new look reaches the lamp only while the zone is lit and, for
-        the top and the ring, no scene or Sync owns the lamp; the lower light
-        takes no Sync colour, so it applies at once.
+        Off lamp, or one held off for Sync, and then sends every section; the
+        last lit zone Off powers the lamp off. Another zone Off during a Sync
+        hold changes only the state: the lamp is off, and the Sync release
+        switches its sections in step. A new look reaches the lamp only while
+        the zone is lit and, for the top and the ring, no scene or Sync owns the
+        lamp; the lower light takes no Sync colour, so it applies at once.
         """
         zone = payload["zone"]
         with self.transitions[light]:
             if payload.get("brightness") == 0:
                 payload = {**payload, "on": False}
                 del payload["brightness"]
-            if "on" in payload:
+            with self.lock:
+                held = light in self.holds
+                last = sections.lit(self.intent[light]["zones"]) == [zone]
+            if payload.get("on") is True or (payload.get("on") is False and (last or not held)):
+                # An owner power change during Sync ends the Sync hold: it wins.
                 self.owner_power(light)
             with self.lock:
                 zones = self.intent[light]["zones"]
@@ -431,10 +437,12 @@ class HomeKitPower:
                 dropped, power = [], None
                 if payload.get("on") is True:
                     dropped = sections.turn_on(zones, zone)
-                    if not self.allowed(light):
+                    # A lamp held off for Sync is physically off, though the
+                    # ended hold opened the gate: it needs power too.
+                    if held or not self.allowed(light):
                         power = True
                 elif payload.get("on") is False:
-                    if sections.lit(zones) == [zone]:
+                    if last:
                         power = False
                     sections.turn_off(zones, zone)
                 self._save()
@@ -514,8 +522,10 @@ class HomeKitPower:
         confirmed = self._switch(light, on)
         if confirmed and on and light in self.sections:
             # The lamp reports no section state: after a whole-lamp On every zone
-            # is sent, so it shows what Home shows. With no zone lit (the last one
-            # was switched off) the top, Home's main light, comes back.
+            # is switched, so it shows what Home shows. Like any power-only On it
+            # sends no stored colour or brightness: the lamp keeps its own mode.
+            # With no zone lit (the last one was switched off) the top, Home's
+            # main light, comes back.
             with self.lock:
                 zones = self.intent[light]["zones"]
                 if not sections.lit(zones):
@@ -525,7 +535,7 @@ class HomeKitPower:
                     except OSError:
                         pass
                 if self.allowed(light):
-                    self._send_frames(light, sections.section_set(zones))
+                    self._send_frames(light, sections.section_switches(zones))
         return confirmed
 
     def _switch(self, light, on):
