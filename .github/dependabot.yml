@@ -18,6 +18,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+    # A new diyHue image can change the bridge behavior. Follow "Trying a new
+    # diyHue digest" in bridge/README.md instead of an automatic bump.
+    ignore:
+      - dependency-name: diyhue/core
   # The Homebridge runtime and the Node image of the built-in HomeKit bridge.
   - package-ecosystem: npm
     directory: /homekit
@@ -29,3 +33,5 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: diyhue/core
