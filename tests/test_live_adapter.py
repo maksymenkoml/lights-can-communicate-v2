@@ -1056,17 +1056,65 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(self.refresh_tick(500), [])
 
     def test_a_kelvin_target_is_confirmed_within_fifty_kelvin(self):
-        # ct 200 mirek is 5000 K; ct 500 mirek is 2000 K.
+        # ct 200 mirek is 5000 K; ct 500 mirek is 2000 K, which the H6076 range
+        # (the migrated lamp) moves to 2200 K.
         self.status_left = {"brightness": 65, "color": {"r": 1, "g": 2, "b": 3},
                             "colorTemInKelvin": 5049}
         self.assertEqual(len(self.refresh_tick(0, colormode="ct", ct=200)), 2)
         self.assertEqual(self.refresh_tick(30), [])
         self.assertEqual(self.refresh_tick(60), [])
-        self.status_left = {**self.status_left, "colorTemInKelvin": 2051}
+        self.status_left = {**self.status_left, "colorTemInKelvin": 2251}
         self.assertEqual(len(self.refresh_tick(100, colormode="ct", ct=500)), 1)
         self.assertEqual(len(self.refresh_tick(130)), 2)
-        self.status_left = {**self.status_left, "colorTemInKelvin": 2050}
+        self.status_left = {**self.status_left, "colorTemInKelvin": 2250}
         self.assertEqual(self.refresh_tick(160), [])
+
+    def white_sent(self, model, ct, light="govee-left"):
+        """The kelvin of the white command a lamp of ``model`` gets for Hue ``ct``."""
+        items = targets()
+        items[0]["light"] = light
+        if model is not None:
+            items[0]["model"] = model
+        sent = []
+        controller = adapter.GoveeController(
+            items, sender=lambda device, name, data: sent.append((name, data)) or True,
+            clock=lambda: 0.0, wall_clock=lambda: 1000.0)
+        controller.update_statuses({LEFT: ({"onOff": 1, "brightness": 65,
+                                            "color": {"r": 9, "g": 9, "b": 9},
+                                            "colorTemInKelvin": 0}, 0.0)})
+        state = {"on": True, "bri": 254, "colormode": "ct", "ct": ct}
+        controller.submit({**command(transitiontime=0, state=state), "light": light})
+        controller.render()
+        kelvin = [data["colorTemInKelvin"] for name, data in sent if name == "colorwc"]
+        self.assertEqual(len(kelvin), 1)
+        return kelvin[0]
+
+    def test_hue_white_stays_inside_the_model_range(self):
+        # The H60B0 turns dark below 2700 K; ct 500 mirek is 2000 K.
+        self.assertEqual(self.white_sent("H60B0", 500), 2700)
+        self.assertEqual(self.white_sent("H6076", 500), 2200)
+        # An unknown model gets the safe range; ct 111 mirek is 9009 K.
+        self.assertEqual(self.white_sent("H9999", 111), 6500)
+        self.assertEqual(self.white_sent(None, 111, light="lamp-new"), 6500)
+        # The migrated lamps without a model are H6076 lamps.
+        self.assertEqual(self.white_sent(None, 500), 2200)
+        self.assertEqual(self.white_sent("H60B0", 250), 4000)
+
+    def test_a_blend_from_a_native_white_outside_the_range_stays_inside_it(self):
+        items = targets()
+        items[0]["model"] = "H60B0"
+        controller = adapter.GoveeController(items, clock=lambda: self.now,
+                                             wall_clock=lambda: 1000.0)
+        # The lamp reports a white the Govee app set below the model's range.
+        controller.update_statuses({LEFT: ({"onOff": 1, "brightness": 65,
+                                            "color": {"r": 0, "g": 0, "b": 0},
+                                            "colorTemInKelvin": 2000}, 0.0)})
+        state = {"on": True, "bri": 254, "colormode": "ct", "ct": 154}
+        controller.submit(command(transitiontime=20, state=state))
+        for at in (0.0, 0.5, 1.0, 2.0):
+            self.now = at
+            self.assertTrue(2700 <= controller.target("govee-left")["kelvin"] <= 6500)
+        self.assertEqual(controller.target("govee-left")["kelvin"], 6494)
 
     def test_an_rgb_target_is_confirmed_within_two_per_channel_and_one_brightness(self):
         near = {"brightness": 64, "color": {"r": 2, "g": 198, "b": 2}, "colorTemInKelvin": 0}

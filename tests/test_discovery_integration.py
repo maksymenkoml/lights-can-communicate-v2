@@ -44,11 +44,15 @@ class DiscoveryIntegrationTests(unittest.TestCase):
             **added, "positionCm": {**added["positionCm"], "depth": 30},
             "sceneScale": added["scale"]})
         self.assertEqual(positions(saved), existing_positions)
+        # A Hue light whose device reports no model keeps an empty one.
+        unnamed = {**value, "devices": value["devices"][:-1] + [{**added, "model": ""}]}
+        self.assertEqual(validate_layout(unnamed)["devices"][-1]["model"], "")
         for change in [
             {"id": "device-injected"},
             {"zones": True},
             {"zones": 0},
-            {"model": ""},
+            {"model": None},
+            {"model": "H" * 65},
             {"shape": "socket"},
             {"name": "x" * 81},
         ]:

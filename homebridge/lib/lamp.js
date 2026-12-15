@@ -6,6 +6,17 @@
  */
 export const BATCH_MS = 30;
 export const NAME_MAX = 64; // HAP limit of the Name characteristic
+// ColorTemperature range in mired: the HAP limits, and the HAP default that a lamp
+// keeps when the core names no range for its model.
+export const MIRED_LIMITS = [50, 500];
+export const DEFAULT_MIRED = [140, 500];
+
+/** The core's `[min, max]` mired of a lamp's white, or null when it is unusable. */
+export function miredRange(value) {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(Number.isInteger)) return null;
+  const [min, max] = value;
+  return MIRED_LIMITS[0] <= min && min < max && max <= MIRED_LIMITS[1] ? [min, max] : null;
+}
 
 /**
  * A restored accessory before a signed list confirms its lamp (core away, key
@@ -77,10 +88,23 @@ export class Lamp {
     characteristic(Characteristic.Saturation).onSet(value => this.send({ saturation: value }, true));
     characteristic(Characteristic.ColorTemperature)
       .onSet(value => this.send({ color_temperature: Math.round(value) }));
+    // The lamp turns dark outside its model's white range, so Home and adaptive
+    // lighting must not offer more: the controller clamps its values to these props.
+    this.advertise(lamp.colorTemperatureRange);
 
     accessory.configureController(new this.hap.AdaptiveLightingController(this.service, {
       controllerMode: this.hap.AdaptiveLightingControllerMode.AUTOMATIC,
     }));
+  }
+
+  /** Advertise the lamp's white range; without a usable one, the HAP default. */
+  advertise(value) {
+    const [minValue, maxValue] = miredRange(value) ?? DEFAULT_MIRED;
+    const characteristic = this.service.getCharacteristic(this.hap.Characteristic.ColorTemperature);
+    if (characteristic.props.minValue === minValue && characteristic.props.maxValue === maxValue) {
+      return;
+    }
+    characteristic.setProps({ minValue, maxValue });
   }
 
   /** Hue and saturation arrive as separate writes; send them as one color. */
@@ -175,6 +199,9 @@ export class Lamp {
     if (!state || typeof state !== 'object') return;
     const { Characteristic } = this.hap;
     if (state.name !== undefined) this.rename(state.name);
+    if (state.color_temperature_range !== undefined) {
+      this.advertise(state.color_temperature_range);
+    }
     const apply = (type, key, value) => {
       if (value === null || value === undefined || this.values[key] === value) return;
       this.values[key] = value;

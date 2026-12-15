@@ -14,6 +14,7 @@ from unittest.mock import patch
 from lights_can_communicate_v2_core import cli, services
 from lights_can_communicate_v2_core.config import ConfigError, load_config
 
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "setup_studio", Path(__file__).resolve().parents[1] / "studio/server.py"
 )
@@ -225,6 +226,45 @@ class StudioHostTests(unittest.TestCase):
                 self.assertEqual(status(Host=f"other.local:{port}"), 403)
                 self.assertEqual(status(Host=lan, Origin="http://evil.example"), 403)
                 self.assertEqual(status(Host=lan, **{"Sec-Fetch-Site": "cross-site"}), 403)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+    def test_a_cross_site_navigation_gets_no_studio_page(self):
+        # Another site cannot open Light Studio in the owner's browser: the page would
+        # connect the room's unconnected lamps on load. A direct open (typed, bookmark,
+        # reload) and same-origin or same-site links still get the page.
+        with TemporaryDirectory(prefix="tmp_studio_nav_") as folder:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler_for(
+                Path(folder) / "missing-token"))
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            port = server.server_port
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def navigate(site):
+                headers = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+                if site is not None:
+                    headers["Sec-Fetch-Site"] = site
+                request = urllib.request.Request(f"http://127.0.0.1:{port}/", headers=headers)
+                try:
+                    with opener.open(request) as response:
+                        return response.status, response.headers["Content-Type"], response.read()
+                except urllib.error.HTTPError as error:
+                    with error:
+                        return error.code, error.headers["Content-Type"], error.read()
+
+            try:
+                page = (ROOT / "studio/static/index.html").read_bytes()
+                for site in (None, "none", "same-origin", "same-site"):
+                    with self.subTest(site=site):
+                        self.assertEqual(navigate(site),
+                                         (200, "text/html; charset=utf-8", page))
+                status, kind, body = navigate("cross-site")
+                self.assertEqual(status, 403)
+                self.assertNotIn(b"app.js", body)
+                self.assertNotEqual(kind, "text/html; charset=utf-8")
             finally:
                 server.shutdown()
                 server.server_close()

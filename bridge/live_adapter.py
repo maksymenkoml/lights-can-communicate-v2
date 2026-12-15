@@ -20,7 +20,13 @@ if Path(__file__).is_file():
 from calibration_session import CalibrationRefused, CalibrationSession  # noqa: E402
 from entertainment_stream import GRADIENT_MODE, NATIVE_SOURCES  # noqa: E402
 from govee_calibration import GoveeCalibration  # noqa: E402
-from govee_models import target_capabilities  # noqa: E402
+from govee_models import (  # noqa: E402
+    WHITE_LIMITS,
+    clamp_kelvin,
+    target_capabilities,
+    white_guard,
+    white_range,
+)
 from govee_segments import interpolate, razer_data, razer_mode, segment_data  # noqa: E402
 from govee_transport import GoveeTransport  # noqa: E402
 from homekit_power import (  # noqa: E402
@@ -115,7 +121,8 @@ def normalize_state(state, scale, segment_count=0):
         result["rgb"] = tuple(round(number(value, 0, 255)) for value in rgb)
     elif mode == "ct":
         mirek = number(state.get("ct"), 100, 1000)
-        result["kelvin"] = max(2000, min(9000, round(1_000_000 / mirek)))
+        # The controller then moves it into the lamp model's white range.
+        result["kelvin"] = clamp_kelvin(1_000_000 / mirek, WHITE_LIMITS)
     elif mode == "hs":
         hue = number(state.get("hue"), 0, 65535)
         saturation = number(state.get("sat"), 0, 254)
@@ -182,7 +189,8 @@ def native_target(status, fallback):
         return dict(fallback)
     result = {"on": True, "brightness": max(1, min(100, status["brightness"]))}
     if status.get("colorTemInKelvin", 0):
-        result["kelvin"] = max(2000, min(9000, status["colorTemInKelvin"]))
+        # The controller then moves it into the lamp model's white range.
+        result["kelvin"] = clamp_kelvin(status["colorTemInKelvin"], WHITE_LIMITS)
     else:
         result["rgb"] = tuple(status.get("color", {}).get(key, 0) for key in ("r", "g", "b"))
     return result
@@ -255,6 +263,8 @@ class GoveeController:
             raise ValueError("Govee light ids must be distinct")
         # Per-light model capabilities: DreamView timing and the default stream rate.
         self.caps = {item["light"]: target_capabilities(item) for item in self.targets}
+        # Per-light white range of the model: the lamp turns dark outside it.
+        self.white_ranges = {item["light"]: white_range(item) for item in self.targets}
         self.packet_rates = {
             item["light"]: number(item["max_commands_per_second"], 1, 100)
             if "max_commands_per_second" in item
@@ -419,6 +429,16 @@ class GoveeController:
             target["brightness"] = max(1, min(100, round(target["brightness"] * mean)))
         return target
 
+    def in_white_range(self, light, target):
+        """The target with its white moved into the lamp model's range.
+
+        Every job starts and ends inside the range, so each blended step, the
+        confirmation against the lamp status and the sent command stay there.
+        """
+        if "kelvin" not in target:
+            return target
+        return {**target, "kelvin": clamp_kelvin(target["kelvin"], self.white_ranges[light])}
+
     def clear_light(self, light):
         """Forget output work while retaining the accepted source ordering fence."""
         with self.lock:
@@ -473,9 +493,9 @@ class GoveeController:
         issued = number(payload["issued_at"], self.wall_clock() - 5, self.wall_clock() + 5)
         duration = number(payload["transitiontime"], 0, 1200) / 10
         device = self.by_light[light]
-        desired = normalize_state(
+        desired = self.in_white_range(light, normalize_state(
             payload["state"], device.get("brightness_scale", 1), device.get("segment_count", 0)
-        )
+        ))
         with self.lock:
             previous = self.accepted.get(light)
             if previous and (
@@ -495,7 +515,7 @@ class GoveeController:
             initial = self.target(light)
             if initial is None:
                 status = self.statuses.get(lan.device_key(device), (None, 0))[0]
-                initial = native_target(status, desired)
+                initial = self.in_white_range(light, native_target(status, desired))
                 if self.layout_store is not None and status and "brightness" in status:
                     base = lan.parse_brightness_scale(device.get("brightness_scale", 1))
                     scale = self.brightness_scale_for(light, base)
@@ -1271,8 +1291,10 @@ def main(argv=None, service_info=None):
     # Per-lamp calibration converts commands to device values on the way out and
     # statuses back to logical values; an invalid profile refuses to start.
     calibration = GoveeCalibration(config["targets"], layout_store)
-    sender = calibration.wrap(lan.send_to_target)
-    power_sender = calibration.wrap(lan.send_power_to_target)
+    # The white guard is the last step before the transport: no white command
+    # leaves the lamp model's range, whichever writer sent it.
+    sender = calibration.wrap(white_guard(lan.send_to_target))
+    power_sender = calibration.wrap(white_guard(lan.send_power_to_target))
     if args.power_owner_token_file:
         # Read again when Light Studio writes a new key (revoking the Homebridge pairing).
         power_token = PowerKey(args.power_owner_token_file, forbidden=token)
