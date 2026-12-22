@@ -15,6 +15,7 @@ import threading
 from functools import reduce
 from operator import xor
 
+import govee_sections as sections
 from govee_segments import razer_colors, razer_data
 
 import lights_can_communicate_v2 as lan
@@ -58,9 +59,7 @@ def _unscaled(color, gains):
 
 
 _SEGMENTS = b"\x33\x05\x15\x01"
-# H60B0 section frames (govee_sections): ``33 05 2c <section> <kind> ...``.
-_SECTION = b"\x33\x05\x2c"
-_SECTION_COLOUR, _SECTION_BRIGHTNESS = 0x01, 0x02
+_SECTION = bytes(sections.HEADER)
 
 
 def _ptreal(data, gains, level):
@@ -79,16 +78,18 @@ def _ptreal(data, gains, level):
         original = bytes(frame)
         if gains is not None and frame[:4] == _SEGMENTS:
             frame[4:7] = bytes(_scaled(list(frame[4:7]), gains))
-        elif frame[:3] == _SECTION and frame[3] in (1, 2, 3):
-            if (gains is not None and frame[4] == _SECTION_COLOUR and frame[3] != 3
+        elif frame[:3] == _SECTION and frame[3] in sections.SECTION.values():
+            if (gains is not None and frame[4] == sections.COLOUR
+                    and frame[3] != sections.SECTION["lower"]
                     and frame[8:10] == b"\x00\x00"):
                 frame[5:8] = bytes(_scaled(list(frame[5:8]), gains))
-            elif frame[4] == _SECTION_BRIGHTNESS and 1 <= frame[5] <= 100:
+            elif frame[4] == sections.BRIGHTNESS and 1 <= frame[5] <= 100:
                 frame[5] = level(frame[5])
         if frame != original:
             frame[-1] = reduce(xor, frame[:-1], 0)
             changed = True
-        commands.append(base64.b64encode(bytes(frame)).decode("ascii"))
+            item = base64.b64encode(bytes(frame)).decode("ascii")
+        commands.append(item)
     return {**data, "command": commands} if changed else data
 
 

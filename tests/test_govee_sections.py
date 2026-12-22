@@ -121,38 +121,24 @@ class RuleTests(unittest.TestCase):
             sections.switch("lower", True),
         ])
 
-    def test_zone_frames_send_no_colour_when_a_zone_has_neither(self):
+    def test_look_frames_send_no_colour_when_a_zone_has_neither(self):
         zones = sections.default_zones()
         zones["top"]["kelvin"] = None
-        self.assertEqual(sections.zone_frames(zones, "top"), [
-            sections.switch("top", True), sections.brightness("top", 100)])
+        self.assertEqual(sections.look_frames(zones, "top"), [sections.brightness("top", 100)])
 
-    def test_zone_frames_show_one_zone(self):
+    def test_look_frames_show_one_zone(self):
         zones = sections.default_zones()
-        sections.turn_on(zones, "lower")
         zones["lower"].update(brightness=30, kelvin=4000)
-        self.assertEqual(sections.zone_frames(zones, "lower"), [
-            sections.switch("lower", True),
-            sections.white("lower", 4000),
-            sections.brightness("lower", 30),
-        ])
-        self.assertEqual(sections.zone_frames(zones, "top"), [sections.switch("top", False)])
+        self.assertEqual(sections.look_frames(zones, "lower"), [
+            sections.white("lower", 4000), sections.brightness("lower", 30)])
 
-    def test_paint_skips_lower_and_unlit(self):
-        zones = sections.default_zones()
-        sections.turn_off(zones, "top")
-        sections.turn_off(zones, "ring")
-        sections.turn_on(zones, "lower")
-        self.assertEqual(sections.paint(zones, (1, 2, 3), None, 50), [])
-        sections.turn_on(zones, "top")
-        self.assertEqual(sections.paint(zones, (1, 2, 3), None, 50), [
+    def test_paint_takes_the_named_zones(self):
+        self.assertEqual(sections.paint((), (1, 2, 3), None, 50), [])
+        self.assertEqual(sections.paint(("top",), (1, 2, 3), None, 50), [
             sections.colour("top", (1, 2, 3)),
             sections.brightness("top", 50),
         ])
-
-    def test_paint_white_uses_kelvin(self):
-        zones = sections.default_zones()
-        self.assertEqual(sections.paint(zones, (1, 2, 3), 3500, 80), [
+        self.assertEqual(sections.paint(("top", "ring"), (1, 2, 3), 3500, 80), [
             sections.white("top", 3500),
             sections.brightness("top", 80),
             sections.white("ring", 3500),
@@ -209,23 +195,40 @@ class ModelTests(unittest.TestCase):
 
 
 class PacerTests(unittest.TestCase):
-    def test_slots_are_spaced_per_lamp(self):
-        pacer = sections.Pacer()
-        self.assertEqual(sections.GAP, 0.15)
-        self.assertTrue(pacer.try_claim("a", 10.0))
-        self.assertFalse(pacer.try_claim("a", 10.1))
-        self.assertTrue(pacer.try_claim("b", 10.1))
-        self.assertTrue(pacer.try_claim("a", 10.15))
-        # A booked slot waits for the free one and holds the next one back.
-        self.assertAlmostEqual(pacer.reserve("a", 10.2), 0.1)
-        self.assertFalse(pacer.try_claim("a", 10.4))
-        self.assertTrue(pacer.try_claim("a", 10.45))
-        self.assertEqual(pacer.reserve("c", 0.0), 0)
+    def setUp(self):
+        self.now = 10.0
+        self.pacer = sections.Pacer()
 
-    def test_a_long_queue_waits_at_most_the_limit(self):
-        pacer = sections.Pacer(gap=0.15, wait_limit=0.2)
-        waits = [pacer.reserve("a", 0.0) for _ in range(4)]
-        self.assertEqual([round(wait, 2) for wait in waits], [0, 0.15, 0.2, 0.2])
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def free(self, key):
+        with self.pacer.slot(key, self.clock) as free:
+            return free
+
+    def test_slots_are_spaced_per_lamp(self):
+        self.assertEqual(sections.GAP, 0.15)
+        self.assertTrue(self.free("a"))
+        self.now = 10.1
+        self.assertFalse(self.free("a"))
+        self.assertTrue(self.free("b"))
+        self.now = 10.15
+        self.assertTrue(self.free("a"))
+        with self.pacer.slot("a", self.clock, self.sleep) as free:
+            self.assertTrue(free)
+            self.assertAlmostEqual(self.now, 10.3)
+
+    def test_the_gap_counts_from_the_end_of_a_delayed_send(self):
+        with self.pacer.slot("a", self.clock):
+            self.now += 0.08
+            # Nobody else sends to this lamp meanwhile.
+            self.assertFalse(self.free("a"))
+            self.assertTrue(self.free("b"))
+        with self.pacer.slot("a", self.clock, self.sleep):
+            self.assertAlmostEqual(self.now, 10.23)
 
 
 if __name__ == "__main__":

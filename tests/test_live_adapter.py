@@ -38,6 +38,10 @@ def command(sequence=1, xy=(0.7, 0.299), **values):
     }
 
 
+def lit_colours(zones):
+    return tuple(name for name in sections.COLOUR_ZONES if zones[name]["on"])
+
+
 class LiveAdapterTests(unittest.TestCase):
     def test_http_routes_each_confirmed_hue_play_light_and_rejects_unknown_light(self):
         from hue_strip_proxy import HueStripProxy
@@ -190,7 +194,7 @@ class LiveAdapterTests(unittest.TestCase):
     def sectioned(self, zones):
         controller = adapter.GoveeController(
             targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0,
-            sections=lambda light: copy.deepcopy(zones) if light == "govee-left" else None)
+            sections=lambda light: lit_colours(zones) if light == "govee-left" else None)
         controller.update_statuses(self.controller.statuses)
         return controller
 
@@ -204,7 +208,7 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(target["rgb"], (10, 20, 30))
         left = [(name, data) for device, name, data in self.sent if device == LEFT]
         self.assertEqual(left, [("ptReal", sections.command(sections.paint(
-            zones, target["rgb"], None, target["brightness"])))])
+            lit_colours(zones), target["rgb"], None, target["brightness"])))])
         self.assertEqual(len(left[0][1]["command"]), 4)
         right = [name for device, name, _ in self.sent if device == RIGHT]
         self.assertNotIn("ptReal", right)
@@ -230,7 +234,7 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertTrue(target["kelvin"])
         left = [(name, data) for device, name, data in self.sent if device == LEFT]
         self.assertEqual(left, [("ptReal", sections.command(sections.paint(
-            zones, target.get("rgb"), target["kelvin"], target["brightness"])))])
+            lit_colours(zones), target.get("rgb"), target["kelvin"], target["brightness"])))])
 
     def sectioned_sent(self):
         return [data for device, name, data in self.sent if device == LEFT and name == "ptReal"]
@@ -263,7 +267,7 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(len(self.sectioned_sent()), 3)
         target = controller.target("govee-left")
         self.assertEqual(self.sectioned_sent()[2], sections.command(sections.paint(
-            zones, target["rgb"], None, target["brightness"])))
+            lit_colours(zones), target["rgb"], None, target["brightness"])))
 
     def test_sectioned_target_is_not_judged_by_the_lamp_status(self):
         zones = sections.default_zones()
@@ -286,11 +290,12 @@ class LiveAdapterTests(unittest.TestCase):
         pacer = sections.Pacer()
         controller = adapter.GoveeController(
             targets(), sender=self.send, clock=lambda: self.now, wall_clock=lambda: 1000.0,
-            sections=lambda light: copy.deepcopy(zones) if light == "govee-left" else None,
+            sections=lambda light: lit_colours(zones) if light == "govee-left" else None,
             pacer=pacer)
         controller.update_statuses(self.controller.statuses)
         # HomeKit has just sent the lamp a datagram.
-        self.assertEqual(pacer.reserve("govee-left", self.now), 0)
+        with pacer.slot("govee-left", lambda: self.now) as free:
+            self.assertTrue(free)
         state = {"on": True, "bri": 254, "colormode": "rgb", "rgb": [10, 20, 30]}
         controller.submit(command(state=state, transitiontime=0))
         controller.submit(command(light="govee-right", transitiontime=0))
@@ -314,7 +319,7 @@ class LiveAdapterTests(unittest.TestCase):
         self.assertEqual(times, [0.15, 0.3, 0.45, 0.6])
         target = controller.target("govee-left")
         self.assertEqual(self.sectioned_sent()[-1], sections.command(sections.paint(
-            zones, target["rgb"], None, target["brightness"])))
+            lit_colours(zones), target["rgb"], None, target["brightness"])))
 
     def test_lamp_without_sections_still_gets_colorwc(self):
         controller = self.sectioned(sections.default_zones())

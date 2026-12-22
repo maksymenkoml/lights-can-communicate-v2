@@ -123,7 +123,8 @@ export class Lamp {
     characteristic(Characteristic.On).onSet(value => (bulb.zone
       ? this.switchZone(bulb.zone, value === true) : this.send(bulb, { on: value === true })));
     characteristic(Characteristic.Brightness)
-      .onSet(value => this.send(bulb, { brightness: Math.round(value) }));
+      .onSet(value => (bulb.zone && Math.round(value) === 0
+        ? this.switchZone(bulb.zone, false, true) : this.send(bulb, { brightness: Math.round(value) })));
     if (color) {
       characteristic(Characteristic.Hue).onSet(value => this.send(bulb, { hue: value }, true));
       characteristic(Characteristic.Saturation)
@@ -199,18 +200,40 @@ export class Lamp {
     return bulb.pending.promise;
   }
 
-  /** Send the zones that Home switches together as one intent. */
-  switchZone(zone, on) {
+  /**
+   * Send the zones that Home switches together as one intent. Brightness 0 is an Off
+   * too, but an On or Off written with it wins, in any order.
+   */
+  switchZone(zone, on, dimmed = false) {
     if (!this.pendingSwitches) {
-      const pending = { zones: {} };
-      pending.promise = new Promise(resolve => setTimeout(resolve, ZONE_BATCH_MS)).then(() => {
+      const pending = { dimmed: {}, zones: {} };
+      pending.promise = new Promise(resolve => setTimeout(resolve, ZONE_BATCH_MS)).then(async () => {
         this.pendingSwitches = null;
-        return this.submit({ device: this.deviceId, zones: pending.zones });
+        await this.submit({ device: this.deviceId, zones: { ...pending.dimmed, ...pending.zones } });
+        // HAP stores the written values once the write handlers return. The core may
+        // have left a zone as it was, so its answer is shown again right after.
+        setImmediate(() => this.settle());
       });
       this.pendingSwitches = pending;
     }
-    this.pendingSwitches.zones[zone] = on;
+    this.pendingSwitches[dimmed ? 'dimmed' : 'zones'][zone] = on;
     return this.pendingSwitches.promise;
+  }
+
+  /** Show the core's last On and brightness of each zone where HAP kept a written value. */
+  settle() {
+    const { Characteristic } = this.hap;
+    // A newer write is on its way: its own answer is shown instead.
+    if (this.pendingSwitches) return;
+    for (const { service, values, pending } of this.bulbs) {
+      if (pending) continue;
+      for (const [type, value] of [[Characteristic.On, values.on],
+        [Characteristic.Brightness, values.brightness]]) {
+        if (value !== undefined && service.getCharacteristic(type).value !== value) {
+          service.updateCharacteristic(type, value);
+        }
+      }
+    }
   }
 
   async forward(bulb, fields) {

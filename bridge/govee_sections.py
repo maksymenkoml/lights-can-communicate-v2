@@ -14,6 +14,7 @@ import base64
 import colorsys
 import math
 import threading
+from contextlib import contextmanager
 from functools import reduce
 from operator import xor
 
@@ -27,11 +28,10 @@ MAX_LIT = 2
 # one (govee-lan-bridge spaces its datagrams this far apart), and nothing resends
 # a dropped section frame, so every datagram to the lamp waits for its slot.
 GAP = 0.15
-# The longest a sender waits for its slot; a longer queue is sent at this bound.
-WAIT_LIMIT = 1.0
 
-_HEADER = (0x33, 0x05, 0x2C)
-_COLOUR, _BRIGHTNESS = 0x01, 0x02
+# A look frame: ``HEADER <section> <kind> ...``; the calibration parses it too.
+HEADER = (0x33, 0x05, 0x2C)
+COLOUR, BRIGHTNESS = 0x01, 0x02
 # The ring takes a segment mask: all eight segments as one.
 _RING_MASK = 0xFF
 
@@ -70,7 +70,7 @@ def colour(zone, rgb):
     section = _zone(zone)
     if zone not in COLOUR_ZONES:
         raise ValueError("The lower light is white only")
-    data = [*_HEADER, section, _COLOUR, *_rgb(rgb), 0, 0]
+    data = [*HEADER, section, COLOUR, *_rgb(rgb), 0, 0]
     if zone == "ring":
         data.append(_RING_MASK)
     return frame(*data)
@@ -83,8 +83,8 @@ def white(zone, kelvin):
     kelvin = max(low, min(high, round(kelvin)))
     pair = kelvin.to_bytes(2, "big")
     if zone == "lower":
-        return frame(*_HEADER, section, _COLOUR, *pair)
-    data = [*_HEADER, section, _COLOUR, *kelvin_rgb(kelvin), *pair]
+        return frame(*HEADER, section, COLOUR, *pair)
+    data = [*HEADER, section, COLOUR, *kelvin_rgb(kelvin), *pair]
     if zone == "ring":
         data.append(_RING_MASK)
     return frame(*data)
@@ -93,7 +93,7 @@ def white(zone, kelvin):
 def brightness(zone, percent):
     """Set the brightness of one section, 1..100."""
     section = _zone(zone)
-    data = [*_HEADER, section, _BRIGHTNESS, max(1, min(100, round(percent)))]
+    data = [*HEADER, section, BRIGHTNESS, max(1, min(100, round(percent)))]
     if zone == "ring":
         data.append(_RING_MASK)
     return frame(*data)
@@ -205,23 +205,17 @@ def turn_off(zones, zone):
     zones["order"] = [name for name in zones["order"] if name != zone]
 
 
-def _look(zones, zone):
-    """The frames that set the colour or the white of a lit zone."""
+def look_frames(zones, zone):
+    """The frames that set the colour or the white, and the brightness, of a lit zone."""
     state = zones[zone]
+    frames = []
     if state.get("kelvin"):
-        return [white(zone, state["kelvin"])]
-    if zone in COLOUR_ZONES and state.get("hue") is not None:
+        frames.append(white(zone, state["kelvin"]))
+    elif zone in COLOUR_ZONES and state.get("hue") is not None:
         saturation = state.get("saturation") or 0
         rgb = colorsys.hsv_to_rgb(state["hue"] / 360, saturation / 100, 1)
-        return [colour(zone, tuple(round(value * 255) for value in rgb))]
-    return []
-
-
-def zone_frames(zones, zone):
-    """The frames that make the lamp show the current state of one zone."""
-    if not zones[zone]["on"]:
-        return [switch(zone, False)]
-    return [switch(zone, True), *_look(zones, zone), brightness(zone, zones[zone]["brightness"])]
+        frames.append(colour(zone, tuple(round(value * 255) for value in rgb)))
+    return [*frames, brightness(zone, state["brightness"])]
 
 
 def section_switches(zones):
@@ -235,40 +229,53 @@ def section_switches(zones):
             + [switch(name, True) for name in active])
 
 
-def paint(zones, rgb, kelvin, percent):
-    """Sync frames: every lit colour zone takes the colour (or the white) and the brightness."""
+def paint(names, rgb, kelvin, percent):
+    """Sync frames: each named colour zone takes the colour (or the white) and the brightness."""
     frames = []
-    for name in COLOUR_ZONES:
-        if zones[name]["on"]:
-            frames.append(white(name, kelvin) if kelvin else colour(name, rgb))
-            frames.append(brightness(name, percent))
+    for name in names:
+        frames.append(white(name, kelvin) if kelvin else colour(name, rgb))
+        frames.append(brightness(name, percent))
     return frames
 
 
 class Pacer:
     """Spaces the datagrams to each sectioned lamp at least ``gap`` seconds apart.
 
-    One pacer is shared by every writer to the lamp: the HomeKit authority books
-    a slot and waits for it, while the render loop only takes a slot that is free
-    now and otherwise leaves the lamp to a later tick, so it never waits.
+    One pacer is shared by every writer to the lamp. A writer sends inside its slot:
+    no other one can send meanwhile, and the gap counts from the end of the send, so
+    a delayed send moves the next one too. The HomeKit authority waits for a slot;
+    the render loop only takes one that is free now and otherwise leaves the lamp to
+    a later tick, so it never waits.
     """
 
-    def __init__(self, gap=GAP, wait_limit=WAIT_LIMIT):
-        self.gap, self.wait_limit = gap, wait_limit
+    def __init__(self, gap=GAP):
+        self.gap = gap
         self.lock = threading.Lock()
+        self.lamps = {}
         self.free = {}
 
-    def try_claim(self, key, now):
-        """Take the slot at ``now`` when it is free; False leaves it untouched."""
-        with self.lock:
-            if now + 1e-9 < self.free.get(key, float("-inf")):
-                return False
-            self.free[key] = now + self.gap
-            return True
+    @contextmanager
+    def slot(self, key, clock, sleep=None):
+        """Hold the lamp's slot while sending; yields False when it is not free.
 
-    def reserve(self, key, now):
-        """Book the next free slot and return the seconds to wait for it."""
+        With ``sleep`` it waits for the slot and always yields True. The caller must
+        not hold a lock that the render loop needs for other lamps.
+        """
         with self.lock:
-            wait = max(0.0, min(self.free.get(key, float("-inf")) - now, self.wait_limit))
-            self.free[key] = now + wait + self.gap
-            return wait
+            lamp = self.lamps.setdefault(key, threading.Lock())
+        if not lamp.acquire(blocking=sleep is not None):
+            yield False
+            return
+        try:
+            wait = self.free.get(key, float("-inf")) - clock()
+            if wait > 1e-9:
+                if sleep is None:
+                    yield False
+                    return
+                sleep(wait)
+            try:
+                yield True
+            finally:
+                self.free[key] = clock() + self.gap
+        finally:
+            lamp.release()

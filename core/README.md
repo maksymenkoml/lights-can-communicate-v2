@@ -498,7 +498,10 @@ switches every zone as stored (the top when none is lit) but, like any
 power-only On, sends no stored colour or brightness. Only a look Home changed
 while the lamp was off or held for Sync is sent after the next power-on
 (whole-lamp On or Sync release) for the lit zones, for `top` and `ring` only
-while no scene or Sync owns the lamp; this mark is not saved.
+while no scene or Sync owns the lamp. This mark, the last-zone Off and the
+sections the lamp has lit are saved with the zones, so a restart does not lose
+them. If the section frames after a power-on are not delivered, they are sent
+once more, and then the On (or the Sync release) is reported as failed.
 
 A scene or Sync target reaches a sectioned lamp as section frames (`ptReal`),
 never `colorwc`: the colour (or white) and the brightness go to the lit `top`

@@ -78,8 +78,9 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   and advertising 154-370 mired (6500-2700 K). Their writes carry
   `"zone": "ring"` or `"zone": "lower"`; hue and saturation are batched per
   light. On and Off writes of the three lights within 100 ms go out as one
-  intent, `"zones": {"top": false, "ring": false}`. Home may rename them; those names stay in Home and are not sent to the
-  core. Every other lamp keeps the single Lightbulb. A restored accessory gets
+  intent, `"zones": {"top": false, "ring": false}`; brightness 0 joins it as an
+  Off. Home may rename the lights; those names stay in Home and are not sent to
+  the core. Every other lamp keeps the single Lightbulb. A restored accessory gets
   the two services when the core lists zones for it; services that an
   accessory without zones already has are left alone. The IIDs of the existing
   services never change; the new services take new ones.

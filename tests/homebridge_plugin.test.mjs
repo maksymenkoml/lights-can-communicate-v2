@@ -901,6 +901,33 @@ test('zones that Home switches together go to the core as one intent', async () 
   ]);
 });
 
+test('brightness 0 joins the zone batch as an Off; a written On wins over it', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const write = (subtype, type, value) => (
+    bulb(accessory, subtype).getCharacteristic(type).handleSetRequest(value));
+  await Promise.all([write(undefined, C.Brightness, 0), write(undefined, C.On, false),
+    write('ring', C.On, false)]);
+  await write('ring', C.Brightness, 0);
+  await Promise.all([write('ring', C.On, true), write('ring', C.Brightness, 0)]);
+  await Promise.all([write('ring', C.Brightness, 0), write('ring', C.On, true)]);
+  assert.deepEqual(client.sent.map(item => item.zones), [
+    { top: false, ring: false }, { ring: false }, { ring: true }, { ring: true }]);
+});
+
+test('a zone the core left off is shown off after HAP stored the written On', async () => {
+  const { platform } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  await Promise.all([undefined, 'ring', 'lower'].map(
+    subtype => bulb(accessory, subtype).getCharacteristic(C.On).handleSetRequest(true)));
+  await bulb(accessory, 'ring').getCharacteristic(C.Brightness).handleSetRequest(0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bulb(accessory, 'lower').getCharacteristic(C.On).value, false);
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+});
+
 test('the lower light has no hue or saturation', async () => {
   const { platform } = zonedHarness();
   await platform.start();

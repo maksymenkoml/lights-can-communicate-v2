@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -256,8 +257,8 @@ class GoveeController:
         self.configuration = configuration
         self.layout_store = layout_store
         self.power_owner = power_owner
-        # (light) -> the zones of a sectioned lamp, else None: such a lamp takes
-        # section frames for its lit top and ring instead of colorwc.
+        # (light) -> the lit top and ring of a sectioned lamp, else None: such a lamp
+        # takes section frames for them instead of colorwc.
         self.sections = sections
         # Spaces the datagrams to a sectioned lamp (govee_sections.Pacer), shared
         # with the HomeKit authority; None leaves every lamp to its own rate.
@@ -749,38 +750,40 @@ class GoveeController:
                     and now + 1e-9 < self.next_send.get(light, float("-inf"))
                 ):
                     continue
-                if (sectioned and updates and self.pacer is not None
-                        and not self.pacer.try_claim(light, now)):
-                    # The lamp can drop a datagram that follows the previous one
-                    # too closely. Another tick sends the newest frames once the
-                    # slot is free; this loop never waits for one lamp.
-                    continue
-                complete = True
-                delivered = False
-                for name, data in updates:
-                    try:
-                        success = self.sender(device, name, data)
-                    except OSError:
-                        success = False
-                    complete = success and complete
-                    delivered = delivered or success
-                    if success and data is mode:
-                        self.razer[light] = now
-                    if success and stream and name == "razer":
-                        self.razer_frame[light] = now
-                    if success and stream and name == "brightness":
-                        self.stream_brightness[light] = (data["value"], now)
-                    self.commands_sent += int(success)
-                    if not success:
-                        self.rejected_sends[light] += 1
-                    elif name == "colorwc":
-                        self.color_samples[light].append(
-                            {
-                                "time": now,
-                                "color": data["color"],
-                                "kelvin": data["colorTemInKelvin"],
-                            }
-                        )
+                paced = sectioned and updates and self.pacer is not None
+                with (self.pacer.slot(light, self.clock) if paced
+                      else nullcontext(True)) as free:
+                    if not free:
+                        # The lamp can drop a datagram that follows the previous one
+                        # too closely. Another tick sends the newest frames once the
+                        # slot is free; this loop never waits for one lamp.
+                        continue
+                    complete = True
+                    delivered = False
+                    for name, data in updates:
+                        try:
+                            success = self.sender(device, name, data)
+                        except OSError:
+                            success = False
+                        complete = success and complete
+                        delivered = delivered or success
+                        if success and data is mode:
+                            self.razer[light] = now
+                        if success and stream and name == "razer":
+                            self.razer_frame[light] = now
+                        if success and stream and name == "brightness":
+                            self.stream_brightness[light] = (data["value"], now)
+                        self.commands_sent += int(success)
+                        if not success:
+                            self.rejected_sends[light] += 1
+                        elif name == "colorwc":
+                            self.color_samples[light].append(
+                                {
+                                    "time": now,
+                                    "color": data["color"],
+                                    "kelvin": data["colorTemInKelvin"],
+                                }
+                            )
                 # A command is handled once a fresh status was checked against it or
                 # it was sent, delivered or not: later attempts follow the bounded
                 # refresh rule, and a later change by another writer is not retaken.
