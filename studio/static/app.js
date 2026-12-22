@@ -2271,27 +2271,31 @@ function reconcileAfterRestore(before,after){
 // the room. Opening the page alone connects nothing: another site can open it, and over
 // plain HTTP on the LAN the browser does not mark such a navigation. The first use of a
 // control or an object in the page starts it; other presses and keys, such as Escape, do not.
-const LINK_LATER=['restarting','sync_active'],UNBOUND_ASKS=20;
+const LINK_LATER=['restarting','sync_active'],UNBOUND_ASKS=20,UNBOUND_ASK_MS=5000;
 const OWNER_CONTROLS='button,input,select,a[href],[role="button"],[data-select],[data-lamp]';
 const PASSIVE_KEYS=['Escape','Tab','Shift','Control','Alt','Meta'];
-let unboundRoom=-1,unboundLeft=new Set(),unboundAsks=0,unboundNext=0,unboundAsking=false,ownerActed=false;
+let unboundRoom=-1,unboundLeft=new Set(),unboundAsks=0,unboundNext=0,unboundAsk=null,ownerActed=false;
 function ownerAction(e){
  if(ownerActed||e.type==='keydown'&&PASSIVE_KEYS.includes(e.key)||!e.target?.closest?.(OWNER_CONTROLS))return;
  ownerActed=true;connectUnbound();
 }
 for(const type of ['pointerdown','keydown'])window.addEventListener(type,ownerAction,true);
 async function connectUnbound(){
- if(!ownerActed||!serverReady||!enrollmentKnown||unboundAsking)return;
+ if(!ownerActed||!serverReady||!enrollmentKnown)return;
  const generation=roomGeneration,waits=l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id);
  // Only the rows found at the entry: a lamp disconnected later in the visit stays so.
- if(unboundRoom!==generation){unboundRoom=generation;unboundLeft=new Set(lamps.filter(waits).map(l=>l.id));unboundAsks=0;unboundNext=0}
+ if(unboundRoom!==generation){unboundAsk?.abort();unboundAsk=null;unboundRoom=generation;unboundLeft=new Set(lamps.filter(waits).map(l=>l.id));unboundAsks=0;unboundNext=0}
+ if(unboundAsk||!unboundLeft.size||unboundAsks>=UNBOUND_ASKS||performance.now()<unboundNext)return;
  const want=()=>lamps.filter(l=>unboundLeft.has(l.id)&&waits(l));
  unboundLeft=new Set(want().map(l=>l.id));
- if(!unboundLeft.size||unboundAsks>=UNBOUND_ASKS||performance.now()<unboundNext)return;
- unboundAsking=true;unboundAsks++;unboundNext=performance.now()+DISCOVERY_POLL_MS;
- try{const r=await fetch('/api/discovery',{cache:'no-store'});if(r.ok){const snap=await r.json();if(generation===roomGeneration){discovery=snap;if(takeTypes(snap?.types)&&!drag)render()}}}catch{}
- finally{unboundAsking=false}
- if(generation!==roomGeneration)return;
+ if(!unboundLeft.size)return;
+ const ask=unboundAsk=new AbortController(),timer=setTimeout(()=>ask.abort(),UNBOUND_ASK_MS);
+ let fresh=null;unboundAsks++;unboundNext=performance.now()+DISCOVERY_POLL_MS;
+ try{const r=await fetch('/api/discovery',{signal:ask.signal,cache:'no-store'});if(r.ok)fresh=await r.json()}catch{}
+ finally{clearTimeout(timer);if(unboundAsk===ask)unboundAsk=null}
+ // Without a fresh answer the rows wait for the next one: an older one may offer a lamp that left.
+ if(!fresh||generation!==roomGeneration)return;
+ discovery=fresh;if(takeTypes(fresh.types)&&!drag)render();
  for(const l of want()){
   const migrated=MIGRATED.some(s=>s.id===l.id),d=catalogRows().find(d=>migrated?d.layout_id===l.id:d.id===l.id);
   if(!d||catalogReason(migrated?{...d,selectable:true}:d))continue;
