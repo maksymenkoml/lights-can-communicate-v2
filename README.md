@@ -197,8 +197,9 @@ sh .githooks/pre-push </dev/null
 
 GitHub Actions runs offline contracts for PRs and main updates, plus the pinned
 diyHue integration image with networking disabled. No runtime credentials or
-physical devices are required. Dependabot checks Actions, development requirements
-and the Compose image. Local hooks require setup in each clone and can be changed
+physical devices are required. Dependabot checks Actions, development requirements,
+the Homebridge runtime and the Node image. The diyHue image is updated by hand, see
+`bridge/README.md`. Local hooks require setup in each clone and can be changed
 by a repository administrator; they do not replace hosted branch protection.
 
 Protocol references: [Govee LAN API](https://app-h5.govee.com/user-manual/wlan-guide),

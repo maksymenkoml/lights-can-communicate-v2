@@ -243,7 +243,7 @@ async function harness({rooms=null,roomPost=null,roomsDown=()=>false,layout=save
   }};
  async function serve(url,options){
    if(url==='/api/live'){requests.live.push(now);const value=typeof live==='function'?live(requests.live.length):live;if(value instanceof Error)throw value;return response(200,await value)}
-   if(url==='/api/discovery'){requests.discovery.push(now);const value=typeof discovery==='function'?discovery(requests.discovery.length):discovery;if(value instanceof Error)throw value;return response(200,value)}
+   if(url==='/api/discovery'){requests.discovery.push(now);const value=typeof discovery==='function'?discovery(requests.discovery.length):discovery;if(value instanceof Error)throw value;return response(200,await value)}
    if(url.startsWith('/api/calibration')){assert.ok(calibrate,'unexpected calibration');const result=await calibrate(url,JSON.parse(options.body));return response(result.status,result.body)}
    if(url.startsWith('/api/sync-box')){const body=options.body?JSON.parse(options.body):null;requests.box.push({url,body,at:now});const result=await syncBox(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
    if(url.startsWith('/api/bridge')){const body=options.body?JSON.parse(options.body):null;requests.bridge.push({url,body,at:now});if(!bridge)return response(404,{});const result=await bridge(url,body);return result&&'status' in result?response(result.status,result.body):response(200,result)}
@@ -943,8 +943,8 @@ test('removing a placed found lamp that is not connected deletes its row so the 
  // it disconnects nothing.
  const remote=saved(),calls=[];remote.devices.push({id:discovered().id,scale:80,positionCm:{x:200,height:60},orientation:'horizontal',shape:'floor',name:'Third <lamp>',model:'H6076',zones:7});
  const app=await harness({layout:remote,live:liveOk({lights:[]}),discovery:{connected:true,devices:[discovered({layout_id:null})],providers:{govee:'ready',hue:'ready'}},lights:(url,body)=>{calls.push([url,body]);return {status:503,body:{accepted:false}}}});
- await app.advance(100);
- assert.deepEqual(calls,[['/api/lights/enroll',{id:discovered().id,room:'room-00000001'}]],'tried once when the page opened');
+ await act(app);await app.advance(100);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id:discovered().id,room:'room-00000001'}]],'tried once at the first action');
  await app.click(app.$('#list-toggle'));
  const panel=app.$('#lamp-panel');
  await app.click(panel.querySelector('[data-remove="'+discovered().id+'"]'));
@@ -3481,11 +3481,109 @@ test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
 });
 
 // Rows left in a room without a connection by earlier versions are connected on open.
-test('an unbound row is connected when Light Studio opens',async()=>{
+// The first use of a control in the page; opening it alone connects nothing.
+async function act(app){app.dispatch(app.$('#undo'),'pointerdown');await app.settle()}
+
+test('opening Light Studio connects nothing until the owner uses it',async()=>{
+ for(const [type,extra] of [['pointerdown',{}],['keydown',{key:'Enter'}]]){
+  const calls=[],app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls)});
+  await app.advance(5000);
+  assert.deepEqual(calls,[],'another site can open the page');
+  // Dismissing an unexpected window is not a use of Light Studio.
+  app.dispatch(app.document.body,'keydown',{key:'Escape'});
+  app.dispatch(app.$('#undo'),'keydown',{key:'Escape'});
+  app.dispatch(app.document.body,'keydown',{key:'Enter'});
+  app.dispatch(app.document.body,'pointerdown');await app.advance(5000);
+  assert.deepEqual(calls,[]);
+  app.dispatch(app.$('#undo'),type,extra);await app.advance(1500);
+  assert.equal(calls.length,1,type);
+  await act(app);await app.advance(5000);
+  assert.equal(calls.length,1,'one try per room entry');
+ }
+});
+
+test('a lamp that discovery finds late is still connected in this visit',async()=>{
+ const calls=[],id=discovered().id;let devices=[];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls),
+  discovery:()=>({connected:true,devices,providers:{govee:'scanning',hue:'ready'}})});
+ await act(app);await app.advance(5000);
+ assert.deepEqual(calls,[],'the scan has not found it');
+ devices=[discovered()];await app.advance(5000);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]]);
+ await app.advance(10000);assert.equal(calls.length,1);
+});
+
+test('a discovery request that never answers does not block the reconnect',async()=>{
+ const calls=[];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls),
+  discovery:n=>n===1?new Promise(()=>{}):{connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}}});
+ await act(app);await app.advance(4000);
+ assert.equal(app.requests.discovery.length,1);
+ await app.advance(4000);
+ assert.equal(calls.length,1,'asked again after the deadline');
+ // Entering a room does not wait for the deadline of the last one.
+ const next=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:()=>new Promise(()=>{})});
+ await act(next);await next.advance(200);assert.equal(next.requests.discovery.length,1);
+ next.run('enterRoom(currentRoom);connectLayout()');await next.advance(2000);
+ assert.equal(next.requests.discovery.length,2);
+});
+
+test('a failed discovery request connects nothing from an older answer',async()=>{
+ const calls=[];let failed=true;const found={connected:true,devices:[discovered()],providers:{govee:'ready',hue:'ready'}};
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls),discovery:()=>failed?new Error('down'):found});
+ app.run('discovery='+JSON.stringify(found));
+ await act(app);await app.advance(8000);
+ assert.deepEqual(calls,[]);assert.ok(app.lamp(discovered().id),'the row stays');
+ failed=false;await app.advance(5000);
+ assert.equal(calls.length,1,'the next answer connects it');
+});
+
+test('a lamp another page connected and removed between two requests is not connected again',async()=>{
+ const calls=[];let devices=[],lights=[],hold=null;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls),
+  discovery:async()=>{if(hold)await hold;return {connected:true,devices,providers:{govee:'ready',hue:'ready'}}}});
+ let answer;hold=new Promise(done=>{answer=done});
+ await act(app);
+ // The other page connects and removes it, here while a request runs.
+ lights=[enrolledRow(discovered().id)];await app.advance(1500);
+ lights=[];devices=[discovered()];await app.advance(1500);
+ hold=null;answer();await app.advance(10000);
+ assert.deepEqual(calls,[]);
+});
+
+test('a lamp another page connected and removed during the last request is not connected again',async()=>{
+ const calls=[],none={connected:true,devices:[],providers:{govee:'ready',hue:'ready'}};let lights=[],answer;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls),
+  discovery:n=>n<20?none:new Promise(done=>{answer=done})});
+ await act(app);
+ for(let i=0;i<90&&app.requests.discovery.length<20;i++)await app.advance(1000);
+ assert.equal(app.requests.discovery.length,20,'the last request has started');
+ lights=[enrolledRow(discovered().id)];await app.advance(1500);
+ lights=[];await app.advance(1500);
+ answer({...none,devices:[discovered()]});await app.advance(1500);
+ assert.deepEqual(calls,[]);
+});
+
+test('a lamp that is never found stops the discovery requests',async()=>{
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}}});
+ await act(app);await app.advance(65000);
+ const asked=app.requests.discovery.length;assert.equal(asked,20);
+ await app.advance(10000);assert.equal(app.requests.discovery.length,asked);
+});
+
+test('a lamp disconnected during the visit is not connected again by itself',async()=>{
+ const calls=[],id=discovered().id;let lights=[enrolledRow(id)];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await act(app);await app.advance(1500);
+ lights=[];await app.advance(5000);
+ assert.deepEqual(calls,[]);
+});
+
+test('an unbound row is connected at the first owner action',async()=>{
  const id=discovered().id,calls=[];let lights=[];
  const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
- await app.advance(1500);
- assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]],'without any click');
+ await act(app);await app.advance(1500);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]],'no further step');
  lights=[enrolledRow(id)];await app.advance(1500);
  assert.equal(app.run('lamps.find(l=>l.id==="'+id+'").unbound'),false);
  assert.equal(app.$('#toast').textContent,'Added Third <lamp>');
@@ -3496,7 +3594,7 @@ test('an unbound row is connected when Light Studio opens',async()=>{
 test('a connect the owner made is sent as placed; a retry at room open is not',async()=>{
  const id=discovered().id,other=discovered({id:'device-'+'e'.repeat(32),name:'Fourth'}),calls=[];let lights=[];
  const app=await harness({layout:withThird(),live:()=>liveOk({lights}),discovery:{connected:true,devices:[discovered(),other],providers:{govee:'ready',hue:'ready'}},lights:acceptLights(calls)});
- await app.advance(1500);
+ await act(app);await app.advance(1500);
  assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]],'the row left by an earlier version: no placed');
  lights=[enrolledRow(id)];await app.advance(1500);
  app.run('placeDevice('+JSON.stringify({...other,form:'lamp'})+',{x:-150,h:0})');await app.advance(40);
@@ -3507,7 +3605,7 @@ test('a row refused at room open leaves the room history too',async()=>{
  const id=discovered().id,calls=[];let release=null;
  const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),
   lights:(url,body)=>{calls.push(body);return calls.length===1?{status:409,body:{accepted:false,reason:'restarting'}}:new Promise(done=>{release=()=>done({status:409,body:{accepted:false,reason:'area_full'}})})}});
- await app.advance(1500);
+ await act(app);await app.advance(1500);
  assert.equal(calls.length,1);assert.ok(app.lamp(id),'kept for the next entry');
  // The room is entered again; the desk moves while the retry runs, so that undo step has the row.
  app.run('enterRoom(currentRoom);connectLayout()');await app.advance(1500);
@@ -3544,7 +3642,7 @@ test('open connects only lamps the core does not list and discovery offers',asyn
 test('an unreachable core on open keeps the unbound row',async()=>{
  const id=discovered().id,calls=[];let answer={status:503,body:{accepted:false}};
  const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:(url,body)=>{calls.push([url,body]);return answer}});
- await app.advance(1500);
+ await act(app);await app.advance(1500);
  assert.equal(calls.length,1);
  assert.ok(app.lamp(id),'the row stays');
  assert.equal(app.lamp(id).querySelector('[data-link-badge]').dataset.tooltip,'Not connected');

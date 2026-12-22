@@ -232,9 +232,10 @@ class StudioHostTests(unittest.TestCase):
                 thread.join()
 
     def test_a_cross_site_navigation_gets_no_studio_page(self):
-        # Another site cannot open Light Studio in the owner's browser: the page would
-        # connect the room's unconnected lamps on load. A direct open (typed, bookmark,
-        # reload) and same-origin or same-site links still get the page.
+        # A navigation the browser marks cross-site gets no page. Browsers mark it only for
+        # HTTPS and loopback; on the LAN the page itself waits for an owner action
+        # (setup_studio_client.test.cjs). A direct open (typed, bookmark, reload) and
+        # same-origin or same-site links get the page.
         with TemporaryDirectory(prefix="tmp_studio_nav_") as folder:
             server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler_for(
                 Path(folder) / "missing-token"))
@@ -250,6 +251,8 @@ class StudioHostTests(unittest.TestCase):
                 request = urllib.request.Request(f"http://127.0.0.1:{port}/", headers=headers)
                 try:
                     with opener.open(request) as response:
+                        self.assertEqual(response.headers["Content-Security-Policy"],
+                                         "frame-ancestors 'none'")
                         return response.status, response.headers["Content-Type"], response.read()
                 except urllib.error.HTTPError as error:
                     with error:
