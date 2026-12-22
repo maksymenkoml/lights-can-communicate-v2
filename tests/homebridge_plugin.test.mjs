@@ -36,7 +36,9 @@ class PlatformAccessory {
     this.context = {};
   }
 
+  get services() { return this._associatedHAPAccessory.services; }
   getService(type) { return this._associatedHAPAccessory.getService(type); }
+  getServiceById(type, id) { return this._associatedHAPAccessory.getServiceById(type, id); }
   addService(...args) { return this._associatedHAPAccessory.addService(...args); }
   configureController(controller) { this._associatedHAPAccessory.configureController(controller); }
 }
@@ -77,6 +79,7 @@ function harness({ cached = [], client = new FakeClient(), clock, makeClient } =
   const events = {};
   const registered = [];
   const unregistered = [];
+  const updated = [];
   const logs = [];
   const api = {
     hap,
@@ -87,6 +90,7 @@ function harness({ cached = [], client = new FakeClient(), clock, makeClient } =
       [plugin, platform, list]),
     unregisterPlatformAccessories: (plugin, platform, list) => unregistered.push(
       [plugin, platform, list]),
+    updatePlatformAccessories: list => updated.push(list),
   };
   const log = { warn: m => logs.push(m), error: m => logs.push(m), info: () => {} };
   const time = { now: clock ?? 0 };
@@ -95,7 +99,7 @@ function harness({ cached = [], client = new FakeClient(), clock, makeClient } =
     now: () => time.now,
   });
   for (const accessory of cached) platform.configureAccessory(accessory);
-  return { platform, events, registered, unregistered, logs, client, time, storage };
+  return { platform, events, registered, unregistered, updated, logs, client, time, storage };
 }
 
 /** An accessory shaped like the cached Govee H6076 (inventory 2026-11-17). */
@@ -791,4 +795,305 @@ test('pairing with a code writes the private credential and returns no key', asy
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const ZONES = {
+  top: { on: true, brightness: 70, color_temperature: null, hue: 30, saturation: 90 },
+  ring: { on: true, brightness: 50, color_temperature: 250, hue: 200, saturation: 10 },
+  lower: { on: false, brightness: 20, color_temperature: 300 },
+};
+
+function zonedHarness(options = {}) {
+  const harnessed = harness(options);
+  harnessed.client.lights[TABLE] = {
+    on: true, brightness: 100, label: 'Floor', model: 'H60B0',
+    color_temperature_range: [154, 370], zones: structuredClone(ZONES),
+  };
+  return harnessed;
+}
+
+const { Service: S, Characteristic: C } = hap;
+const bulb = (accessory, subtype) => (subtype
+  ? accessory.getServiceById(S.Lightbulb, subtype) : accessory.getService(S.Lightbulb));
+
+test('a zoned lamp adds ring and lower services; the primary keeps the lamp name', async () => {
+  const { platform } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const bulbs = accessory.services.filter(service => service.UUID === S.Lightbulb.UUID);
+  assert.deepEqual(bulbs.map(service => service.subtype), [undefined, 'ring', 'lower']);
+  assert.equal(bulb(accessory, 'ring').displayName, 'Ring');
+  assert.equal(bulb(accessory, 'lower').displayName, 'Lower');
+  for (const subtype of ['ring', 'lower']) {
+    const service = bulb(accessory, subtype);
+    assert.equal(service.getCharacteristic(C.ConfiguredName).value, subtype === 'ring' ? 'Ring' : 'Lower');
+    assert.deepEqual(miredProps(service), [154, 370]);
+  }
+  assert.equal(bulb(accessory).getCharacteristic(C.ConfiguredName).value, 'Floor');
+});
+
+test('a lamp without zones keeps one service', async () => {
+  const { platform, updated } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(LEFT);
+  assert.equal(accessory.services.filter(service => service.UUID === S.Lightbulb.UUID).length, 1);
+  assert.equal(updated.length, 0);
+});
+
+test('a primary write sends zone top', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const service = bulb(platform.lamps.get(TABLE).accessory);
+  await service.getCharacteristic(C.On).handleSetRequest(false);
+  await service.getCharacteristic(C.Brightness).handleSetRequest(55);
+  await Promise.all([
+    service.getCharacteristic(C.Hue).handleSetRequest(120),
+    service.getCharacteristic(C.Saturation).handleSetRequest(80),
+  ]);
+  await service.getCharacteristic(C.ColorTemperature).handleSetRequest(300);
+  assert.deepEqual(client.sent, [
+    { device: TABLE, zones: { top: false } },
+    { device: TABLE, zone: 'top', brightness: 55 },
+    { device: TABLE, zone: 'top', hue: 120, saturation: 80 },
+    { device: TABLE, zone: 'top', color_temperature: 300 },
+  ]);
+});
+
+test('ring and lower writes send their zone; each zone batches its own color', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const ring = bulb(accessory, 'ring');
+  const lower = bulb(accessory, 'lower');
+  const top = bulb(accessory);
+  await ring.getCharacteristic(C.On).handleSetRequest(false);
+  await lower.getCharacteristic(C.Brightness).handleSetRequest(33.4);
+  await lower.getCharacteristic(C.ColorTemperature).handleSetRequest(200);
+  await Promise.all([
+    ring.getCharacteristic(C.Hue).handleSetRequest(10),
+    top.getCharacteristic(C.Hue).handleSetRequest(300),
+    ring.getCharacteristic(C.Saturation).handleSetRequest(20),
+    top.getCharacteristic(C.Saturation).handleSetRequest(40),
+  ]);
+  const colors = client.sent.slice(3);
+  assert.deepEqual(client.sent.slice(0, 3), [
+    { device: TABLE, zones: { ring: false } },
+    { device: TABLE, zone: 'lower', brightness: 33 },
+    { device: TABLE, zone: 'lower', color_temperature: 200 },
+  ]);
+  assert.deepEqual(colors.sort((a, b) => a.zone.localeCompare(b.zone)), [
+    { device: TABLE, zone: 'ring', hue: 10, saturation: 20 },
+    { device: TABLE, zone: 'top', hue: 300, saturation: 40 },
+  ]);
+});
+
+test('zones that Home switches together go to the core as one intent', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const all = on => Promise.all([undefined, 'ring', 'lower'].map(
+    subtype => bulb(accessory, subtype).getCharacteristic(C.On).handleSetRequest(on)));
+  await all(false);
+  await all(true);
+  assert.deepEqual(client.sent, [
+    { device: TABLE, zones: { top: false, ring: false, lower: false } },
+    { device: TABLE, zones: { top: true, ring: true, lower: true } },
+  ]);
+});
+
+test('brightness 0 joins the zone batch as an Off; a written On wins over it', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const write = (subtype, type, value) => (
+    bulb(accessory, subtype).getCharacteristic(type).handleSetRequest(value));
+  await Promise.all([write(undefined, C.Brightness, 0), write(undefined, C.On, false),
+    write('ring', C.On, false)]);
+  await write('ring', C.Brightness, 0);
+  await Promise.all([write('ring', C.On, true), write('ring', C.Brightness, 0)]);
+  await Promise.all([write('ring', C.Brightness, 0), write('ring', C.On, true)]);
+  assert.deepEqual(client.sent.map(item => item.zones), [
+    { top: false, ring: false }, { ring: false }, { ring: true }, { ring: true }]);
+});
+
+test('a zone the core left off is shown off after HAP stored the written On', async t => {
+  const { platform } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  await Promise.all([undefined, 'ring', 'lower'].map(
+    subtype => bulb(accessory, subtype).getCharacteristic(C.On).handleSetRequest(true)));
+  await bulb(accessory, 'ring').getCharacteristic(C.Brightness).handleSetRequest(0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bulb(accessory, 'lower').getCharacteristic(C.On).value, false);
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+  // A queued color write of the same light does not hold the correction back.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dimmed = bulb(accessory, 'ring').getCharacteristic(C.Brightness).handleSetRequest(0);
+  t.mock.timers.tick(99);
+  const colored = bulb(accessory, 'ring').getCharacteristic(C.Hue).handleSetRequest(200);
+  t.mock.timers.tick(1);
+  await dimmed;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(platform.lamps.get(TABLE).bulbs.find(item => item.zone === 'ring').pending);
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+  t.mock.timers.tick(1000);
+  await colored;
+});
+
+test('the lower light has no hue or saturation', async () => {
+  const { platform } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const lower = bulb(accessory, 'lower');
+  assert.equal(lower.testCharacteristic(C.Hue), false);
+  assert.equal(lower.testCharacteristic(C.Saturation), false);
+  assert.equal(lower.testCharacteristic(C.ColorTemperature), true);
+  const ring = bulb(accessory, 'ring');
+  assert.equal(ring.testCharacteristic(C.Hue), true);
+  assert.equal(ring.testCharacteristic(C.Saturation), true);
+});
+
+test('zone state updates each service; the top-level fields no longer drive the primary', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const read = (subtype, type) => bulb(accessory, subtype).getCharacteristic(type).value;
+  assert.deepEqual([read(undefined, C.On), read(undefined, C.Brightness), read(undefined, C.Hue)],
+    [true, 70, 30]);
+  assert.deepEqual([read('ring', C.On), read('ring', C.Brightness), read('ring', C.Hue),
+    read('ring', C.Saturation), read('ring', C.ColorTemperature)], [true, 50, 200, 10, 250]);
+  assert.deepEqual([read('lower', C.On), read('lower', C.Brightness),
+    read('lower', C.ColorTemperature)], [false, 20, 300]);
+  client.lights[TABLE].zones.top.on = false;
+  client.lights[TABLE].zones.lower = { on: true, brightness: 80, color_temperature: 154 };
+  client.lights[TABLE].on = true;
+  client.lights[TABLE].brightness = 5;
+  await platform.poll();
+  assert.equal(read(undefined, C.On), false);
+  assert.equal(read(undefined, C.Brightness), 70, 'the top-level brightness is ignored');
+  assert.equal(read('ring', C.On), true);
+  assert.deepEqual([read('lower', C.On), read('lower', C.Brightness),
+    read('lower', C.ColorTemperature)], [true, 80, 154]);
+});
+
+test('a write answer updates every zone service', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  client.lights[TABLE].zones.ring.on = false;
+  await bulb(accessory).getCharacteristic(C.Brightness).handleSetRequest(60);
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.On).value, false);
+});
+
+test('a Home rename of ring or lower stays local', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const configured = bulb(accessory, 'ring').getCharacteristic(C.ConfiguredName);
+  await configured.handleSetRequest(' Halo ');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(configured.value, 'Halo');
+  await assert.rejects(configured.handleSetRequest('  '),
+    error => error === hap.HAPStatus.INVALID_VALUE_IN_REQUEST);
+  assert.deepEqual(client.sent, []);
+  assert.equal(accessory.displayName, 'Floor');
+});
+
+test('a Home rename of the primary of a zoned lamp is still sent to the core', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  await bulb(accessory).getCharacteristic(C.ConfiguredName).handleSetRequest('Floor lamp');
+  assert.deepEqual(client.sent, [{ device: TABLE, name: 'Floor lamp' }]);
+});
+
+test('a name from the core renames the primary and leaves ring and lower', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  client.lights[TABLE].name = 'Reading lamp';
+  await platform.poll();
+  assert.equal(bulb(accessory).getCharacteristic(C.ConfiguredName).value, 'Reading lamp');
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.ConfiguredName).value, 'Ring');
+});
+
+test('markUnavailable fails every lightbulb of a restored zoned accessory', async () => {
+  const restored = new PlatformAccessory('Floor', hap.uuid.generate(TABLE));
+  restored.addService(S.Lightbulb, 'Floor');
+  restored.addService(S.Lightbulb, 'Ring', 'ring');
+  restored.addService(S.Lightbulb, 'Lower', 'lower');
+  for (const subtype of [undefined, 'ring', 'lower']) bulb(restored, subtype).getCharacteristic(C.Brightness);
+  const { platform, client, time } = zonedHarness({ cached: [restored] });
+  client.fail = true;
+  await platform.start();
+  time.now += UNAVAILABLE_MS;
+  await platform.poll();
+  for (const subtype of [undefined, 'ring', 'lower']) {
+    const service = bulb(restored, subtype);
+    assert.equal(service.getCharacteristic(C.On).statusCode,
+      hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE, `${subtype} On`);
+    await assert.rejects(service.getCharacteristic(C.Brightness).handleSetRequest(10),
+      error => error === hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+  assert.deepEqual(client.sent, []);
+});
+
+test('an unavailable zoned lamp fails every service, and a list restores them', async () => {
+  const { platform, client, time } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  client.fail = true;
+  time.now += UNAVAILABLE_MS;
+  await platform.poll();
+  for (const subtype of [undefined, 'ring', 'lower']) {
+    assert.equal(bulb(accessory, subtype).getCharacteristic(C.On).statusCode,
+      hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+  client.fail = false;
+  await platform.poll();
+  for (const subtype of [undefined, 'ring', 'lower']) {
+    assert.equal(bulb(accessory, subtype).getCharacteristic(C.On).statusCode, 0);
+  }
+  assert.equal(bulb(accessory, 'lower').getCharacteristic(C.On).value, false);
+});
+
+test('a restored zoned accessory gains missing zone services and is saved; its own are reused', async () => {
+  const restored = new PlatformAccessory('Floor', hap.uuid.generate(TABLE));
+  restored.addService(S.Lightbulb, 'Floor');
+  restored.addService(S.Lightbulb, 'Halo', 'ring');
+  const ring = bulb(restored, 'ring');
+  const { platform, updated } = zonedHarness({ cached: [restored] });
+  await platform.start();
+  assert.equal(bulb(restored, 'ring'), ring);
+  assert.equal(restored.services.filter(service => service.UUID === S.Lightbulb.UUID).length, 3);
+  assert.deepEqual(updated, [[restored]]);
+});
+
+test('an accessory whose entry has no zones keeps the zone services it already has', async () => {
+  const restored = new PlatformAccessory('Floor', hap.uuid.generate(TABLE));
+  restored.addService(S.Lightbulb, 'Floor');
+  const ring = restored.addService(S.Lightbulb, 'Ring', 'ring');
+  const { platform, client } = harness({ cached: [restored] });
+  client.lights[TABLE] = { on: true, label: 'Floor', model: 'H60B0' };
+  await platform.start();
+  assert.equal(restored.services.filter(service => service.UUID === S.Lightbulb.UUID).length, 2);
+  assert.equal(bulb(restored, 'ring'), ring);
+  await platform.lamps.get(TABLE).service.getCharacteristic(C.On).handleSetRequest(false);
+  assert.deepEqual(client.sent, [{ device: TABLE, on: false }]);
+});
+
+test('zone services leave the identifiers of a lamp already on the bridge unchanged', async () => {
+  const { rehearse } = await import('../homebridge/tools/rehearse-identity.mjs');
+  const bridge = new hap.Bridge('Govee', hap.uuid.generate('govee-child-bridge'));
+  bridge.addBridgedAccessories([goveeAccessory('Floor', TABLE)]);
+  const cache = new IdentifierCache('0E:00:00:00:00:03');
+  bridge._assignIDs(cache);
+  const [plain] = rehearse(cache._cache, [{ deviceId: TABLE, name: 'Floor' }]);
+  const [zoned] = rehearse(cache._cache, [{ deviceId: TABLE, name: 'Floor', zoned: true }]);
+  assert.deepEqual(zoned.unused, [], 'no cached identifier is lost');
+  assert.ok(zoned.added.length > plain.added.length);
+  for (const key of plain.added) assert.ok(zoned.added.includes(key));
+  const ringKeys = zoned.added.filter(key => key.split('|')[1] === hap.Service.Lightbulb.UUID
+    && key.split('|')[2] === 'ring');
+  assert.ok(ringKeys.length > 0, 'the new identifiers belong to the ring subtype');
 });

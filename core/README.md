@@ -475,6 +475,53 @@ device ID (`H6076 1A2B`), else `Govee 1A2B`. `color_temperature_range` is the
 model's white range in mired (`[min, max]`, inside HomeKit's 50-500), which the
 accessory advertises.
 
+A sectioned lamp (the H60B0 floor lamp, `bridge/govee_sections.py`) also
+carries `zones`: `top`, `ring` and `lower`, each with `on`, `brightness` and
+`color_temperature` (mired of 2700-6500 K, or null for a colour), plus `hue`
+and `saturation` for `top` and `ring` (the lower light is white only). A zone
+shows `on` only while the lamp is on. The lamp reports no section state, so the
+core keeps the zones with the other HomeKit state and applies the lamp's rule:
+at most two zones are lit, and lighting a third turns off the one lit longest.
+An intent may name a `zone` with the same fields (`hue`/`saturation` are
+refused for `lower`). It sends section frames (`ptReal`), never `colorwc`: a
+zone On powers a lamp that is off (also one held off for Sync, which it ends)
+and then sends every zone. The last lit zone Off powers the lamp off and keeps
+that zone lit in the state, as the lamp keeps the section for its next
+power-on (the Govee app, its button); a zone On after it lights only that
+zone. A zone On for a zone that is already lit sends nothing, and one for `top`
+or `ring` while a scene or Sync owns the lamp sends only the switches (the
+output paints the zone). Another zone Off during a Sync hold changes only the
+state, and a new look applies while the zone is lit and, for `top` and `ring`,
+no scene or Sync owns the lamp; only a new look on a lit `top` or `ring` ends a
+Hue scene. Without a `zone`, a sectioned lamp takes only `on`; a whole-lamp On
+switches every zone as stored (the top when none is lit) but, like any
+power-only On, sends no stored colour or brightness. Only a look Home changed
+while the lamp was off or held for Sync is sent after the next power-on
+(whole-lamp On or Sync release) for the lit zones, for `top` and `ring` only
+while no scene or Sync owns the lamp. This mark, the last-zone Off and the
+sections the lamp has lit are saved with the zones, so a restart does not lose
+them. If the section frames after a power-on are not delivered, they are sent
+once more, and then the On (or the Sync release) is reported as failed.
+
+A scene or Sync target reaches a sectioned lamp as section frames (`ptReal`),
+never `colorwc`: the colour (or white) and the brightness go to the lit `top`
+and `ring` only, in one message. The `lower` light and any unlit zone are left
+as they are, and with only `lower` lit (or the target off) the render loop
+sends the lamp nothing. The message is sent again when the painted frames
+change (colour or white, brightness, or which zones are lit) and not otherwise.
+The lamp's status does not report sections (its brightness stays the lamp's
+master value and its colour the last painted section), so a sectioned lamp has
+no status-based check, retake or refresh. The lamp can drop a datagram that
+arrives within 0.15 s of the previous one, so one pacer per sectioned lamp
+spaces every datagram to it (HomeKit power and section frames, scenes and Sync)
+at least 0.15 s apart: HomeKit waits for its slot, and the render loop leaves
+the lamp to a later tick and sends the newest frames then. Light Studio's
+calibration applies to the section frames as it does to `colorwc` and
+`brightness`: the colour of `top` and `ring` takes the colour gains and every
+section brightness the brightness curve; whites and switches are sent as they
+are. A setup without the HomeKit power authority keeps no zones and sends every
+lamp `colorwc`.
+
 White range: a Govee lamp turns dark on a white outside its model's range
 (the H60B0 below 2700 K). The range comes from the core's Govee dictionary
 (`govee_catalog.py`), narrowed to the 2000-9000 K the adapter sends at all; an

@@ -8,6 +8,7 @@ gate interface as ``PowerOwner`` (``allowed``, ``revision``, ``wrap``,
 """
 
 import colorsys
+import copy
 import hashlib
 import hmac
 import json
@@ -16,11 +17,21 @@ import os
 import re
 import threading
 import time
+from collections import deque
+from contextlib import nullcontext
 from pathlib import Path
 
-from govee_models import HOMEKIT_MIRED, WHITE_LIMITS, clamp_kelvin, mired_range, white_range
+import govee_sections as sections
+from govee_models import (
+    HOMEKIT_MIRED,
+    WHITE_LIMITS,
+    clamp_kelvin,
+    mired_range,
+    sectioned,
+    white_range,
+)
 from lamp_names import GOVEE_LIMIT, clean_name
-from power_history import PowerHistory
+from power_history import PowerHistory, timestamp
 from power_owner import GRANT_SECONDS, MAX_MESSAGE_AGE, switch_power
 from power_requests import PowerRequestUnavailable
 
@@ -35,6 +46,7 @@ RESEND_SECONDS = 1.0
 SETTLE_SECONDS = 3.0
 ADOPT_SECONDS = 2.0
 _FIELDS = {"on", "brightness", "hue", "saturation", "color_temperature"}
+_LOOK = _FIELDS - {"on"}
 
 
 def _number(value, low, high):
@@ -43,6 +55,12 @@ def _number(value, low, high):
 
 def _empty():
     return {"on": None, "brightness": None, "hue": None, "saturation": None, "kelvin": None}
+
+
+def _zone_mired(kelvin):
+    """The mired that Home shows for the white of a zone."""
+    low, high = mired_range(sections.KELVIN)
+    return max(low, min(high, round(1e6 / kelvin)))
 
 
 class HomeKitPower:
@@ -57,6 +75,17 @@ class HomeKitPower:
         # The white range of each lamp's model: Home's color temperature is moved
         # into it, and the HomeKit accessory advertises it in mired.
         self.white = {light: white_range(device) for light, device in self.devices.items()}
+        # Lamps made of sections (govee_sections): HomeKit shows and sets each zone.
+        self.sections = {light for light, device in self.devices.items() if sectioned(device)}
+        # Spaces the datagrams to a sectioned lamp; the render loop shares it.
+        self.pacer = sections.Pacer()
+        # Sectioned lamps switched off by their last lit zone: the lamp keeps that
+        # section lit for its next power-on, while Home showed it off.
+        self.zone_off = set()
+        # Zones whose changed look has not reached the lamp (it was off, held or
+        # owned by Sync, or the zone unlit): the next On that shows the zone sends
+        # it. An On otherwise sends no stored look.
+        self.unsent = {light: set() for light in self.sections}
         self.state_file = state_file
         self.sender, self.observe, self.idle = sender, observe, idle
         # Ends a Hue scene on a lamp so that an explicit Home brightness or
@@ -69,6 +98,11 @@ class HomeKitPower:
         self.lock = threading.RLock()
         self.transitions = {light: threading.Lock() for light in self.lights}
         self.migrated = False
+        # The sections the lamp itself has lit, as last switched by a delivered
+        # frame: it keeps them while it is off.
+        self.wired = {}
+        # Sectioned lamps that came on without the section frames they needed.
+        self.unrestored = set()
         self.intent = self._load()
         if self.migrated:
             # Rewrite the converted state once; the old keys are never read again.
@@ -86,6 +120,10 @@ class HomeKitPower:
         # is not HomeKit intent, is never adopted by tick() and closes the gate.
         self.holds = set()
         self.history = PowerHistory(clock, wall_clock)
+        # The latest Home intents of the sectioned lamps, for diagnostics: the lamp
+        # reports neither its sections nor an app scene.
+        self.wall_clock = wall_clock
+        self.zone_intents = deque(maxlen=32)
 
     def _changed(self, light, cause):
         """Advance the gate revision and record it; the caller holds the lock."""
@@ -97,6 +135,8 @@ class HomeKitPower:
 
     def _load(self):
         result = {light: _empty() for light in self.lights}
+        for light in self.sections:
+            result[light]["zones"] = sections.default_zones()
         try:
             with open(self.state_file, "rb") as stream:
                 data = json.loads(stream.read(65536))
@@ -121,13 +161,31 @@ class HomeKitPower:
                     # A value saved before the lamp's range was known.
                     result[light]["kelvin"] = clamp_kelvin(result[light]["kelvin"],
                                                            self.white[light])
+                if light in self.sections:
+                    result[light]["zones"] = sections.load_zones(saved.get("zones"))
+                    self._load_lamp(light, saved.get("lamp"))
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             # Unknown intent is adopted from the next fresh native reading.
             self.migrated = False
+        for light in self.sections:
+            self.wired.setdefault(light, set(sections.lit(result[light]["zones"])))
         return result
 
+    def _load_lamp(self, light, saved):
+        """What the lamp kept and what it has not taken yet; a restart must not lose it."""
+        saved = saved if isinstance(saved, dict) else {}
+        if saved.get("zone_off") is True:
+            self.zone_off.add(light)
+        for key, known in (("unsent", self.unsent), ("wired", self.wired)):
+            names = saved.get(key)
+            if isinstance(names, list) and all(name in sections.ZONES for name in names):
+                known[light] = set(names)
+
     def _save(self):
-        data = (json.dumps({"version": STATE_VERSION, "lights": self.intent},
+        lights = {light: intent if light not in self.sections else {**intent, "lamp": {
+            "zone_off": light in self.zone_off, "unsent": sorted(self.unsent[light]),
+            "wired": sorted(self.wired[light])}} for light, intent in self.intent.items()}
+        data = (json.dumps({"version": STATE_VERSION, "lights": lights},
                            sort_keys=True) + "\n").encode()
         temporary = f"{self.state_file}.{os.getpid()}.tmp"
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -158,7 +216,11 @@ class HomeKitPower:
         observed = self.observe().get(light, {})
         with self.lock:
             return (self.intent[light]["on"] is on and not self.unconfirmed[light]
-                    and (self.confirmed[light] or not on) and observed.get("on") is on)
+                    and (self.confirmed[light] or not on) and observed.get("on") is on
+                    # On, but without its look or with other sections lit than wanted.
+                    and not (on and light in self.sections and (
+                        light in self.unrestored or self.wired[light]
+                        != set(sections.lit(self.intent[light]["zones"])))))
 
     def wrap(self, sender):
         def send(device, command, data):
@@ -176,6 +238,7 @@ class HomeKitPower:
                 "enforced": True,
                 "authority": "homekit",
                 "events": self.history.snapshot(),
+                "zone_intents": copy.deepcopy(list(self.zone_intents)),
                 "lights": {
                     light: {"requested_on": self.intent[light]["on"] is True,
                            "color_allowed": self.allowed(light),
@@ -215,10 +278,36 @@ class HomeKitPower:
                     "color_temperature": max(low, min(high, round(1e6 / kelvin)))
                     if kelvin else None,
                 }
+                if light in self.sections:
+                    lights[light]["zones"] = self._zone_state(intent["zones"], shown)
                 if light in names:
                     # Only an owner name is reported; without one HomeKit keeps its own.
                     lights[light]["name"] = names[light]
             return {"version": 1, "lights": lights}
+
+    @staticmethod
+    def _zone_state(zones, shown):
+        """Each zone as HomeKit shows it: a zone is on only while the lamp is."""
+        result = {}
+        for name in sections.ZONES:
+            zone = zones[name]
+            kelvin = zone["kelvin"]
+            result[name] = {
+                "on": zone["on"] and shown is True,
+                "brightness": zone["brightness"],
+                "color_temperature": _zone_mired(kelvin) if kelvin else None,
+            }
+            if name in sections.COLOUR_ZONES:
+                result[name].update(hue=zone["hue"], saturation=zone["saturation"])
+        return result
+
+    def lit_colour_zones(self, light):
+        """The lit top and ring of a sectioned lamp, else None."""
+        with self.lock:
+            if light not in self.sections:
+                return None
+            zones = self.intent[light]["zones"]
+            return tuple(name for name in sections.COLOUR_ZONES if zones[name]["on"])
 
     def wire_state(self):
         """The ``/homekit`` document: every Govee lamp keyed by its device ID.
@@ -274,9 +363,10 @@ class HomeKitPower:
         result["light"] = light
         return result
 
-    def set(self, payload):
+    def _valid(self, payload):
         if (type(payload) is not dict or payload.get("light") not in self.devices
-                or not set(payload) - {"light"} or set(payload) - _FIELDS - {"light"}
+                or not set(payload) - {"light"}
+                or set(payload) - _FIELDS - {"light", "zone", "zones"}
                 or ("on" in payload and type(payload["on"]) is not bool)
                 or ("brightness" in payload and (type(payload["brightness"]) is not int
                                                  or not 0 <= payload["brightness"] <= 100))
@@ -286,8 +376,30 @@ class HomeKitPower:
                     and (type(payload["color_temperature"]) is not int
                          or not HOMEKIT_MIRED[0] <= payload["color_temperature"]
                          <= HOMEKIT_MIRED[1]))):
+            return False
+        light = payload["light"]
+        if "zones" in payload:
+            zones = payload["zones"]
+            return (light in self.sections and set(payload) == {"light", "zones"}
+                    and type(zones) is dict and bool(zones)
+                    and not set(zones) - set(sections.ZONES)
+                    and all(type(on) is bool for on in zones.values()))
+        if "zone" in payload:
+            zone = payload["zone"]
+            return (light in self.sections and type(zone) is str and zone in sections.ZONES
+                    and bool(set(payload) - {"light", "zone"})
+                    # The lower light is white only.
+                    and (zone in sections.COLOUR_ZONES
+                         or not set(payload) & {"hue", "saturation"}))
+        # A sectioned lamp changes its look per zone; the whole lamp only switches.
+        return light not in self.sections or set(payload) == {"light", "on"}
+
+    def set(self, payload):
+        if not self._valid(payload):
             raise ValueError("Invalid HomeKit intent")
         light = payload["light"]
+        if "zone" in payload or "zones" in payload:
+            return self._set_zones(light, payload)
         with self.transitions[light]:
             if payload.get("brightness") == 0:
                 # Like the Govee plugin: 0% is a coordinated Off, not a brightness.
@@ -321,7 +433,8 @@ class HomeKitPower:
                 # brightness or color ends the Hue scene on this lamp. Power
                 # alone keeps the scene, so Home On resumes it.
                 self.release(light)
-            if confirmed and self.allowed(light) and self.idle(light):
+            if (confirmed and light not in self.sections and self.allowed(light)
+                    and self.idle(light)):
                 failed = self._apply_static(light, payload)
                 if failed:
                     # HomeKit must keep showing what the lamp actually has:
@@ -335,6 +448,205 @@ class HomeKitPower:
                         self._save()
                     confirmed = False
             return confirmed
+
+    def _set_zones(self, light, payload):
+        """Apply a Home intent for the zones of a sectioned lamp.
+
+        ``zone`` names one zone with its On and look; ``zones`` is one On or Off for
+        each zone that Home switched together. A section switch ends a Govee app
+        scene, even for a section that is already lit, while the lamp's own power
+        keeps it. So zones that go off together only power the lamp off, and a
+        power-on switches the sections only when the lamp kept other ones lit.
+
+        The zones follow the lamp's own rule (at most two lit, the one lit
+        longest goes off), so Home shows what the lamp does. A request to light
+        all three keeps the lit ones. A zone On powers an Off lamp, or one held
+        off for Sync; after a last-zone Off it lights only the zones it names.
+        Like any power-only On, it sends no stored look. The last lit zone Off
+        powers the lamp off and keeps the zone lit in the state, as the lamp does
+        for its next power-on. Another zone Off during a Sync hold changes only
+        the state: the Sync release switches the sections in step. A new look
+        reaches the lamp only while the zone is lit and, for the top and the
+        ring, no scene or Sync owns the lamp; the lower light takes no Sync
+        colour, so it applies at once. A changed look that could not be sent goes
+        out with the next On that shows the zone.
+        """
+        zone = payload.get("zone")
+        with self.lock:
+            self.zone_intents.append({"timestamp": timestamp(self.wall_clock()), **payload})
+        with self.transitions[light]:
+            if payload.get("brightness") == 0:
+                payload = {**payload, "on": False}
+                del payload["brightness"]
+            look = bool(set(payload) & _LOOK)
+            changes = payload.get("zones", {zone: payload["on"]} if "on" in payload else {})
+            ons = [name for name in sections.ZONES if changes.get(name) is True]
+            with self.lock:
+                held = light in self.holds
+                # The last zone Off switched the lamp off; the lamp keeps those
+                # sections lit, but Home shows them off.
+                dark = self.intent[light]["on"] is False and light in self.zone_off
+                kept = [] if dark else [name for name in sections.lit(self.intent[light]["zones"])
+                                        if changes.get(name) is not False]
+            last = bool(changes) and not ons and not kept
+            if ons or (changes and (last or not held)):
+                # An owner power change during Sync ends the Sync hold: it wins.
+                self.owner_power(light)
+            with self.lock:
+                zones = self.intent[light]["zones"]
+                previous = copy.deepcopy(zones)
+                if look:
+                    showing = zones[zone]["on"] and self.allowed(light)
+                    self._store_look(zones[zone], zone, payload)
+                    if not showing and zones[zone] == previous[zone]:
+                        # An Apple Home automation repeats the look it recorded with
+                        # its On. A look Home already has is no change, so it must not
+                        # replace the mode the lamp kept, such as a Govee app scene.
+                        look = False
+                power = None
+                if last:
+                    # The lamp goes off and keeps its sections lit for its next
+                    # power-on (the Govee app, its button); Home shows every zone
+                    # off while the lamp is off.
+                    power = False
+                elif changes:
+                    for name in sections.lit(zones):
+                        if changes.get(name) is False or (dark and name not in ons):
+                            sections.turn_off(zones, name)
+                    if len(ons) > sections.MAX_LIT:
+                        lit = sections.lit(zones)
+                        ons = (lit + [name for name in ons if name not in lit])[:sections.MAX_LIT]
+                    for name in ons:
+                        if not zones[name]["on"]:
+                            sections.turn_on(zones, name)
+                    # A lamp held off for Sync is physically off, though the
+                    # ended hold opened the gate: it needs power too.
+                    if ons and (held or not self.allowed(light)):
+                        power = True
+                lit = sections.lit(zones)
+                new_look = look and zone not in self.unsent[light]
+                if look:
+                    self.unsent[light].add(zone)
+                self._save()
+            confirmed = True
+            if power is not None:
+                confirmed = self._switch(light, power)
+                if power is False:
+                    with self.lock:
+                        self.zone_off.add(light)
+                        try:
+                            self._save()
+                        except OSError:
+                            pass
+            if confirmed and look and zone in lit and zone in sections.COLOUR_ZONES:
+                # Only a new look on a lit top or ring ends the Hue scene: the
+                # scene paints only those, and an unlit zone shows nothing yet.
+                self.release(light)
+            if not confirmed or power is False or not self.allowed(light):
+                return confirmed
+            wired = self.wired[light]
+            if power is True:
+                frames, shown = self._power_on_frames(light, zones)
+            elif changes and set(lit) != wired:
+                new = [name for name in lit if name not in wired]
+                frames, shown = self._on_frames(
+                    light, [*(sections.switch(name, False) for name in sections.ZONES
+                              if name in wired and name not in lit),
+                            *(sections.switch(name, True) for name in new)],
+                    [*new, *([zone] if look and zone in lit and zone not in new else [])])
+            elif zone in lit and look and (zone not in sections.COLOUR_ZONES or self.idle(light)):
+                frames = [sections.switch(zone, True), *sections.look_frames(zones, zone)]
+                shown = [zone]
+            else:
+                return True
+            if self._deliver(light, frames, shown):
+                return True
+            # HomeKit must keep showing what the lamp actually has.
+            with self.lock:
+                self.intent[light]["zones"] = previous
+                if new_look:
+                    self.unsent[light].discard(zone)
+                self._save()
+            return False
+
+    @staticmethod
+    def _store_look(state, zone, payload):
+        if "brightness" in payload:
+            state["brightness"] = payload["brightness"]
+        if "hue" in payload or "saturation" in payload:
+            state["hue"] = payload.get("hue", state["hue"] or 0)
+            state["saturation"] = payload.get("saturation", state["saturation"] or 0)
+            state["kelvin"] = None
+        if "color_temperature" in payload:
+            # Home shows whole mired: the value it shows repeats the stored white.
+            if state["kelvin"] is None or (_zone_mired(1e6 / payload["color_temperature"])
+                                           != _zone_mired(state["kelvin"])):
+                state["kelvin"] = clamp_kelvin(1e6 / payload["color_temperature"],
+                                               sections.KELVIN)
+            if zone in sections.COLOUR_ZONES:
+                state["hue"] = state["saturation"] = None
+
+    def _power_on_frames(self, light, zones):
+        """``(frames, zones)`` that follow a power-on: none when the lamp needs none.
+
+        The lamp comes back with the sections it had lit and its own mode; any
+        section switch would end a Govee app scene.
+        """
+        lit = sections.lit(zones)
+        frames, shown = self._on_frames(light, sections.section_switches(zones), lit)
+        if not shown and set(lit) == self.wired[light]:
+            return [], []
+        return frames, shown
+
+    def _deliver(self, light, frames, shown):
+        """Send section frames and note what the lamp now has; True when delivered."""
+        if frames and not self._send_frames(light, frames):
+            return False
+        with self.lock:
+            wired = set(sections.lit(self.intent[light]["zones"]))
+            changed = wired != self.wired[light] or not self.unsent[light].isdisjoint(shown)
+            self.unsent[light].difference_update(shown)
+            self.wired[light] = wired
+            if changed:
+                try:
+                    self._save()
+                except OSError:
+                    pass
+        return True
+
+    def _on_frames(self, light, switches, lit):
+        """``(frames, zones)``: the switches of an On, then each unsent look.
+
+        Only a look Home changed and the lamp has not taken is sent, for the top
+        and the ring only while no scene or Sync owns the lamp. ``zones`` names
+        the zones whose look the frames carry.
+        """
+        idle = self.idle(light)
+        with self.lock:
+            zones = self.intent[light]["zones"]
+            shown = [name for name in lit if name in self.unsent[light]
+                     and (idle or name not in sections.COLOUR_ZONES)]
+            return [*switches, *(frame for name in shown
+                                 for frame in sections.look_frames(zones, name))], shown
+
+    def _slot(self, light):
+        """The send slot of a sectioned lamp; every other lamp is not paced.
+
+        The caller must not hold the gate lock while it waits: the render loop checks
+        the gate for every lamp and must not wait for this one.
+        """
+        if light in self.sections:
+            return self.pacer.slot(light, self.clock, self.sleep)
+        return nullcontext(True)
+
+    def _send_frames(self, light, frames):
+        """Send section frames as one ``ptReal``; True when they were delivered."""
+        with self._slot(light), self.lock:
+            try:
+                return self.sender(self.devices[light], "ptReal",
+                                   sections.command(frames)) is True
+            except OSError:
+                return False
 
     def _apply_static(self, light, payload):
         """Home color applies only while no scene or Sync owns the lamp.
@@ -373,9 +685,39 @@ class HomeKitPower:
         return failed
 
     def _power(self, light, on):
+        confirmed = self._switch(light, on)
+        if confirmed and on and light in self.sections:
+            # Like any power-only On it sends no stored colour or brightness, and it
+            # switches the sections only when the zones changed while the lamp was
+            # off: the lamp keeps its own mode. With no zone lit the top, Home's
+            # main light, comes back.
+            with self.lock:
+                zones = self.intent[light]["zones"]
+                if not sections.lit(zones):
+                    sections.turn_on(zones, "top")
+                    try:
+                        self._save()
+                    except OSError:
+                        pass
+                if not self.allowed(light):
+                    return confirmed
+            frames, shown = self._power_on_frames(light, zones)
+            # The lamp is on: without its section frames it would show other zones
+            # than Home, so a failed send is tried again and then reported.
+            restored = (self._deliver(light, frames, shown)
+                        or self._deliver(light, frames, shown))
+            if not restored:
+                with self.lock:
+                    self.unrestored.add(light)
+            return restored
+        return confirmed
+
+    def _switch(self, light, on):
         device = self.devices[light]
-        with self.lock:
+        with self._slot(light), self.lock:
             # Holding the gate lock here waits out any in-flight color send.
+            self.zone_off.discard(light)
+            self.unrestored.discard(light)
             self.intent[light]["on"] = on
             self.confirmed[light] = False
             self.unconfirmed[light] = True
@@ -397,7 +739,7 @@ class HomeKitPower:
                 return True
             if not resent and self.clock() - started >= RESEND_SECONDS:
                 resent = True
-                with self.lock:
+                with self._slot(light), self.lock:
                     self.last_command[light] = self.clock()
                     self.sender(device, "turn", {"value": 1 if on else 0})
             self.sleep(0.05)
@@ -406,7 +748,7 @@ class HomeKitPower:
     # Sync hold ------------------------------------------------------------
 
     def _send_turn(self, light, on):
-        with self.lock:
+        with self._slot(light), self.lock:
             sent = self.last_command[light] = self.clock()
             self.sender(self.devices[light], "turn", {"value": 1 if on else 0})
             return sent
@@ -510,6 +852,9 @@ class HomeKitPower:
                 self.transitions[light].release()
 
     def _adopt(self, light, native):
+        if native:
+            # Lit natively: the zones kept lit by a last-zone Off are shown again.
+            self.zone_off.discard(light)
         self.intent[light]["on"] = native
         self.confirmed[light] = native
         self.unconfirmed[light] = False

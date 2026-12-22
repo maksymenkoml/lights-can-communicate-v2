@@ -16,6 +16,7 @@ RUNTIME_MODULES = (
     "room_groups",
     "entertainment_stream",
     "govee_segments",
+    "govee_sections",
     "govee_models",
     "govee_calibration",
     "calibration_session",

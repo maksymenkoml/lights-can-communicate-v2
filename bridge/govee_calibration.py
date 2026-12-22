@@ -15,6 +15,7 @@ import threading
 from functools import reduce
 from operator import xor
 
+import govee_sections as sections
 from govee_segments import razer_colors, razer_data
 
 import lights_can_communicate_v2 as lan
@@ -57,16 +58,39 @@ def _unscaled(color, gains):
     return _scaled(color, [1 / gain for gain in gains])
 
 
-def _ptreal(data, gains):
-    commands = []
+_SEGMENTS = b"\x33\x05\x15\x01"
+_SECTION = bytes(sections.HEADER)
+
+
+def _ptreal(data, gains, level):
+    """Calibrate the colour and brightness frames of a ``ptReal`` message.
+
+    Segment colours and the colour of a top or ring section (kelvin bytes 0) take
+    the gains; a section brightness takes the lamp's brightness curve. Section
+    whites, the white-only lower light, switches and unknown frames pass as they
+    are. A message with a frame that is not 20 bytes passes unchanged.
+    """
+    commands, changed = [], False
     for item in data["command"]:
         frame = bytearray(base64.b64decode(item, validate=True))
-        if len(frame) != 20 or frame[:4] != b"\x33\x05\x15\x01":
+        if len(frame) != 20:
             return data
-        frame[4:7] = bytes(_scaled(list(frame[4:7]), gains))
-        frame[-1] = reduce(xor, frame[:-1], 0)
-        commands.append(base64.b64encode(bytes(frame)).decode("ascii"))
-    return {**data, "command": commands}
+        original = bytes(frame)
+        if gains is not None and frame[:4] == _SEGMENTS:
+            frame[4:7] = bytes(_scaled(list(frame[4:7]), gains))
+        elif frame[:3] == _SECTION and frame[3] in sections.SECTION.values():
+            if (gains is not None and frame[4] == sections.COLOUR
+                    and frame[3] != sections.SECTION["lower"]
+                    and frame[8:10] == b"\x00\x00"):
+                frame[5:8] = bytes(_scaled(list(frame[5:8]), gains))
+            elif frame[4] == sections.BRIGHTNESS and 1 <= frame[5] <= 100:
+                frame[5] = level(frame[5])
+        if frame != original:
+            frame[-1] = reduce(xor, frame[:-1], 0)
+            changed = True
+            item = base64.b64encode(bytes(frame)).decode("ascii")
+        commands.append(item)
+    return {**data, "command": commands} if changed else data
 
 
 class _Lamp:
@@ -86,6 +110,9 @@ class _Lamp:
         if command == "brightness" and self.exponent is not None:
             sent = {**data, "value": self.level(data["value"])}
             return sent, ("brightness", data["value"], sent["value"])
+        if command == "ptReal":
+            # The lamp reports no section state, so nothing is remembered to read back.
+            return _ptreal(data, self.gains, self.level), None
         if self.gains is None:
             return data, None
         if command == "razer":
@@ -93,8 +120,6 @@ class _Lamp:
             if colors is None:
                 return data, None
             return razer_data([_scaled(color, self.gains) for color in colors]), None
-        if command == "ptReal":
-            return _ptreal(data, self.gains), None
         if command == "colorwc" and data.get("colorTemInKelvin") == 0:
             color = [data["color"][channel] for channel in "rgb"]
             sent = _scaled(color, self.gains)

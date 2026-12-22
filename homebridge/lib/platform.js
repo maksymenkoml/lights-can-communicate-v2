@@ -161,8 +161,12 @@ export class LightsCanCommunicateV2Platform {
         name,
         model: typeof state.model === 'string' ? state.model : null,
         colorTemperatureRange: state.color_temperature_range,
+        // A sectioned lamp (H60B0) lists its zones; without them nothing is added.
+        zoned: Boolean(state.zones) && typeof state.zones === 'object',
       }, this.core, this.log);
       if (restored) {
+        // Zone services added to a cached accessory must reach Homebridge's cache.
+        if (lamp.added) this.api.updatePlatformAccessories([accessory]);
         this.cached.delete(uuid);
         this.lamps.set(deviceId, lamp);
       } else {

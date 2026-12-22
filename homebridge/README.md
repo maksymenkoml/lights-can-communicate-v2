@@ -69,13 +69,31 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   default 140-500. On the same bridge identity,
   HAP-NodeJS therefore resolves the same AID and IIDs, and Apple Home keeps
   rooms, scenes and automations.
+- A sectioned lamp (the H60B0 floor lamp: the core lists `zones` for it) has
+  three lights. The Lightbulb above, which keeps the lamp's name, name sync,
+  adaptive lighting and white range, drives the zone `top`: its writes carry
+  `"zone": "top"` and it shows `zones.top`. Two more Lightbulb services follow
+  it, subtype `ring` (On, Brightness, Hue, Saturation, ColorTemperature) and
+  subtype `lower` (On, Brightness, ColorTemperature), named "Ring" and "Lower"
+  and advertising 154-370 mired (6500-2700 K). Their writes carry
+  `"zone": "ring"` or `"zone": "lower"`; hue and saturation are batched per
+  light. On and Off writes of the three lights within 100 ms go out as one
+  intent, `"zones": {"top": false, "ring": false}`; brightness 0 joins it as an
+  Off. Home may rename the lights; those names stay in Home and are not sent to
+  the core. Every other lamp keeps the single Lightbulb. A restored accessory gets
+  the two services when the core lists zones for it; services that an
+  accessory without zones already has are left alone. The IIDs of the existing
+  services never change; the new services take new ones.
 - The plugin never talks to a lamp. Every HomeKit write is sent to the core
   (`POST /homekit` with the lamp's Govee device ID); the core resolves the
   device ID through its light registry, executes power itself, keeps the
   color writer closed until native On is confirmed, and applies Home
   brightness and color only while no scene or Sync owns the lamp. A power-only
   On sends the stored brightness but never the stored color, so the lamp resumes
-  its own last mode, such as a Govee app scene. A write that the core cannot
+  its own last mode, such as a Govee app scene; on a sectioned lamp it sends the
+  section switches only when other zones must light than the lamp kept, because
+  any section switch ends an app scene, plus a look that Home changed meanwhile;
+  a look that repeats what Home already has is not sent while the light is off. A write that the core cannot
   confirm is reported to HomeKit as a communication failure.
 - Requests to `/homekit` are signed with HMAC-SHA256 over method, path, time,
   a one-time nonce and the body hash; the credential itself never travels, a
@@ -83,7 +101,7 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
 - The plugin polls `GET /homekit` every second and shows the core's intent.
   Changes made outside HomeKit (for example in the Govee app) are adopted by
   the core after a short settling time. After five seconds without the core,
-  the lamps show "No Response".
+  the lamps (every light of a sectioned lamp) show "No Response".
 
 ## Lamp names
 

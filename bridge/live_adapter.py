@@ -12,11 +12,13 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if Path(__file__).is_file():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import govee_sections  # noqa: E402
 from calibration_session import CalibrationRefused, CalibrationSession  # noqa: E402
 from entertainment_stream import GRADIENT_MODE, NATIVE_SOURCES  # noqa: E402
 from govee_calibration import GoveeCalibration  # noqa: E402
@@ -245,6 +247,8 @@ class GoveeController:
         layout_store=None,
         power_owner=None,
         configuration="sync",
+        sections=lambda light: None,
+        pacer=None,
     ):
         if configuration not in ("sync", "scene"):
             raise ValueError("Unknown output configuration")
@@ -253,6 +257,12 @@ class GoveeController:
         self.configuration = configuration
         self.layout_store = layout_store
         self.power_owner = power_owner
+        # (light) -> the lit top and ring of a sectioned lamp, else None: such a lamp
+        # takes section frames for them instead of colorwc.
+        self.sections = sections
+        # Spaces the datagrams to a sectioned lamp (govee_sections.Pacer), shared
+        # with the HomeKit authority; None leaves every lamp to its own rate.
+        self.pacer = pacer
         self.observer_epoch = secrets.token_hex(8)
         self.power_revisions = {}
         self.targets = copy.deepcopy(targets)
@@ -607,7 +617,13 @@ class GoveeController:
                 old = self.last_sent.get(light, {})
                 retake = False
                 checked = light in self.new_commands and seen >= self.new_commands[light]
-                if (not self.streaming and old and checked and "segments" not in target):
+                zones = None if "segments" in target else self.sections(light)
+                # A sectioned lamp's status does not report its sections (the
+                # brightness stays the lamp's master value, the colour the last
+                # painted section), so no status can confirm or retake its target.
+                sectioned = zones is not None
+                if (not self.streaming and old and checked and "segments" not in target
+                        and not sectioned):
                     # A newer explicit command: the lamp may have left the target
                     # (a Govee app scene) since it was last sent, so check it against
                     # a status that arrived after the command. A cached status that
@@ -621,7 +637,7 @@ class GoveeController:
                 if stream:
                     refresh = now - self.last_refresh.get(light, float("-inf")) >= 30
                 else:
-                    pending = self.unconfirmed.get(light)
+                    pending = None if sectioned else self.unconfirmed.get(light)
                     if (pending is not None and seen > pending["sent"]
                             and shows_target(status, pending["target"])):
                         # The lamp shows the target: later changes are not ours to undo.
@@ -647,8 +663,22 @@ class GoveeController:
                         ("ptReal", segment_data(target["segments"])),
                         ("brightness", {"value": target["brightness"]}),
                     ]
+                elif sectioned:
+                    frames = []
+                    if target["on"]:
+                        frames = govee_sections.paint(
+                            zones, target.get("rgb"), target.get("kelvin"),
+                            target["brightness"])
+                    commands = []
+                    if frames:
+                        commands = [("ptReal", govee_sections.command(frames))]
                 else:
                     commands = lan.govee_commands(target)
+                # What the lamp was last sent: for a sectioned lamp the painted
+                # frames (they carry colour, white, brightness and the lit zones).
+                record = target
+                if sectioned:
+                    record = {**target, "sections": commands[0][1] if commands else None}
                 for name, data in commands:
                     if name == "brightness" and stream:
                         sent = self.stream_brightness.get(light)
@@ -661,6 +691,8 @@ class GoveeController:
                                 and status["brightness"] != target["brightness"]
                                 and now - sent[1] >= 1)
                         )
+                    elif sectioned:
+                        changed = old.get("sections") != record["sections"]
                     else:
                         changed = (
                             old.get("brightness") != target["brightness"]
@@ -718,32 +750,40 @@ class GoveeController:
                     and now + 1e-9 < self.next_send.get(light, float("-inf"))
                 ):
                     continue
-                complete = True
-                delivered = False
-                for name, data in updates:
-                    try:
-                        success = self.sender(device, name, data)
-                    except OSError:
-                        success = False
-                    complete = success and complete
-                    delivered = delivered or success
-                    if success and data is mode:
-                        self.razer[light] = now
-                    if success and stream and name == "razer":
-                        self.razer_frame[light] = now
-                    if success and stream and name == "brightness":
-                        self.stream_brightness[light] = (data["value"], now)
-                    self.commands_sent += int(success)
-                    if not success:
-                        self.rejected_sends[light] += 1
-                    elif name == "colorwc":
-                        self.color_samples[light].append(
-                            {
-                                "time": now,
-                                "color": data["color"],
-                                "kelvin": data["colorTemInKelvin"],
-                            }
-                        )
+                paced = sectioned and updates and self.pacer is not None
+                with (self.pacer.slot(light, self.clock) if paced
+                      else nullcontext(True)) as free:
+                    if not free:
+                        # The lamp can drop a datagram that follows the previous one
+                        # too closely. Another tick sends the newest frames once the
+                        # slot is free; this loop never waits for one lamp.
+                        continue
+                    complete = True
+                    delivered = False
+                    for name, data in updates:
+                        try:
+                            success = self.sender(device, name, data)
+                        except OSError:
+                            success = False
+                        complete = success and complete
+                        delivered = delivered or success
+                        if success and data is mode:
+                            self.razer[light] = now
+                        if success and stream and name == "razer":
+                            self.razer_frame[light] = now
+                        if success and stream and name == "brightness":
+                            self.stream_brightness[light] = (data["value"], now)
+                        self.commands_sent += int(success)
+                        if not success:
+                            self.rejected_sends[light] += 1
+                        elif name == "colorwc":
+                            self.color_samples[light].append(
+                                {
+                                    "time": now,
+                                    "color": data["color"],
+                                    "kelvin": data["colorTemInKelvin"],
+                                }
+                            )
                 # A command is handled once a fresh status was checked against it or
                 # it was sent, delivered or not: later attempts follow the bounded
                 # refresh rule, and a later change by another writer is not retaken.
@@ -751,7 +791,9 @@ class GoveeController:
                     checked or bool(updates))
                 if new_command:
                     self.new_commands.pop(light, None)
-                if not stream and updates:
+                if sectioned:
+                    self.unconfirmed.pop(light, None)
+                elif not stream and updates:
                     if fresh_target or new_command:
                         # One retry record per send, whether or not it was delivered.
                         self.unconfirmed[light] = {
@@ -772,7 +814,7 @@ class GoveeController:
                     # A static target counts as sent once part of it was delivered, so
                     # an unchanged one is resent only by the bounded refresh; a send
                     # that reached nothing, or a stream frame, is retried next frame.
-                    self.last_sent[light] = target
+                    self.last_sent[light] = record
                     if stream and refresh:
                         self.last_refresh[light] = now
 
@@ -1316,11 +1358,16 @@ def main(argv=None, service_info=None):
         sender = power_owner.wrap(sender)
     elif args.power_authority == "homekit":
         raise ValueError("HomeKit power requires a power owner credential")
+    # Only the HomeKit authority keeps zones; any other setup keeps colorwc.
+    sections = homekit.lit_colour_zones if homekit is not None else (lambda light: None)
+    # One pacer per sectioned lamp for every writer: HomeKit, scenes and Sync.
+    pacer = homekit.pacer if homekit is not None else None
     controller = GoveeController(config["targets"],
                                  sender=preview.wrap_govee(sender, "scene-output"),
                                  layout_store=layout_store,
                                  power_owner=power_owner,
-                                 configuration="scene")
+                                 configuration="scene",
+                                 sections=sections, pacer=pacer)
     hue_proxies = {}
     hue_config = None
     link = None
@@ -1355,7 +1402,8 @@ def main(argv=None, service_info=None):
             GoveeController(config["targets"],
                             sender=preview.wrap_govee(sender, "sync-output"),
                             layout_store=layout_store,
-                            power_owner=power_owner),
+                            power_owner=power_owner,
+                            sections=sections, pacer=pacer),
             HueEntertainmentRelay(
                 stream_config, layout_store=layout_store, preview=preview, profile=native_profile,
                 location_cache_file=state_dir / "native-location-cache.json", link=link)
