@@ -3481,19 +3481,51 @@ test('undo and redo wait while a lamp is connecting or disconnecting',async()=>{
 });
 
 // Rows left in a room without a connection by earlier versions are connected on open.
-// The first press or key in the page; opening it alone connects nothing.
-async function act(app){app.dispatch(app.document.body,'keydown',{key:'Shift'});await app.settle()}
+// The first use of a control in the page; opening it alone connects nothing.
+async function act(app){app.dispatch(app.$('#undo'),'pointerdown');await app.settle()}
 
-test('opening Light Studio connects nothing until the owner acts in it',async()=>{
- for(const type of ['pointerdown','keydown']){
+test('opening Light Studio connects nothing until the owner uses it',async()=>{
+ for(const [type,extra] of [['pointerdown',{}],['keydown',{key:'Enter'}]]){
   const calls=[],app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls)});
   await app.advance(5000);
   assert.deepEqual(calls,[],'another site can open the page');
-  app.dispatch(app.document.body,type,{key:'Shift'});await app.advance(1500);
+  // Dismissing an unexpected window is not a use of Light Studio.
+  app.dispatch(app.document.body,'keydown',{key:'Escape'});
+  app.dispatch(app.$('#undo'),'keydown',{key:'Escape'});
+  app.dispatch(app.document.body,'keydown',{key:'Enter'});
+  app.dispatch(app.document.body,'pointerdown');await app.advance(5000);
+  assert.deepEqual(calls,[]);
+  app.dispatch(app.$('#undo'),type,extra);await app.advance(1500);
   assert.equal(calls.length,1,type);
-  app.dispatch(app.document.body,type,{key:'Shift'});await app.advance(1500);
+  await act(app);await app.advance(5000);
   assert.equal(calls.length,1,'one try per room entry');
  }
+});
+
+test('a lamp that discovery finds late is still connected in this visit',async()=>{
+ const calls=[],id=discovered().id;let devices=[];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),lights:acceptLights(calls),
+  discovery:()=>({connected:true,devices,providers:{govee:'scanning',hue:'ready'}})});
+ await act(app);await app.advance(5000);
+ assert.deepEqual(calls,[],'the scan has not found it');
+ devices=[discovered()];await app.advance(5000);
+ assert.deepEqual(calls,[['/api/lights/enroll',{id,room:'room-00000001'}]]);
+ await app.advance(10000);assert.equal(calls.length,1);
+});
+
+test('a lamp that is never found stops the discovery requests',async()=>{
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}}});
+ await act(app);await app.advance(120000);
+ const asked=app.requests.discovery.length;assert.equal(asked,20);
+ await app.advance(60000);assert.equal(app.requests.discovery.length,asked);
+});
+
+test('a lamp disconnected during the visit is not connected again by itself',async()=>{
+ const calls=[],id=discovered().id;let lights=[enrolledRow(id)];
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls)});
+ await act(app);await app.advance(1500);
+ lights=[];await app.advance(5000);
+ assert.deepEqual(calls,[]);
 });
 
 test('an unbound row is connected at the first owner action',async()=>{

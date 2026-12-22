@@ -2265,27 +2265,37 @@ function reconcileAfterRestore(before,after){
  render();
 }
 // Rows left in a room without a connection (by an earlier Light Studio) are connected once
-// per room entry, when the core's lights are known and discovery offers the lamp. A core
-// that does not answer, or restarts, leaves the row Not connected until the next entry;
-// a refusal takes it out of the room. Opening the page alone connects nothing: another site
-// can open it, and over plain HTTP on the LAN the browser does not mark such a navigation.
-// The first press or key in the page starts it.
-const LINK_LATER=['restarting','sync_active'];
-let unboundTried=-1,unboundAsking=false,ownerActed=false;
-function ownerAction(){if(ownerActed)return;ownerActed=true;connectUnbound()}
+// per room entry, when the core's lights are known and discovery offers the lamp; a scan
+// that has not found it yet is asked again for a while. A core that does not answer, or
+// restarts, leaves the row Not connected until the next entry; a refusal takes it out of
+// the room. Opening the page alone connects nothing: another site can open it, and over
+// plain HTTP on the LAN the browser does not mark such a navigation. The first use of a
+// control or an object in the page starts it; other presses and keys, such as Escape, do not.
+const LINK_LATER=['restarting','sync_active'],UNBOUND_ASKS=20;
+const OWNER_CONTROLS='button,input,select,a[href],[role="button"],[data-select],[data-lamp]';
+const PASSIVE_KEYS=['Escape','Tab','Shift','Control','Alt','Meta'];
+let unboundRoom=-1,unboundLeft=new Set(),unboundAsks=0,unboundNext=0,unboundAsking=false,ownerActed=false;
+function ownerAction(e){
+ if(ownerActed||e.type==='keydown'&&PASSIVE_KEYS.includes(e.key)||!e.target?.closest?.(OWNER_CONTROLS))return;
+ ownerActed=true;connectUnbound();
+}
 for(const type of ['pointerdown','keydown'])window.addEventListener(type,ownerAction,true);
 async function connectUnbound(){
- if(!ownerActed||!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
- const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id));
- if(!want().length){unboundTried=generation;return}
- unboundAsking=true;
+ if(!ownerActed||!serverReady||!enrollmentKnown||unboundAsking)return;
+ const generation=roomGeneration,waits=l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id);
+ // Only the rows found at the entry: a lamp disconnected later in the visit stays so.
+ if(unboundRoom!==generation){unboundRoom=generation;unboundLeft=new Set(lamps.filter(waits).map(l=>l.id));unboundAsks=0;unboundNext=0}
+ const want=()=>lamps.filter(l=>unboundLeft.has(l.id)&&waits(l));
+ unboundLeft=new Set(want().map(l=>l.id));
+ if(!unboundLeft.size||unboundAsks>=UNBOUND_ASKS||performance.now()<unboundNext)return;
+ unboundAsking=true;unboundAsks++;unboundNext=performance.now()+DISCOVERY_POLL_MS;
  try{const r=await fetch('/api/discovery',{cache:'no-store'});if(r.ok){const snap=await r.json();if(generation===roomGeneration){discovery=snap;if(takeTypes(snap?.types)&&!drag)render()}}}catch{}
  finally{unboundAsking=false}
- if(generation!==roomGeneration||unboundTried===generation)return;
- unboundTried=generation;
+ if(generation!==roomGeneration)return;
  for(const l of want()){
   const migrated=MIGRATED.some(s=>s.id===l.id),d=catalogRows().find(d=>migrated?d.layout_id===l.id:d.id===l.id);
   if(!d||catalogReason(migrated?{...d,selectable:true}:d))continue;
+  unboundLeft.delete(l.id);
   // A row that stays is not a failure to say: it is tried again at the next entry.
   l.unbound=true;const ticket={quiet:true};
   linkLamp(l,'connect',ticket).then(ok=>{
