@@ -24,6 +24,7 @@ from hue_area import AreaBusy, AreaShared
 from lights_can_communicate_v2_core.light_registry import (
     DEVICE_ID,
     LIGHT_ID,
+    MAX_ZONES,
     MODEL_ID,
     RegistryError,
 )
@@ -168,6 +169,10 @@ class LightEnrollment:
         with self.lock:
             hue = self._hue_ready(light_id)
         model = hue["model"] if MODEL_ID.match(hue["model"]) else "unknown"
+        # The catalog row's zones: the gateway needs them for a light for scenes only.
+        zones = hue.get("zones")
+        if type(zones) is not int or not 1 <= zones <= MAX_ZONES:
+            zones = 1
         # The bridge is called outside the lock, so Sync frames never wait for it.
         member, added, reason = None, False, "room"
         if self._in_sync_room(light_id):
@@ -178,10 +183,10 @@ class LightEnrollment:
                 if member is not None:
                     registry = self.registry.with_hue_light(
                         light_id, self.area.area_id, hue["light"], member["service"],
-                        member["segments"], model)
+                        member["segments"], model, zones)
                 else:
                     registry = self.registry.with_scene_hue_light(
-                        light_id, hue["light"], model, reason)
+                        light_id, hue["light"], model, reason, zones)
                 self._apply(registry)
         except RegistryError:
             if member is not None:

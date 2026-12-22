@@ -501,6 +501,28 @@ class EnrollmentTests(unittest.TestCase):
             LightRegistry.from_dict(sample()).with_scene_hue_light(
                 OTHER, NEW_STRIP, "LCX005", "elsewhere")
 
+    def test_a_hue_light_keeps_its_catalog_zones(self):
+        base = LightRegistry.from_dict(sample())
+        scene = base.with_scene_hue_light(NEW, NEW_STRIP, "LCX004", "room", 5)
+        self.assertEqual(scene.to_dict()["lights"][-1]["hue"]["zones"], 5)
+        self.assertEqual(LightRegistry.from_dict(scene.to_dict()), scene)
+        member = base.with_hue_light(NEW, AREA, NEW_STRIP, NEW_SERVICE, 3, "LCX004", 7)
+        self.assertEqual(member.to_dict()["lights"][-1]["hue"]["zones"], 7)
+        # Moving in and out of the area keeps them.
+        moved = scene.with_area_member(NEW, AREA, NEW_SERVICE, 2).with_outside(NEW, "room")
+        self.assertEqual(moved.to_dict()["lights"][-1]["hue"]["zones"], 5)
+        # A record without zones (a migrated light, an older file) still loads.
+        self.assertNotIn("zones", base.with_scene_hue_light(
+            NEW, NEW_STRIP, "LCX004", "room").to_dict()["lights"][-1]["hue"])
+        for zones in (0, 33, True, "5", 2.0, None):
+            data = scene.to_dict()
+            data["lights"][-1]["hue"]["zones"] = zones
+            with self.subTest(zones=zones), self.assertRaises(RegistryError):
+                LightRegistry.from_dict(data)
+            with self.subTest(zones=zones), self.assertRaises(RegistryError):
+                base.with_scene_hue_light(NEW, NEW_STRIP, "LCX004", "room",
+                                          zones if zones is not None else "x")
+
     def test_an_outside_reason_goes_only_with_no_channels(self):
         for change in ({"outside": "room"}, {"channels": [], "outside": "elsewhere"},
                        {"channels": []}):

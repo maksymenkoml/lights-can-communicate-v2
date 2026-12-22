@@ -414,6 +414,31 @@ def target_for(light, side, elapsed=0, brightness_scale=1):
     return target
 
 
+# The model of the two migrated Govee lamps, which their configuration does not name.
+LEGACY_GOVEE_MODEL = "H6076"
+
+
+def in_white_range(device, target):
+    """The target with its white moved into the configured Govee model's range.
+
+    The lamp turns dark outside its range. The two migrated lamps (sides ``left``
+    and ``right``, or ``govee-left``/``govee-right``) without a model are H6076
+    lamps, as the adapter's ``govee_models.white_range`` has them. Any other device
+    without a model gets the safe range of the core's Govee dictionary.
+    """
+    if "kelvin" not in target:
+        return target
+    from lights_can_communicate_v2_core.govee_catalog import profile
+    from lights_can_communicate_v2_core.light_registry import LEGACY_SIDES
+
+    model = device.get("sku") or device.get("model")
+    if model is None and (device.get("light") in LEGACY_SIDES
+                          or device.get("side") in LEGACY_SIDES.values()):
+        model = LEGACY_GOVEE_MODEL
+    low, high = profile(model)["kelvin"]
+    return {**target, "kelvin": max(low, min(high, target["kelvin"]))}
+
+
 def govee_commands(target):
     if not target["on"]:
         return []
@@ -438,7 +463,8 @@ def animate_frame(light, devices, elapsed, previous, statuses=None):
         if status is None or status.get("onOff") != 1:
             previous.pop(key, None)
             continue
-        target = target_for(light, device["side"], elapsed, device.get("brightness_scale", 1))
+        target = in_white_range(device, target_for(
+            light, device["side"], elapsed, device.get("brightness_scale", 1)))
         if target["on"] and target != previous.get(key):
             sent = False
             for command, data in govee_commands(target):
@@ -574,12 +600,12 @@ def run_sync(config, once=False, dry_run=False, interval=2):
         active_devices = []
         for device in config["targets"]:
             key = device_key(device)
-            target = target_for(
+            target = in_white_range(device, target_for(
                 light,
                 device["side"],
                 time.monotonic() - animation_started,
                 device.get("brightness_scale", 1),
-            )
+            ))
             if not target["on"]:
                 previous.pop(key, None)
                 continue

@@ -8,14 +8,11 @@ and are handled by role elsewhere; a Hue light enrolled later is planned here
 driven, so a rejoin finds the same light and its scenes.
 """
 
-import sys
 from pathlib import Path
 
+from core_path import add_core_to_path
 from govee_models import target_capabilities
 
-# The core archive, which the release mounts read-only next to the gateway modules.
-ARCHIVE = "lights-can-communicate-v2.pyz"
-PACKAGE = "lights_can_communicate_v2_core"
 REGISTRY_FILE = "lights.json"
 # Without a registry the gateway keeps the migrated lamps.
 LEGACY = (
@@ -29,20 +26,8 @@ MIGRATED_HUE_SLOTS = {"3": "hue-monitor", "4": "play-left", "5": "play-center",
                       "6": "play-right"}
 
 
-def _core_path():
-    # The release mounts the archive next to this module. The development
-    # Compose file mounts the package there, and a source checkout has it one
-    # level up.
-    here = Path(__file__).resolve().parent
-    for path, present in ((here / ARCHIVE, (here / ARCHIVE).is_file()),
-                          (here, (here / PACKAGE).is_dir()),
-                          (here.parent, (here.parent / PACKAGE).is_dir())):
-        if present and str(path) not in sys.path:
-            sys.path.append(str(path))
-
-
 def _registry_class():
-    _core_path()
+    add_core_to_path()
     from lights_can_communicate_v2_core.light_registry import LightRegistry
 
     return LightRegistry
@@ -88,23 +73,28 @@ def hue_plan(data):
     """Return the Hue lights enrolled after the migration, in slot order.
 
     Each is ``{slot, light, seed, model, channels, gradient}``. Like its native
-    light, a light is a gradient light when its model has several zones or it
-    streams several channels, and a color bulb otherwise. A gradient light outside
-    the Entertainment area (no channels, for scenes only) is a gradient light too.
+    light, a light is a gradient light when it streams several channels, and a
+    color bulb otherwise. A light outside the Entertainment area (no channels, for
+    scenes only) is a gradient light when its registry record keeps several zones
+    (its catalog row at enrollment). A record without zones counts as the core's
+    known-model table gives its model, else as one zone.
     """
     if data is None:
         return []
-    _core_path()
-    from lights_can_communicate_v2_core.discovery import hue_zones
+    add_core_to_path()
+    from lights_can_communicate_v2_core.discovery import known_zones
 
     lights = []
     for item in data["lights"]:
         if item["provider"] != "hue" or item["id"] in MIGRATED_HUE:
             continue
         model, channels = item["hue"].get("model", "unknown"), len(item["hue"]["channels"])
+        zones = item["hue"].get("zones")
+        if type(zones) is not int:
+            zones = known_zones("hue", model) or 1
         lights.append({"slot": item["virtual"]["id_v1"], "light": item["id"],
                        "seed": item["virtual"]["seed"], "model": model, "channels": channels,
-                       "gradient": channels > 1 or (hue_zones(model) or 1) > 1})
+                       "gradient": channels > 1 or zones > 1})
     return sorted(lights, key=lambda item: int(item["slot"]))
 
 
