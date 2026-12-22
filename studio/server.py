@@ -1114,6 +1114,8 @@ def handler_for(token_file, state_dir=None, catalog_fetch=None, live_fetch=None,
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            # Another site must not frame the page and lead the owner's clicks into it.
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
 

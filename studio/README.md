@@ -15,9 +15,11 @@ explicit asset list (`/`, `/app.js`, `/style.css` and the self-hosted
 Commissioner font, SIL OFL 1.1, see `static/fonts/OFL.txt`). Project and state
 files and credentials are never served. The page makes no external requests.
 A request the browser marks `Sec-Fetch-Site: cross-site` gets 403, the page itself
-included: another site cannot open Light Studio, whose room open connects the
-room's unconnected lamps. A typed address, a bookmark, a reload and same-origin or
-same-site links open it as usual.
+included. Browsers send that header only to HTTPS and loopback addresses, so over
+plain HTTP on the LAN another site can still open the page. Opening it therefore
+changes nothing: a room's unconnected lamps are connected only after the first press
+or key in the page. No other site can show the page in a frame
+(`frame-ancestors 'none'`).
 
 ## The room
 
@@ -296,8 +298,8 @@ not in that list shows "Not connected".
   again. Redo works the same way. A lamp that undo or redo disconnects stays drawn
   and saved in its room until the answer, as with Remove.
 - **Open** Light Studio or enter a room: a row that is in the room but not
-  connected (left by an earlier version) is connected, when the core lists its
-  lights and discovery offers the lamp. Every other connect is the owner's edit
+  connected (left by an earlier version) is connected at the first press or key in
+  the page, when the core lists its lights and discovery offers the lamp. Every other connect is the owner's edit
   in the room (a placement, a return, an undo or redo) and is sent with
   `"placed": true`. If the adapter does not answer, the row
   stays "Not connected" and is tried again the next time.

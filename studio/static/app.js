@@ -2267,11 +2267,15 @@ function reconcileAfterRestore(before,after){
 // Rows left in a room without a connection (by an earlier Light Studio) are connected once
 // per room entry, when the core's lights are known and discovery offers the lamp. A core
 // that does not answer, or restarts, leaves the row Not connected until the next entry;
-// a refusal takes it out of the room.
+// a refusal takes it out of the room. Opening the page alone connects nothing: another site
+// can open it, and over plain HTTP on the LAN the browser does not mark such a navigation.
+// The first press or key in the page starts it.
 const LINK_LATER=['restarting','sync_active'];
-let unboundTried=-1,unboundAsking=false;
+let unboundTried=-1,unboundAsking=false,ownerActed=false;
+function ownerAction(){if(ownerActed)return;ownerActed=true;connectUnbound()}
+for(const type of ['pointerdown','keydown'])window.addEventListener(type,ownerAction,true);
 async function connectUnbound(){
- if(!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
+ if(!ownerActed||!serverReady||!enrollmentKnown||unboundAsking||unboundTried===roomGeneration)return;
  const generation=roomGeneration,want=()=>lamps.filter(l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id));
  if(!want().length){unboundTried=generation;return}
  unboundAsking=true;
