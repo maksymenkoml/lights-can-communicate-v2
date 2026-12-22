@@ -3538,11 +3538,24 @@ test('a failed discovery request connects nothing from an older answer',async()=
  assert.equal(calls.length,1,'the next answer connects it');
 });
 
+test('a lamp another page connected and removed between two requests is not connected again',async()=>{
+ const calls=[];let devices=[],lights=[],hold=null;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls),
+  discovery:async()=>{if(hold)await hold;return {connected:true,devices,providers:{govee:'ready',hue:'ready'}}}});
+ let answer;hold=new Promise(done=>{answer=done});
+ await act(app);
+ // The other page connects and removes it, here while a request runs.
+ lights=[enrolledRow(discovered().id)];await app.advance(1500);
+ lights=[];devices=[discovered()];await app.advance(1500);
+ hold=null;answer();await app.advance(10000);
+ assert.deepEqual(calls,[]);
+});
+
 test('a lamp that is never found stops the discovery requests',async()=>{
  const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}}});
- await act(app);await app.advance(120000);
+ await act(app);await app.advance(65000);
  const asked=app.requests.discovery.length;assert.equal(asked,20);
- await app.advance(60000);assert.equal(app.requests.discovery.length,asked);
+ await app.advance(10000);assert.equal(app.requests.discovery.length,asked);
 });
 
 test('a lamp disconnected during the visit is not connected again by itself',async()=>{

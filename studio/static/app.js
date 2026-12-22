@@ -2285,10 +2285,12 @@ async function connectUnbound(){
  const generation=roomGeneration,waits=l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id);
  // Only the rows found at the entry: a lamp disconnected later in the visit stays so.
  if(unboundRoom!==generation){unboundAsk?.abort();unboundAsk=null;unboundRoom=generation;unboundLeft=new Set(lamps.filter(waits).map(l=>l.id));unboundAsks=0;unboundNext=0}
- if(unboundAsk||!unboundLeft.size||unboundAsks>=UNBOUND_ASKS||performance.now()<unboundNext)return;
+ if(!unboundLeft.size||unboundAsks>=UNBOUND_ASKS)return;
+ // On every poll, also between two requests: a lamp another page connected meanwhile is
+ // done here, so it is not connected again when that page removes it.
  const want=()=>lamps.filter(l=>unboundLeft.has(l.id)&&waits(l));
  unboundLeft=new Set(want().map(l=>l.id));
- if(!unboundLeft.size)return;
+ if(unboundAsk||!unboundLeft.size||performance.now()<unboundNext)return;
  const ask=unboundAsk=new AbortController(),timer=setTimeout(()=>ask.abort(),UNBOUND_ASK_MS);
  let fresh=null;unboundAsks++;unboundNext=performance.now()+DISCOVERY_POLL_MS;
  try{const r=await fetch('/api/discovery',{signal:ask.signal,cache:'no-store'});if(r.ok)fresh=await r.json()}catch{}
