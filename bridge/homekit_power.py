@@ -217,7 +217,10 @@ class HomeKitPower:
         with self.lock:
             return (self.intent[light]["on"] is on and not self.unconfirmed[light]
                     and (self.confirmed[light] or not on) and observed.get("on") is on
-                    and not (on and light in self.unrestored))
+                    # On, but without its look or with other sections lit than wanted.
+                    and not (on and light in self.sections and (
+                        light in self.unrestored or self.wired[light]
+                        != set(sections.lit(self.intent[light]["zones"])))))
 
     def wrap(self, sender):
         def send(device, command, data):

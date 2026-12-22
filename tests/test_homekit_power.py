@@ -974,6 +974,18 @@ class HomeKitZoneTests(unittest.TestCase):
             sections.switch("top", False), sections.switch("lower", False),
             sections.switch("ring", True)])])
 
+    def test_a_zone_on_without_its_switches_is_not_settled(self):
+        self.assertTrue(self.power.sync_hold("govee-left"))
+        self.assertTrue(self.zone(zone="top", on=False))
+        self.lamps.undelivered.add("ptReal")
+        self.assertFalse(self.zone(zone="ring", on=True))
+        # The lamp came on with the top and the ring; Home wants only the ring.
+        self.assertEqual(self.zones()["order"], ["ring"])
+        self.assertFalse(self.power.settled("govee-left", True))
+        self.lamps.undelivered.clear()
+        self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
+        self.assertTrue(self.power.settled("govee-left", True))
+
     def test_a_power_on_without_its_look_is_not_settled(self):
         self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
         self.assertTrue(self.zone(zone="ring", brightness=20))

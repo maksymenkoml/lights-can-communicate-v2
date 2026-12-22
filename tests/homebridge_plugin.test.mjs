@@ -916,7 +916,7 @@ test('brightness 0 joins the zone batch as an Off; a written On wins over it', a
     { top: false, ring: false }, { ring: false }, { ring: true }, { ring: true }]);
 });
 
-test('a zone the core left off is shown off after HAP stored the written On', async () => {
+test('a zone the core left off is shown off after HAP stored the written On', async t => {
   const { platform } = zonedHarness();
   await platform.start();
   const { accessory } = platform.lamps.get(TABLE);
@@ -927,13 +927,16 @@ test('a zone the core left off is shown off after HAP stored the written On', as
   assert.equal(bulb(accessory, 'lower').getCharacteristic(C.On).value, false);
   assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
   // A queued color write of the same light does not hold the correction back.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dimmed = bulb(accessory, 'ring').getCharacteristic(C.Brightness).handleSetRequest(0);
-  await new Promise(resolve => setTimeout(resolve, 95));
+  t.mock.timers.tick(99);
   const colored = bulb(accessory, 'ring').getCharacteristic(C.Hue).handleSetRequest(200);
+  t.mock.timers.tick(1);
   await dimmed;
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(platform.lamps.get(TABLE).bulbs.find(item => item.zone === 'ring').pending);
   assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+  t.mock.timers.tick(1000);
   await colored;
 });
 
