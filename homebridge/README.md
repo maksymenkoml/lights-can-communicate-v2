@@ -77,7 +77,8 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   subtype `lower` (On, Brightness, ColorTemperature), named "Ring" and "Lower"
   and advertising 154-370 mired (6500-2700 K). Their writes carry
   `"zone": "ring"` or `"zone": "lower"`; hue and saturation are batched per
-  light. Home may rename them; those names stay in Home and are not sent to the
+  light. On and Off writes of the three lights within 100 ms go out as one
+  intent, `"zones": {"top": false, "ring": false}`. Home may rename them; those names stay in Home and are not sent to the
   core. Every other lamp keeps the single Lightbulb. A restored accessory gets
   the two services when the core lists zones for it; services that an
   accessory without zones already has are left alone. The IIDs of the existing
@@ -88,7 +89,10 @@ Single Cached Accessory). The new accessory needs its room and scenes once.
   color writer closed until native On is confirmed, and applies Home
   brightness and color only while no scene or Sync owns the lamp. A power-only
   On sends the stored brightness but never the stored color, so the lamp resumes
-  its own last mode, such as a Govee app scene. A write that the core cannot
+  its own last mode, such as a Govee app scene; on a sectioned lamp it sends the
+  section switches only when other zones must light than the lamp kept, because
+  any section switch ends an app scene, plus a look that Home changed meanwhile;
+  a look that repeats what Home already has is not sent while the light is off. A write that the core cannot
   confirm is reported to HomeKit as a communication failure.
 - Requests to `/homekit` are signed with HMAC-SHA256 over method, path, time,
   a one-time nonce and the body hash; the credential itself never travels, a

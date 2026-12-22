@@ -8,6 +8,9 @@
  * other lamp keeps exactly the layout above.
  */
 export const BATCH_MS = 30;
+// Home switches the lights of a sectioned lamp with one write per light; those within
+// this window go to the core as one intent. A lone section switch ends a Govee app scene.
+export const ZONE_BATCH_MS = 100;
 export const NAME_MAX = 64; // HAP limit of the Name characteristic
 // ColorTemperature range in mired: the HAP limits, and the HAP default that a lamp
 // keeps when the core names no range for its model.
@@ -83,6 +86,7 @@ export class Lamp {
       || accessory.addService(Service.Lightbulb);
     this.primary = { zone: this.zoned ? 'top' : null, service: this.service, values: {}, pending: null };
     this.bulbs = [this.primary];
+    this.pendingSwitches = null;
     // The Lightbulb ConfiguredName is what Apple Home writes when the owner
     // renames the lamp. It is the one identifier beyond the Govee plugin's. A new one
     // takes the name Home already shows (the AccessoryInformation ConfiguredName), so a
@@ -116,7 +120,8 @@ export class Lamp {
   wire(bulb, color) {
     const { Characteristic } = this.hap;
     const characteristic = (type) => bulb.service.getCharacteristic(type);
-    characteristic(Characteristic.On).onSet(value => this.send(bulb, { on: value === true }));
+    characteristic(Characteristic.On).onSet(value => (bulb.zone
+      ? this.switchZone(bulb.zone, value === true) : this.send(bulb, { on: value === true })));
     characteristic(Characteristic.Brightness)
       .onSet(value => this.send(bulb, { brightness: Math.round(value) }));
     if (color) {
@@ -194,11 +199,29 @@ export class Lamp {
     return bulb.pending.promise;
   }
 
+  /** Send the zones that Home switches together as one intent. */
+  switchZone(zone, on) {
+    if (!this.pendingSwitches) {
+      const pending = { zones: {} };
+      pending.promise = new Promise(resolve => setTimeout(resolve, ZONE_BATCH_MS)).then(() => {
+        this.pendingSwitches = null;
+        return this.submit({ device: this.deviceId, zones: pending.zones });
+      });
+      this.pendingSwitches = pending;
+    }
+    this.pendingSwitches.zones[zone] = on;
+    return this.pendingSwitches.promise;
+  }
+
   async forward(bulb, fields) {
     // A sectioned lamp refuses whole-lamp brightness and color: name the zone.
     const intent = bulb.zone
       ? { device: this.deviceId, zone: bulb.zone, ...fields }
       : { device: this.deviceId, ...fields };
+    return this.submit(intent);
+  }
+
+  async submit(intent) {
     try {
       const lights = await this.client.set(intent);
       this.update(lights?.[this.deviceId]);

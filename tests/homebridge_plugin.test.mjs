@@ -852,7 +852,7 @@ test('a primary write sends zone top', async () => {
   ]);
   await service.getCharacteristic(C.ColorTemperature).handleSetRequest(300);
   assert.deepEqual(client.sent, [
-    { device: TABLE, zone: 'top', on: false },
+    { device: TABLE, zones: { top: false } },
     { device: TABLE, zone: 'top', brightness: 55 },
     { device: TABLE, zone: 'top', hue: 120, saturation: 80 },
     { device: TABLE, zone: 'top', color_temperature: 300 },
@@ -877,13 +877,27 @@ test('ring and lower writes send their zone; each zone batches its own color', a
   ]);
   const colors = client.sent.slice(3);
   assert.deepEqual(client.sent.slice(0, 3), [
-    { device: TABLE, zone: 'ring', on: false },
+    { device: TABLE, zones: { ring: false } },
     { device: TABLE, zone: 'lower', brightness: 33 },
     { device: TABLE, zone: 'lower', color_temperature: 200 },
   ]);
   assert.deepEqual(colors.sort((a, b) => a.zone.localeCompare(b.zone)), [
     { device: TABLE, zone: 'ring', hue: 10, saturation: 20 },
     { device: TABLE, zone: 'top', hue: 300, saturation: 40 },
+  ]);
+});
+
+test('zones that Home switches together go to the core as one intent', async () => {
+  const { platform, client } = zonedHarness();
+  await platform.start();
+  const { accessory } = platform.lamps.get(TABLE);
+  const all = on => Promise.all([undefined, 'ring', 'lower'].map(
+    subtype => bulb(accessory, subtype).getCharacteristic(C.On).handleSetRequest(on)));
+  await all(false);
+  await all(true);
+  assert.deepEqual(client.sent, [
+    { device: TABLE, zones: { top: false, ring: false, lower: false } },
+    { device: TABLE, zones: { top: true, ring: true, lower: true } },
   ]);
 });
 

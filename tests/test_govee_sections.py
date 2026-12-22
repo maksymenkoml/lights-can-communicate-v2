@@ -111,21 +111,6 @@ class RuleTests(unittest.TestCase):
         sections.turn_off(zones, "top")
         self.assertEqual(sections.lit(zones), ["ring", "lower"])
 
-    def test_section_set_sends_offs_first(self):
-        zones = sections.default_zones()
-        zones["ring"].update(hue=0, saturation=100, kelvin=None, brightness=40)
-        zones["top"]["brightness"] = 70
-        frames = sections.section_set(zones)
-        self.assertEqual(frames, [
-            sections.switch("lower", False),
-            sections.switch("top", True),
-            sections.white("top", 2700),
-            sections.brightness("top", 70),
-            sections.switch("ring", True),
-            sections.colour("ring", (255, 0, 0)),
-            sections.brightness("ring", 40),
-        ])
-
     def test_section_switches_send_no_look(self):
         zones = sections.default_zones()
         zones["ring"].update(hue=0, saturation=100, kelvin=None, brightness=40)
@@ -136,12 +121,11 @@ class RuleTests(unittest.TestCase):
             sections.switch("lower", True),
         ])
 
-    def test_section_set_sends_no_colour_when_a_zone_has_neither(self):
+    def test_zone_frames_send_no_colour_when_a_zone_has_neither(self):
         zones = sections.default_zones()
         zones["top"]["kelvin"] = None
-        frames = sections.section_set(zones)
-        self.assertEqual(
-            frames[1:3], [sections.switch("top", True), sections.brightness("top", 100)])
+        self.assertEqual(sections.zone_frames(zones, "top"), [
+            sections.switch("top", True), sections.brightness("top", 100)])
 
     def test_zone_frames_show_one_zone(self):
         zones = sections.default_zones()

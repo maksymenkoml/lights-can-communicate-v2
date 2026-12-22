@@ -224,20 +224,11 @@ def zone_frames(zones, zone):
     return [switch(zone, True), *_look(zones, zone), brightness(zone, zones[zone]["brightness"])]
 
 
-def section_set(zones):
-    """The frames that make the lamp show every zone: the offs first, then each lit zone."""
-    active = lit(zones)
-    frames = [switch(name, False) for name in ZONES if name not in active]
-    for name in active:
-        frames.extend(zone_frames(zones, name))
-    return frames
-
-
 def section_switches(zones):
     """The frames that switch every zone as the state says, with no colour or brightness.
 
-    A power-only On sends these, so the lamp keeps its own mode (such as a Govee app
-    scene) on the sections it lights.
+    The offs come first. Any section switch ends a Govee app scene, even one for a
+    section that is already lit (checked on the owner's lamp on 2026-12-21).
     """
     active = lit(zones)
     return ([switch(name, False) for name in ZONES if name not in active]
