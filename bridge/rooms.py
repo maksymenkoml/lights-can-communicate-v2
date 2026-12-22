@@ -573,6 +573,20 @@ class Rooms:
             index["lights"][light] = room
             self.write_index(index)
 
+    def unplace(self, light, room, previous):
+        """Undo ``place(light, room)`` for this light only: put its recorded room back to
+        ``previous`` (None: no record), unless another change has moved it since."""
+        with self.lock:
+            index = self.index()
+            if index["lights"].get(light) != room:
+                return
+            # A previous room deleted meanwhile cannot take the light back.
+            if previous is None or previous not in index["rooms"]:
+                del index["lights"][light]
+            else:
+                index["lights"][light] = previous
+            self.write_index(index)
+
     def place_sync_box(self, room):
         """Register the Sync Box in ``room``, or in no room with None."""
         with self.lock:

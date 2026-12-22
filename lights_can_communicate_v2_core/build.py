@@ -10,6 +10,7 @@ from . import __version__
 
 RUNTIME_MODULES = (
     "live_adapter",
+    "core_path",
     "desk_layout",
     "rooms",
     "room_groups",
@@ -51,10 +52,11 @@ RUNTIME_MODULES = (
 )
 CORE_MODULES = (
     "__init__", "__main__", "config", "cli", "discovery", "hue_discovery", "live_preview",
-    "native_profile", "light_registry", "services", "container",
+    "native_profile", "light_registry", "services", "container", "lamp_types", "govee_catalog",
 )
 SETUP_FILES = {
     "setup_studio.py": "server.py",
+    "light_changes.py": "light_changes.py",
     "static/index.html": "static/index.html",
     "static/app.js": "static/app.js",
     "static/style.css": "static/style.css",

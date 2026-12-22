@@ -392,6 +392,15 @@ class RoomManagementTests(unittest.TestCase):
             self.rooms.create("Room")
         self.refused("room_limit", self.rooms.create, "Eleventh")
 
+    def test_unplace_back_to_a_deleted_room_removes_the_record(self):
+        first, second = self.rooms.create("Bedroom"), self.rooms.create("Kitchen")
+        light = "device-" + "e" * 32
+        self.rooms.place(light, second)
+        self.rooms.delete(first, set())
+        # The light was in the deleted room before: it is in no recorded room now.
+        self.rooms.unplace(light, second, first)
+        self.assertNotIn(light, self.rooms.index()["lights"])
+
     def test_rename_and_reorder(self):
         room = self.rooms.create("Bedroom")
         self.rooms.rename(FIRST_ROOM, "Study")

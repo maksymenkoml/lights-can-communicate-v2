@@ -315,6 +315,10 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .lp-divider{height:1px;margin:6px 10px;background:var(--line)}
 .lp-row.found .lp-glyph{color:var(--text)}
 .lp-row.found.unavailable{opacity:.5}
+/* The type list asked before a found lamp without a type is placed. */
+.lp-head.lp-ask{justify-content:flex-start;gap:4px;padding-left:0}
+.lp-row.type-row{min-height:36px;cursor:pointer}
+.lp-row.type-row .lp-glyph{color:var(--text)}
 .lp-row.lamp-row{grid-template-columns:22px 1fr auto 28px;cursor:pointer}
 .lp-row.lamp-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .lp-remove{opacity:0}
@@ -384,7 +388,6 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 #object-menu .card-alert{margin:4px 0 8px}
 #object-menu .card-field{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;padding:0 14px;border-top:1px solid var(--line);font-size:var(--fs-ui);white-space:nowrap;color:var(--text)}
 #object-menu .card-field.disabled{opacity:.45}
-#object-menu .card-prompt{font-size:var(--fs-title);font-weight:600;color:var(--text);overflow-wrap:anywhere}
 #object-menu .card-switch{display:grid;place-items:center;padding:4px;margin-right:-4px;border-radius:var(--r-ctl)}
 #object-menu .card-switch[aria-checked=true] .switch{background:var(--accent)}
 #object-menu .card-switch[aria-checked=true] .switch i{transform:translateX(11px)}
@@ -404,6 +407,11 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 #object-menu .card-back{display:flex;align-items:center;gap:6px;padding:10px 14px 8px 8px}
 #object-menu .card-back b{font-weight:600;font-size:var(--fs-title)}
 #object-menu .card-back .card-sub{margin:0}
+#object-menu .card-types .card-row{height:32px}
+#object-menu .card-row .type-glyph{flex:none;display:flex;color:var(--muted)}
+#object-menu .card-row .type-glyph svg{width:16px;height:17px}
+#object-menu .card-row[aria-pressed="true"]{color:var(--accent)}
+#object-menu .card-row[aria-pressed="true"] .type-glyph{color:var(--accent)}
 #object-menu .card-select{position:relative;display:flex;align-items:center}
 #object-menu .card-select select{appearance:none;font:inherit;font-size:var(--fs-ui);color:var(--text);background:var(--canvas);border:0;border-radius:var(--r-ctl);height:28px;padding:0 26px 0 9px;cursor:pointer;max-width:160px}
 #object-menu .card-select svg{position:absolute;right:8px;width:11px;height:11px;color:var(--muted);pointer-events:none}
@@ -641,6 +649,9 @@ button.lp-row:hover,div.lp-row[data-list-lamp]:hover{background:color-mix(in srg
 .setup-lamps>:not(h3)+h3{margin-top:14px}
 .setup-lamps .note{padding:4px 10px 0}
 .setup-lamps>.btn{margin:8px 10px 0}
+/* The type list a found lamp without a type asks with. */
+.setup-lamps.setup-types h3{color:var(--text);font-size:var(--fs-ui);font-weight:600}
+.setup-lamps.setup-types .note{padding:2px 10px 6px}
 .setup .lp-status.ok{display:flex;align-items:center;gap:4px;color:var(--ok)}
 .setup .lp-status svg{width:15px;height:15px}
 .setup-do{display:grid;gap:10px;margin:0;padding-left:18px;line-height:1.45}

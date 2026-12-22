@@ -294,7 +294,10 @@ class HomeKitPowerTests(unittest.TestCase):
                         {"light": "govee-left", "on": 1},
                         {"light": "govee-left", "brightness": 101},
                         {"light": "govee-left", "hue": 400},
-                        {"light": "govee-left", "color_temperature": 90},
+                        # Outside the HomeKit limits of 50-500 mired.
+                        {"light": "govee-left", "color_temperature": 49},
+                        {"light": "govee-left", "color_temperature": 501},
+                        {"light": "govee-left", "color_temperature": 250.0},
                         {"light": "govee-left", "unexpected": True}, ["govee-left"]):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 self.power.set(payload)
@@ -355,6 +358,65 @@ class HomeKitPowerTests(unittest.TestCase):
         ])
         self.assertTrue(all(e["timestamp"].endswith("Z")
                             for e in self.power.snapshot()["events"]))
+
+
+class HomeKitWhiteRangeTests(unittest.TestCase):
+    """Home's color temperature stays inside the lamp model's white range."""
+
+    def power(self, model=None, light="govee-left", saved=None):
+        temp = TemporaryDirectory(prefix="tmp_homekit_white_")
+        self.addCleanup(temp.cleanup)
+        state = Path(temp.name) / "homekit-power.json"
+        if saved is not None:
+            state.write_text(json.dumps({"version": 2, "lights": {light: saved}}))
+        items = targets()
+        items[0]["light"] = light
+        if model is not None:
+            items[0]["model"] = model
+        self.lamps = FakeLamps()
+        self.lamps.native[light] = self.lamps.native.pop("govee-left")
+        self.lamps.reachable[light] = self.lamps.reachable.pop("govee-left")
+        self.lamps.lights[LEFT] = light
+        power = HomeKitPower(items, state, self.lamps.send, self.lamps.observe,
+                             clock=self.lamps.clock, sleep=self.lamps.sleep)
+        power.tick()
+        return power
+
+    def white(self, model, mired, light="govee-left"):
+        """The kelvin sent and the mired Home reads back after a Home write."""
+        power = self.power(model, light)
+        self.lamps.sent.clear()
+        self.assertTrue(power.set({"light": light, "color_temperature": mired}))
+        sent = [data["colorTemInKelvin"] for _, command, data in self.lamps.sent
+                if command == "colorwc"]
+        return sent, power.state()["lights"][light]["color_temperature"]
+
+    def test_home_white_is_clamped_and_read_back_clamped(self):
+        # 500 mired is 2000 K: the H60B0 turns dark below 2700 K (370 mired).
+        self.assertEqual(self.white("H60B0", 500), ([2700], 370))
+        self.assertEqual(self.white("H6076", 500), ([2200], 455))
+        # 111 mired is 9009 K: an unknown model gets the safe 6500 K (154 mired).
+        self.assertEqual(self.white("H9999", 111), ([6500], 154))
+        self.assertEqual(self.white(None, 111, light="lamp-new"), ([6500], 154))
+        # The migrated lamps without a model are H6076 lamps.
+        self.assertEqual(self.white(None, 500), ([2200], 455))
+        self.assertEqual(self.white("H60B0", 250), ([4000], 250))
+
+    def test_a_saved_white_outside_the_range_is_moved_into_it(self):
+        power = self.power("H60B0", saved={"on": True, "kelvin": 2000})
+        self.assertEqual(power.intent["govee-left"]["kelvin"], 2700)
+        self.assertEqual(power.state()["lights"]["govee-left"]["color_temperature"], 370)
+
+    def test_the_wire_advertises_the_model_range_in_mired(self):
+        for model, light, expected in (("H60B0", "govee-left", [154, 370]),
+                                       ("H6076", "govee-left", [154, 455]),
+                                       ("H9999", "govee-left", [154, 370]),
+                                       (None, "govee-left", [154, 455]),
+                                       (None, "lamp-new", [154, 370]),
+                                       ("H1771", "govee-left", [111, 500])):
+            with self.subTest(model=model, light=light):
+                lamp = self.power(model, light).wire_state()["lights"][LEFT]
+                self.assertEqual(lamp["color_temperature_range"], expected)
 
 
 class HomeKitWireTests(unittest.TestCase):
