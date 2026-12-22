@@ -2285,8 +2285,8 @@ async function connectUnbound(){
  const generation=roomGeneration,waits=l=>l.enabled!==false&&linkable(l.id)&&!enrolled.has(l.id)&&!linkState(l)&&!leaving.has(l.id);
  // Only the rows found at the entry: a lamp disconnected later in the visit stays so.
  if(unboundRoom!==generation){unboundAsk?.abort();unboundAsk=null;unboundRoom=generation;unboundLeft=new Set(lamps.filter(waits).map(l=>l.id));unboundAsks=0;unboundNext=0}
- if(!unboundLeft.size||unboundAsks>=UNBOUND_ASKS)return;
- // On every poll, also between two requests: a lamp another page connected meanwhile is
+ if(!unboundLeft.size||unboundAsks>=UNBOUND_ASKS&&!unboundAsk)return;
+ // On every poll, also between two requests and during the last one: a lamp another page connected meanwhile is
  // done here, so it is not connected again when that page removes it.
  const want=()=>lamps.filter(l=>unboundLeft.has(l.id)&&waits(l));
  unboundLeft=new Set(want().map(l=>l.id));

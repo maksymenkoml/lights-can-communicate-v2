@@ -3551,6 +3551,18 @@ test('a lamp another page connected and removed between two requests is not conn
  assert.deepEqual(calls,[]);
 });
 
+test('a lamp another page connected and removed during the last request is not connected again',async()=>{
+ const calls=[],none={connected:true,devices:[],providers:{govee:'ready',hue:'ready'}};let lights=[],answer;
+ const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls),
+  discovery:n=>n<20?none:new Promise(done=>{answer=done})});
+ await act(app);
+ while(app.requests.discovery.length<20)await app.advance(1000);
+ lights=[enrolledRow(discovered().id)];await app.advance(1500);
+ lights=[];await app.advance(1500);
+ answer({...none,devices:[discovered()]});await app.advance(1500);
+ assert.deepEqual(calls,[]);
+});
+
 test('a lamp that is never found stops the discovery requests',async()=>{
  const app=await harness({layout:withThird(),live:()=>liveOk({lights:[]}),discovery:{connected:true,devices:[],providers:{govee:'ready',hue:'ready'}}});
  await act(app);await app.advance(65000);
