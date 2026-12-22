@@ -926,6 +926,15 @@ test('a zone the core left off is shown off after HAP stored the written On', as
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(bulb(accessory, 'lower').getCharacteristic(C.On).value, false);
   assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+  // A queued color write of the same light does not hold the correction back.
+  const dimmed = bulb(accessory, 'ring').getCharacteristic(C.Brightness).handleSetRequest(0);
+  await new Promise(resolve => setTimeout(resolve, 95));
+  const colored = bulb(accessory, 'ring').getCharacteristic(C.Hue).handleSetRequest(200);
+  await dimmed;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(platform.lamps.get(TABLE).bulbs.find(item => item.zone === 'ring').pending);
+  assert.equal(bulb(accessory, 'ring').getCharacteristic(C.Brightness).value, 50);
+  await colored;
 });
 
 test('the lower light has no hue or saturation', async () => {

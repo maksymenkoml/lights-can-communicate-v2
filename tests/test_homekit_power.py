@@ -973,12 +973,19 @@ class HomeKitZoneTests(unittest.TestCase):
         self.assertEqual(self.frames(), [sections.command([
             sections.switch("top", False), sections.switch("lower", False),
             sections.switch("ring", True)])])
-        # A whole-lamp On that failed so is not settled: the next one repeats it.
+
+    def test_a_power_on_without_its_look_is_not_settled(self):
         self.assertTrue(self.power.set({"light": "govee-left", "on": False}))
-        self.assertTrue(self.zone(zones={"ring": True, "lower": True}))
-        self.assertTrue(self.power.settled("govee-left", True))
-        self.power.wired["govee-left"] = {"top"}
+        self.assertTrue(self.zone(zone="ring", brightness=20))
+        self.lamps.undelivered.add("ptReal")
+        self.assertFalse(self.power.set({"light": "govee-left", "on": True}))
         self.assertFalse(self.power.settled("govee-left", True))
+        self.lamps.undelivered.clear()
+        self.lamps.sent.clear()
+        self.assertTrue(self.power.set({"light": "govee-left", "on": True}))
+        self.assertTrue(self.power.settled("govee-left", True))
+        self.assertIn(sections.command([sections.brightness("ring", 20)])["command"][0],
+                      self.frames()[0]["command"])
 
     def test_a_restart_keeps_what_the_next_on_needs(self):
         self.assertTrue(self.zone(zones={"top": False, "ring": False}))

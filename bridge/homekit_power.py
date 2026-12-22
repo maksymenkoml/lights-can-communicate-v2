@@ -101,6 +101,8 @@ class HomeKitPower:
         # The sections the lamp itself has lit, as last switched by a delivered
         # frame: it keeps them while it is off.
         self.wired = {}
+        # Sectioned lamps that came on without the section frames they needed.
+        self.unrestored = set()
         self.intent = self._load()
         if self.migrated:
             # Rewrite the converted state once; the old keys are never read again.
@@ -215,9 +217,7 @@ class HomeKitPower:
         with self.lock:
             return (self.intent[light]["on"] is on and not self.unconfirmed[light]
                     and (self.confirmed[light] or not on) and observed.get("on") is on
-                    # The lamp came on, but its sections were not switched in step.
-                    and (not on or light not in self.sections or self.wired[light]
-                         == set(sections.lit(self.intent[light]["zones"]))))
+                    and not (on and light in self.unrestored))
 
     def wrap(self, sender):
         def send(device, command, data):
@@ -600,10 +600,11 @@ class HomeKitPower:
         if frames and not self._send_frames(light, frames):
             return False
         with self.lock:
-            known = (set(self.unsent[light]), self.wired[light])
+            wired = set(sections.lit(self.intent[light]["zones"]))
+            changed = wired != self.wired[light] or not self.unsent[light].isdisjoint(shown)
             self.unsent[light].difference_update(shown)
-            self.wired[light] = set(sections.lit(self.intent[light]["zones"]))
-            if (self.unsent[light], self.wired[light]) != known:
+            self.wired[light] = wired
+            if changed:
                 try:
                     self._save()
                 except OSError:
@@ -700,7 +701,12 @@ class HomeKitPower:
             frames, shown = self._power_on_frames(light, zones)
             # The lamp is on: without its section frames it would show other zones
             # than Home, so a failed send is tried again and then reported.
-            return self._deliver(light, frames, shown) or self._deliver(light, frames, shown)
+            restored = (self._deliver(light, frames, shown)
+                        or self._deliver(light, frames, shown))
+            if not restored:
+                with self.lock:
+                    self.unrestored.add(light)
+            return restored
         return confirmed
 
     def _switch(self, light, on):
@@ -708,6 +714,7 @@ class HomeKitPower:
         with self._slot(light), self.lock:
             # Holding the gate lock here waits out any in-flight color send.
             self.zone_off.discard(light)
+            self.unrestored.discard(light)
             self.intent[light]["on"] = on
             self.confirmed[light] = False
             self.unconfirmed[light] = True

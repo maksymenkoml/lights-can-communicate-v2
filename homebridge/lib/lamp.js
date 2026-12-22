@@ -206,17 +206,18 @@ export class Lamp {
    */
   switchZone(zone, on, dimmed = false) {
     if (!this.pendingSwitches) {
-      const pending = { dimmed: {}, zones: {} };
+      const pending = { zones: {} };
       pending.promise = new Promise(resolve => setTimeout(resolve, ZONE_BATCH_MS)).then(async () => {
         this.pendingSwitches = null;
-        await this.submit({ device: this.deviceId, zones: { ...pending.dimmed, ...pending.zones } });
+        await this.submit({ device: this.deviceId, zones: pending.zones });
         // HAP stores the written values once the write handlers return. The core may
         // have left a zone as it was, so its answer is shown again right after.
         setImmediate(() => this.settle());
       });
       this.pendingSwitches = pending;
     }
-    this.pendingSwitches[dimmed ? 'dimmed' : 'zones'][zone] = on;
+    const { zones } = this.pendingSwitches;
+    if (!dimmed || !(zone in zones)) zones[zone] = on;
     return this.pendingSwitches.promise;
   }
 
@@ -225,8 +226,7 @@ export class Lamp {
     const { Characteristic } = this.hap;
     // A newer write is on its way: its own answer is shown instead.
     if (this.pendingSwitches) return;
-    for (const { service, values, pending } of this.bulbs) {
-      if (pending) continue;
+    for (const { service, values } of this.bulbs) {
       for (const [type, value] of [[Characteristic.On, values.on],
         [Characteristic.Brightness, values.brightness]]) {
         if (value !== undefined && service.getCharacteristic(type).value !== value) {

@@ -239,7 +239,7 @@ def paint(names, rgb, kelvin, percent):
 
 
 class Pacer:
-    """Spaces the datagrams to each sectioned lamp at least ``gap`` seconds apart.
+    """Spaces the datagrams to each sectioned lamp at least ``GAP`` seconds apart.
 
     One pacer is shared by every writer to the lamp. A writer sends inside its slot:
     no other one can send meanwhile, and the gap counts from the end of the send, so
@@ -248,8 +248,7 @@ class Pacer:
     a later tick, so it never waits.
     """
 
-    def __init__(self, gap=GAP):
-        self.gap = gap
+    def __init__(self):
         self.lock = threading.Lock()
         self.lamps = {}
         self.free = {}
@@ -262,7 +261,9 @@ class Pacer:
         not hold a lock that the render loop needs for other lamps.
         """
         with self.lock:
-            lamp = self.lamps.setdefault(key, threading.Lock())
+            lamp = self.lamps.get(key)
+            if lamp is None:
+                lamp = self.lamps[key] = threading.Lock()
         if not lamp.acquire(blocking=sleep is not None):
             yield False
             return
@@ -276,6 +277,6 @@ class Pacer:
             try:
                 yield True
             finally:
-                self.free[key] = clock() + self.gap
+                self.free[key] = clock() + GAP
         finally:
             lamp.release()
