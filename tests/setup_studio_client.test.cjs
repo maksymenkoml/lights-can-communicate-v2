@@ -3556,7 +3556,8 @@ test('a lamp another page connected and removed during the last request is not c
  const app=await harness({layout:withThird(),live:()=>liveOk({lights}),lights:acceptLights(calls),
   discovery:n=>n<20?none:new Promise(done=>{answer=done})});
  await act(app);
- while(app.requests.discovery.length<20)await app.advance(1000);
+ for(let i=0;i<90&&app.requests.discovery.length<20;i++)await app.advance(1000);
+ assert.equal(app.requests.discovery.length,20,'the last request has started');
  lights=[enrolledRow(discovered().id)];await app.advance(1500);
  lights=[];await app.advance(1500);
  answer({...none,devices:[discovered()]});await app.advance(1500);
