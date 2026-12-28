@@ -4,6 +4,6 @@
   "description": "The Homebridge runtime of the built-in HomeKit bridge in the core image.",
   "license": "Apache-2.0",
   "dependencies": {
-    "homebridge": "2.5.1"
+    "homebridge": "2.6.0"
   }
 }
